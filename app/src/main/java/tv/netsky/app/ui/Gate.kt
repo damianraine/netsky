@@ -5,29 +5,34 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.explain
 import tv.netsky.core.model.DiscoveredServer
@@ -57,106 +62,186 @@ fun BootScreen(container: AppContainer, navigator: Navigator) {
 
 @Composable
 fun SetupScreen(container: AppContainer, navigator: Navigator) {
+    val vault by container.session.vault.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf("looking around the living room") }
     var servers by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var manual by remember { mutableStateOf(false) }
-    var address by remember { mutableStateOf("http://") }
-    var user by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var rememberMe by remember { mutableStateOf(true) }
-    var kind by remember { mutableStateOf(ServerKind.JELLYFIN) }
-    val first = remember { FocusRequester() }
+    var jellyUrl by remember { mutableStateOf(vault.jellyfin?.baseUrl.orEmpty()) }
+    var jellyUser by remember { mutableStateOf(vault.jellyfin?.username.orEmpty()) }
+    var jellyPassword by remember { mutableStateOf("") }
+    var jellyRemember by remember { mutableStateOf(true) }
+    var jellyBusy by remember { mutableStateOf(false) }
+    var jellyError by remember { mutableStateOf<String?>(null) }
+    var tvhUrl by remember { mutableStateOf(vault.tvheadend?.baseUrl.orEmpty()) }
+    var tvhUser by remember { mutableStateOf(vault.tvheadend?.username.orEmpty()) }
+    var tvhPassword by remember { mutableStateOf("") }
+    var tvhRemember by remember { mutableStateOf(true) }
+    var tvhBusy by remember { mutableStateOf(false) }
+    var tvhError by remember { mutableStateOf<String?>(null) }
+    val jellyIn = !vault.jellyfin?.accessToken.isNullOrBlank()
+    val tvhIn = vault.tvheadend != null
 
     LaunchedEffect(Unit) {
         runCatching { container.backend.discover { status = it } }
-            .onSuccess { servers = it; status = if (it.isEmpty()) "nobody answered. type an address." else "found ${it.size}" }
-            .onFailure { error = explain(it) }
-        delay(200)
-        runCatching { first.requestFocus() }
+            .onSuccess { found ->
+                servers = found
+                status = if (found.isEmpty()) "nobody answered. type both addresses." else "found ${found.size}. sign in to both."
+                if (jellyUrl.isBlank()) {
+                    found.firstOrNull { it.kind == ServerKind.JELLYFIN }?.let { jellyUrl = it.baseUrl }
+                }
+                if (tvhUrl.isBlank()) {
+                    found.firstOrNull { it.kind == ServerKind.TVHEADEND }?.let { tvhUrl = it.baseUrl }
+                }
+            }
+            .onFailure { status = explain(it) }
     }
 
-    Row(Modifier.fillMaxSize().background(Ink).padding(48.dp)) {
-        Column(Modifier.weight(1.1f).padding(end = 36.dp)) {
-            Wordmark()
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "NetSky only talks to the servers you point it at. Posters come from your Jellyfin. Channel icons come from TVHeadend, or a logo folder you host.",
-                color = Mist,
-                fontSize = 20.sp,
-                lineHeight = 28.sp,
-            )
-            Spacer(Modifier.height(22.dp))
-            Text(status, color = Sky, fontFamily = FontFamily.Monospace)
-            error?.let { Text(it, color = Coral, modifier = Modifier.padding(top = 10.dp)) }
-            Spacer(Modifier.height(22.dp))
-            Pill("just show me the interface", modifier = Modifier.focusRequester(first)) {
-                container.session.update { it.copy(preview = true) }
-                navigator.replace(Route.Home(Section.ON_DEMAND))
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Ink)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Wordmark(36.sp)
+            Spacer(Modifier.width(16.dp))
+            Text(status, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            if (jellyIn || tvhIn) {
+                Pill(if (jellyIn && tvhIn) "both signed in, come in" else "come in") {
+                    navigator.replace(Route.Home(Section.ON_DEMAND))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Pill(if (manual) "hide the keyboard bit" else "type an address myself") { manual = !manual }
         }
-        Column(Modifier.weight(1f)) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(servers, key = { it.id }) { server ->
-                    FocusCard(onClick = {
-                        address = server.baseUrl
-                        kind = server.kind
-                        manual = true
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(18.dp)) {
-                            Text(server.name, color = Mist, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                            Text(
-                                "${if (server.kind == ServerKind.JELLYFIN) "Jellyfin" else "TVHeadend"}  ${server.baseUrl}",
-                                color = Dim,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LoginPane(
+                title = "Jellyfin",
+                detail = servers.firstOrNull { it.kind == ServerKind.JELLYFIN }?.name ?: "films and series",
+                signedIn = jellyIn,
+                signedInAs = vault.jellyfin?.let { "${it.username} at ${it.serverName}" },
+                choices = servers.filter { it.kind == ServerKind.JELLYFIN },
+                address = jellyUrl,
+                onAddress = { jellyUrl = it },
+                user = jellyUser,
+                onUser = { jellyUser = it },
+                password = jellyPassword,
+                onPassword = { jellyPassword = it },
+                remember = jellyRemember,
+                onRemember = { jellyRemember = !jellyRemember },
+                busy = jellyBusy,
+                error = jellyError,
+                onSubmit = {
+                    scope.launch {
+                        jellyBusy = true
+                        jellyError = null
+                        runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, jellyRemember) }
+                            .onFailure { jellyError = explain(it) }
+                        jellyBusy = false
                     }
-                }
-            }
-            if (manual) {
-                Spacer(Modifier.height(16.dp))
-                Row {
-                    Pill(if (kind == ServerKind.JELLYFIN) "Jellyfin" else "switch to Jellyfin") { kind = ServerKind.JELLYFIN }
-                    Spacer(Modifier.width(10.dp))
-                    Pill(if (kind == ServerKind.TVHEADEND) "TVHeadend" else "switch to TVHeadend") { kind = ServerKind.TVHEADEND }
-                }
-                Spacer(Modifier.height(12.dp))
-                Field("address", address) { address = it }
-                Field("name", user) { user = it }
-                Field("password", password, secret = true) { password = it }
-                Spacer(Modifier.height(8.dp))
-                Pill(if (rememberMe) "remember this password" else "forget it when I leave") { rememberMe = !rememberMe }
-                Spacer(Modifier.height(10.dp))
-                Pill("connect") {
-                    error = null
-                    // launched below via state
-                    status = "connecting"
-                }
-            }
+                },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            LoginPane(
+                title = "TVHeadend",
+                detail = servers.firstOrNull { it.kind == ServerKind.TVHEADEND }?.name ?: "live channels",
+                signedIn = tvhIn,
+                signedInAs = vault.tvheadend?.serverName,
+                choices = servers.filter { it.kind == ServerKind.TVHEADEND },
+                address = tvhUrl,
+                onAddress = { tvhUrl = it },
+                user = tvhUser,
+                onUser = { tvhUser = it },
+                password = tvhPassword,
+                onPassword = { tvhPassword = it },
+                remember = tvhRemember,
+                onRemember = { tvhRemember = !tvhRemember },
+                busy = tvhBusy,
+                error = tvhError,
+                onSubmit = {
+                    scope.launch {
+                        tvhBusy = true
+                        tvhError = null
+                        runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, tvhRemember) }
+                            .onFailure { tvhError = explain(it) }
+                        tvhBusy = false
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
         }
-    }
-    LaunchedEffect(status) {
-        if (status != "connecting") return@LaunchedEffect
-        val result = runCatching {
-            if (kind == ServerKind.JELLYFIN) {
-                container.backend.connectJellyfin(address, user, password, rememberMe)
-            } else {
-                container.backend.connectTvHeadend(address, user, password, rememberMe)
-            }
+        Spacer(Modifier.height(8.dp))
+        Pill("just show me the interface") {
+            container.session.update { it.copy(preview = true) }
+            navigator.replace(Route.Home(Section.ON_DEMAND))
         }
-        result.onSuccess { navigator.replace(Route.Home(Section.ON_DEMAND)) }
-            .onFailure { error = explain(it); status = "still here" }
     }
 }
 
 @Composable
-fun Wordmark() {
+private fun LoginPane(
+    title: String,
+    detail: String,
+    signedIn: Boolean,
+    signedInAs: String?,
+    choices: List<DiscoveredServer>,
+    address: String,
+    onAddress: (String) -> Unit,
+    user: String,
+    onUser: (String) -> Unit,
+    password: String,
+    onPassword: (String) -> Unit,
+    remember: Boolean,
+    onRemember: () -> Unit,
+    busy: Boolean,
+    error: String?,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var editing by remember { mutableStateOf(!signedIn) }
+    LaunchedEffect(signedIn) { if (signedIn) editing = false }
+    Column(
+        modifier
+            .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+    ) {
+        Text(title, color = Mist, fontWeight = FontWeight.Black, fontSize = 26.sp)
+        Text(detail, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+        if (signedIn && !editing) {
+            Spacer(Modifier.height(12.dp))
+            Text("signed in", color = Good, fontFamily = FontFamily.Monospace)
+            signedInAs?.let { Text(it, color = Mist, fontSize = 16.sp) }
+            Spacer(Modifier.height(12.dp))
+            Pill("sign in again") { editing = true }
+            return@Column
+        }
+        if (choices.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { server ->
+                    Pill(server.name) { onAddress(server.baseUrl) }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Field("address", address, onChange = onAddress)
+        Field("name", user, onChange = onUser)
+        Field("password", password, secret = true, onChange = onPassword)
+        Pill(if (remember) "remember this password" else "forget it when I leave", onClick = onRemember)
+        Spacer(Modifier.height(8.dp))
+        Pill(if (busy) "signing in" else "sign in", onClick = { if (!busy) onSubmit() })
+        error?.let { Text(it, color = Coral, modifier = Modifier.padding(top = 8.dp)) }
+    }
+}
+
+@Composable
+fun Wordmark(size: androidx.compose.ui.unit.TextUnit = 64.sp) {
     Row(verticalAlignment = Alignment.Bottom) {
-        Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = 64.sp, letterSpacing = 2.sp)
-        Text("SKY", color = Sky, fontWeight = FontWeight.Black, fontSize = 64.sp, letterSpacing = 2.sp)
+        Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = size, letterSpacing = 1.sp)
+        Text("SKY", color = Sky, fontWeight = FontWeight.Black, fontSize = size, letterSpacing = 1.sp)
     }
 }
 
