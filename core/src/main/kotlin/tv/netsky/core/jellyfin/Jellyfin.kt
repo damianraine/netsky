@@ -365,6 +365,14 @@ object JellyfinUrls {
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
             "?UserId=${FormEncoding.encode(userId)}&Fields=${fields()}"
 
+    fun byGenre(baseUrl: String, userId: String, genre: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&IncludeItemTypes=Movie,Series,Episode" +
+            "&Genres=${FormEncoding.encode(genre)}&Limit=$limit&Fields=${fields()}"
+
+    fun playbackInfo(baseUrl: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/PlaybackInfo"
+
     fun search(baseUrl: String, userId: String, query: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +

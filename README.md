@@ -43,6 +43,8 @@ If you would rather walk the rooms before connecting anything, choose the previe
 
 Settings can hide a library, sort the guide by number or by name, prefer a direct file or a compatible stream, point at a logo folder, and point at an XMLTV file. Retro will group a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Page 100 is the index. Three digits and you have changed channel.
 
+In December a Christmas shelf appears, and it only holds Christmas shows and Christmas films. The rest of the library stays on its own rows. Genres get shelves of their own. A title can be saved on the device for later, and Jellyfin is told where you left off. TVHeadend is signed in with the digest password it usually asks for.
+
 ## Licence
 
 Code is [Apache-2.0](LICENSE). Third-party logo packs stay under their own licences. The [picons](https://github.com/picons/picons) collection is GPL-3 and is not included. Point NetSky at a copy you are allowed to use.

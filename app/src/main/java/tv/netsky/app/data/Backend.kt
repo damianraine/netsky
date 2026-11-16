@@ -24,6 +24,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.artwork.Pictures
+import tv.netsky.core.catalog.Christmas
+import tv.netsky.core.catalog.GenreShelves
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
@@ -33,7 +35,10 @@ import tv.netsky.core.guide.Xmltv
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
 import tv.netsky.core.jellyfin.JellyfinDiscovery
 import tv.netsky.core.jellyfin.JellyfinParsing
+import tv.netsky.core.jellyfin.JellyfinPlayback
+import tv.netsky.core.jellyfin.JellyfinPlaybackReport
 import tv.netsky.core.jellyfin.JellyfinUrls
+import tv.netsky.core.jellyfin.PlaybackReportKind
 import tv.netsky.core.jellyfin.StreamRequest
 import tv.netsky.core.jellyfin.jellyfinItemTypes
 import tv.netsky.core.model.CollectionKind
@@ -94,6 +99,15 @@ class AuthHolder {
     @Volatile var jellyfinHeader: String? = null
     @Volatile var tvhHost: String? = null
     @Volatile var tvhHeader: String? = null
+    @Volatile var tvhUser: String? = null
+    @Volatile var tvhPassword: String? = null
+
+    fun prepareTv(baseUrl: String, username: String, password: String) {
+        tvhHost = hostOf(baseUrl)
+        tvhUser = username.ifBlank { null }
+        tvhPassword = password
+        tvhHeader = if (username.isNotBlank()) BasicAuth.header(username, password) else null
+    }
 }
 
 class VaultStore(context: Context) {
@@ -197,10 +211,15 @@ class Session(private val vaultStore: VaultStore, private val auth: AuthHolder) 
         auth.jellyfinHeader = vault.jellyfin?.accessToken?.let { token ->
             JellyfinAuthHeader.build(vault.deviceId, token = token)
         }
-        auth.tvhHost = vault.tvheadend?.baseUrl?.let(::hostOf)
-        val user = vault.tvheadend?.username
-        val password = vault.tvheadend?.password
-        auth.tvhHeader = if (!user.isNullOrBlank() && password != null) BasicAuth.header(user, password) else null
+        val tv = vault.tvheadend
+        if (tv != null) {
+            auth.prepareTv(tv.baseUrl, tv.username.orEmpty(), tv.password.orEmpty())
+        } else {
+            auth.tvhHost = null
+            auth.tvhHeader = null
+            auth.tvhUser = null
+            auth.tvhPassword = null
+        }
     }
 }
 
@@ -219,6 +238,12 @@ data class PlaybackSpec(
     val headers: Map<String, String>,
     val startMs: Long,
     val kind: PlayKind,
+    val itemId: String? = null,
+    val mediaSourceId: String? = null,
+    val directPlay: Boolean = true,
+    val playSessionId: String? = null,
+    val subtitles: List<tv.netsky.core.jellyfin.RemoteSubtitle> = emptyList(),
+    val localFile: String? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -299,15 +324,21 @@ class Backend(
         withContext(Dispatchers.IO) {
             val base = ServerAddress.normalizeBaseUrl(baseUrl, 9981, settings.settings.value.allowInsecureHttp)
                 ?: throw FriendlyException("That address does not look usable.")
-            val headers = tvhHeaders(username, password)
-            val code = probeCode(TvHeadendUrls.serverInfo(base), headers)
-            if (code == 401) throw FriendlyException("TVHeadend would like the password again.")
-            if (code !in 200..299) throw FriendlyException("TVHeadend did not answer.")
-            val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base), headers), base)
-                ?: throw FriendlyException("TVHeadend answered, but not in a way NetSky understands.")
-            val stored = StoredTvHeadend(base, info.name, username.ifBlank { null }, password.ifBlank { null }, remember)
-            session.update { it.copy(tvheadend = stored) }
-            stored
+            auth.prepareTv(base, username, password)
+            try {
+                val code = probeCode(TvHeadendUrls.serverInfo(base), emptyMap())
+                if (code == 401) throw FriendlyException("TVHeadend refused that name or password.")
+                if (code == 403) throw FriendlyException("This TVHeadend user is not allowed to use the API.")
+                if (code !in 200..299) throw FriendlyException("TVHeadend did not answer.")
+                val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base)), "TVHeadend")
+                    ?: throw FriendlyException("TVHeadend answered, but not in a way NetSky understands.")
+                val stored = StoredTvHeadend(base, info.name, username.ifBlank { null }, password.ifBlank { null }, remember)
+                session.update { it.copy(tvheadend = stored) }
+                stored
+            } catch (error: Exception) {
+                session.update { it }
+                throw error
+            }
         }
 
     suspend fun onDemand(): OnDemandHome = withContext(Dispatchers.IO) {
@@ -322,12 +353,111 @@ class Backend(
                 get(JellyfinUrls.latest(session.baseUrl, session.userId, library.id, 20), headers),
             ).items
         }
+        val pool = resume + next + latest.values.flatten()
+        var rows = OnDemandCatalog.build(libraries, resume, next, latest, settings) + GenreShelves.rows(pool)
+        if (Christmas.inSeason(java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1)) {
+            val fetched = runCatching { festive(session, headers) }.getOrDefault(emptyList())
+            Christmas.row(pool + fetched)?.let { rows = listOf(it) + rows }
+        }
         OnDemandHome(
             serverName = session.serverName,
             libraries = libraries,
-            rows = OnDemandCatalog.build(libraries, resume, next, latest, settings),
+            rows = rows,
             preview = false,
         )
+    }
+
+    suspend fun collection(name: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        val headers = jellyfinHeaders(stored.accessToken)
+        val fetched = if (name.equals("Christmas", ignoreCase = true)) {
+            festive(stored, headers)
+        } else {
+            JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name, 80), headers)).items
+        }
+        fetched.distinctBy { it.id }
+    }
+
+    suspend fun openItem(item: MediaItem, startMs: Long): PlaybackSpec = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        val direct = settings.settings.value.playback.preferDirectPlay
+        val headers = jellyfinHeaders(stored.accessToken)
+        val choice = runCatching {
+            val raw = post(
+                JellyfinUrls.playbackInfo(stored.baseUrl, item.id),
+                JellyfinPlayback.requestJson(stored.userId, if (direct) 0L else startMs),
+                headers,
+            )
+            JellyfinPlayback.choose(raw, stored.baseUrl, item.id, direct, startMs)
+        }.getOrNull()
+        if (choice != null) {
+            return@withContext PlaybackSpec(
+                title = item.title,
+                subtitle = item.seriesName,
+                url = choice.url,
+                headers = headers,
+                startMs = choice.startMs,
+                kind = PlayKind.ON_DEMAND,
+                itemId = item.id,
+                mediaSourceId = choice.mediaSourceId ?: item.mediaSourceId,
+                directPlay = choice.direct,
+                playSessionId = choice.playSessionId,
+                subtitles = choice.subtitles,
+            )
+        }
+        PlaybackSpec(
+            title = item.title,
+            subtitle = item.seriesName,
+            url = JellyfinUrls.stream(
+                StreamRequest(
+                    baseUrl = stored.baseUrl,
+                    itemId = item.id,
+                    mediaSourceId = item.mediaSourceId,
+                    startMs = if (direct) 0L else startMs,
+                    compatible = !direct,
+                ),
+            ),
+            headers = headers,
+            startMs = if (direct) startMs else 0L,
+            kind = PlayKind.ON_DEMAND,
+            itemId = item.id,
+            mediaSourceId = item.mediaSourceId,
+            directPlay = direct,
+            playSessionId = UUID.randomUUID().toString(),
+        )
+    }
+
+    suspend fun reportPlayback(spec: PlaybackSpec, kind: PlaybackReportKind, positionMs: Long, paused: Boolean = false) {
+        val itemId = spec.itemId ?: return
+        if (spec.localFile != null) return
+        val stored = session.vault.value.jellyfin ?: return
+        val sessionId = spec.playSessionId ?: return
+        val body = JellyfinPlaybackReport.body(
+            itemId = itemId,
+            mediaSourceId = spec.mediaSourceId,
+            positionMs = positionMs,
+            playSessionId = sessionId,
+            kind = kind,
+            paused = paused,
+            directPlay = spec.directPlay,
+        )
+        val url = stored.baseUrl.trimEnd('/') + "/" + JellyfinPlaybackReport.path(kind)
+        withContext(Dispatchers.IO) {
+            runCatching { post(url, body, jellyfinHeaders(stored.accessToken)) }
+        }
+    }
+
+    private fun festive(stored: StoredJellyfin, headers: Map<String, String>): List<MediaItem> {
+        val found = mutableListOf<MediaItem>()
+        listOf("Christmas", "Xmas", "Holiday").forEach { genre ->
+            found += runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, 80), headers)).items
+            }.getOrDefault(emptyList())
+        }
+        found += runCatching {
+            JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, "Christmas"), headers)).items
+        }.getOrDefault(emptyList())
+        return found.filter { Christmas.matches(it) }.distinctBy { it.id }
     }
 
     suspend fun library(libraryId: String, kind: CollectionKind, start: Int): LibraryPage = withContext(Dispatchers.IO) {
@@ -412,6 +542,14 @@ class Backend(
                 options = settings.settings.value.retro.toOptions(),
             ),
         )
+    }
+
+    fun downloadRequest(item: MediaItem): Pair<String, Map<String, String>> {
+        val stored = requireJellyfinBlocking()
+        val url = JellyfinUrls.stream(
+            StreamRequest(stored.baseUrl, item.id, item.mediaSourceId, startMs = 0, compatible = false),
+        )
+        return url to jellyfinHeaders(stored.accessToken)
     }
 
     fun jellyfinPlay(item: MediaItem, startMs: Long): PlaybackSpec {

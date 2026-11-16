@@ -1,5 +1,7 @@
 package tv.netsky.core
 
+import tv.netsky.core.catalog.Christmas
+import tv.netsky.core.catalog.GenreShelves
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
@@ -11,6 +13,7 @@ import tv.netsky.core.jellyfin.ImageKind
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
 import tv.netsky.core.jellyfin.JellyfinDiscovery
 import tv.netsky.core.jellyfin.JellyfinParsing
+import tv.netsky.core.jellyfin.JellyfinPlayback
 import tv.netsky.core.jellyfin.JellyfinPlaybackReport
 import tv.netsky.core.jellyfin.JellyfinUrls
 import tv.netsky.core.jellyfin.PlaybackReportKind
@@ -33,6 +36,7 @@ import tv.netsky.core.model.safeJellyfinPort
 import tv.netsky.core.model.safeTvhPort
 import tv.netsky.core.model.toOptions
 import tv.netsky.core.net.BasicAuth
+import tv.netsky.core.net.HttpDigest
 import tv.netsky.core.net.Ipv4Subnets
 import tv.netsky.core.net.LogRedactor
 import tv.netsky.core.net.ServerAddress
@@ -461,6 +465,52 @@ class CoreLogicTest {
         assertNotNull(slot)
         val again = ShowcaseCatalog.guide(now)
         assertEquals(guide.channels.first().airings.first().title, again.channels.first().airings.first().title)
+    }
+
+    @Test
+    fun digestMatchesTheRfcVectorAndChristmasIsOnlyTheFestiveTitles() {
+        val header = "Digest realm=\"testrealm@host.com\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", qop=\"auth\""
+        val authorization = HttpDigest.authorization(
+            username = "Mufasa",
+            password = "Circle Of Life",
+            method = "GET",
+            uri = "/dir/index.html",
+            wwwAuthenticate = header,
+            cnonce = "0a4f113b",
+            nc = "00000001",
+        )
+        assertTrue(authorization!!.contains("response=\"6629fae49393a05397450978507c4ef1\""))
+        assertNull(HttpDigest.authorization("a", "b", "GET", "/", "Basic realm=\"x\""))
+
+        assertTrue(Christmas.inSeason(12))
+        assertFalse(Christmas.inSeason(11))
+        val festiveFilm = movie("elf", title = "Elf", genres = listOf("Holiday"))
+        val festiveEpisode = episode("party", "The Office", 2, 10).copy(title = "Christmas Party")
+        val ordinary = movie("harbor", title = "Neon Harbor", genres = listOf("Drama"))
+        val halloween = movie("spook", title = "Pumpkin Night", genres = listOf("Holiday", "Halloween"))
+        assertTrue(Christmas.matches(festiveFilm))
+        assertTrue(Christmas.matches(festiveEpisode))
+        assertFalse(Christmas.matches(ordinary))
+        assertFalse(Christmas.matches(halloween))
+        val row = Christmas.row(listOf(festiveFilm, festiveEpisode, ordinary, halloween))
+        assertEquals(listOf("elf", "party"), row?.items?.map { it.id })
+        val genres = GenreShelves.rows(listOf(ordinary, ordinary.copy(id = "harbor-2"), festiveFilm))
+        assertTrue(genres.any { it.title == "Drama" })
+        assertTrue(genres.none { it.title == "Holiday" })
+
+        val choice = JellyfinPlayback.choose(
+            raw = """{"PlaySessionId":"play-1","MediaSources":[{"Id":"src","SupportsDirectPlay":true,"DirectStreamUrl":"/Videos/item/stream?Static=true","TranscodingUrl":"/Videos/item/master.m3u8","MediaStreams":[{"Index":2,"Type":"Subtitle","Codec":"subrip","Language":"eng","DisplayTitle":"English","IsTextSubtitleStream":true,"DeliveryUrl":"/Videos/item/src/Subtitles/2/Stream.vtt"}]}]}""",
+            baseUrl = "http://jelly",
+            itemId = "item",
+            preferDirect = true,
+            startMs = 15_000,
+        )
+        val chosen = assertNotNull(choice)
+        assertEquals("http://jelly/Videos/item/stream?Static=true", chosen.url)
+        assertTrue(chosen.direct)
+        assertEquals(15_000L, chosen.startMs)
+        assertEquals("English", chosen.subtitles.single().label)
+        assertEquals("play-1", chosen.playSessionId)
     }
 
     private fun movie(

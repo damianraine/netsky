@@ -6,6 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +47,33 @@ fun plateBrush(seed: Int): Brush {
     )
     val pair = hues[kotlin.math.abs(seed) % hues.size]
     return Brush.linearGradient(listOf(pair.first, Ink, pair.second.copy(alpha = 0.85f)))
+}
+
+@Composable
+fun ActionButton(
+    label: String,
+    primary: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier
+            .scale(scale)
+            .clip(shape)
+            .background(if (primary) Mist else Color.White.copy(alpha = if (focused) 0.28f else 0.16f))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        Text(label, color = if (primary) Ink else Mist, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
 }
 
 @Composable

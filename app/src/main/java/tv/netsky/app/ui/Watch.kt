@@ -2,6 +2,7 @@ package tv.netsky.app.ui
 
 import android.view.ViewGroup
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,8 +46,15 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import tv.netsky.app.AppContainer
+import tv.netsky.core.catalog.Christmas
+import tv.netsky.core.jellyfin.PlaybackReportKind
 import tv.netsky.app.data.explain
 import tv.netsky.app.data.previewGuide
 import tv.netsky.app.data.previewHome
@@ -137,8 +145,30 @@ private fun DemandScreen(
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
-            val hero = snapshot.rows.firstOrNull()?.items?.firstOrNull()
-            if (hero != null) Hero(container, hero, preview) { navigator.push(Route.Detail(hero.id)) }
+            val saved = container.offline.saved()
+            if (saved.isNotEmpty()) {
+                PosterRow("On this device", saved, container, preview = true) { item ->
+                    val file = container.offline.video(item.id)
+                    playAndOpen(
+                        container,
+                        navigator,
+                        tv.netsky.app.data.PlaybackSpec(
+                            title = item.title,
+                            subtitle = "On this device",
+                            url = file.toURI().toString(),
+                            headers = emptyMap(),
+                            startMs = 0,
+                            kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
+                            localFile = file.absolutePath,
+                        ),
+                    )
+                }
+            }
+        }
+        item {
+            val hero = snapshot.rows.firstOrNull { it.id != "christmas" }?.items?.firstOrNull()
+                ?: snapshot.rows.firstOrNull()?.items?.firstOrNull()
+            if (hero != null) Hero(container, navigator, hero, preview)
         }
         item {
             Field("search your libraries", query) { query = it }
@@ -155,21 +185,44 @@ private fun DemandScreen(
             if (results.isNotEmpty()) PosterRow("Search", results, container, preview) { navigator.push(Route.Detail(it.id)) }
         }
         items(snapshot.rows, key = { it.id }) { row ->
-            PosterRow(row.title, row.items, container, preview) { navigator.push(Route.Detail(it.id)) }
+            PosterRow(row.title, row.items, container, preview, onTitle = {
+                if (!preview && (row.id == "christmas" || row.id.startsWith("genre-"))) {
+                    navigator.push(Route.Collection(row.title))
+                }
+            }) { navigator.push(Route.Detail(it.id)) }
         }
     }
 }
 
 @Composable
-private fun Hero(container: AppContainer, item: MediaItem, preview: Boolean, onOpen: () -> Unit) {
+private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem, preview: Boolean) {
+    val scope = rememberCoroutineScope()
     val urls = if (preview) emptyList() else container.backend.backdropUrls(item)
-    Box(Modifier.fillMaxWidth().height(360.dp).padding(horizontal = 36.dp)) {
-        ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)))
-        Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
-            Text(item.title, color = Mist, fontSize = 42.sp, fontWeight = FontWeight.Black)
-            Text(item.overview.orEmpty().take(160), color = Mist.copy(alpha = 0.85f), fontSize = 16.sp)
-            Spacer(Modifier.height(12.dp))
-            Pill("open") { onOpen() }
+    val resume = item.resumePositionMs ?: 0L
+    val festive = Christmas.inSeason(java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1)
+    Box(Modifier.fillMaxWidth().height(420.dp)) {
+        ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color.Transparent, Ink.copy(alpha = 0.2f), Ink),
+                ),
+            ),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 48.dp, vertical = 28.dp)) {
+            if (festive) Text("DECEMBER", color = Gold, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            Text(item.title, color = Mist, fontSize = 52.sp, fontWeight = FontWeight.Black)
+            Text(item.overview.orEmpty().take(140), color = Mist.copy(alpha = 0.9f), fontSize = 16.sp)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionButton(if (resume > 15_000) "Resume" else "Play", primary = true) {
+                    scope.launch {
+                        if (preview) navigator.push(Route.Detail(item.id))
+                        else playAndOpen(container, navigator, container.backend.openItem(item, if (resume > 15_000) resume else 0L))
+                    }
+                }
+                ActionButton("More") { navigator.push(Route.Detail(item.id)) }
+            }
         }
     }
 }
@@ -180,10 +233,18 @@ private fun PosterRow(
     items: List<MediaItem>,
     container: AppContainer,
     preview: Boolean,
+    onTitle: () -> Unit = {},
     onOpen: (MediaItem) -> Unit,
 ) {
+    val festive = title == "Christmas"
     Column(Modifier.padding(start = 36.dp)) {
-        Text(title, color = Mist, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (festive) "Christmas  ·  shows and films" else title,
+            color = if (festive) Gold else Mist,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable { onTitle() },
+        )
         Spacer(Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(items, key = { it.id }) { item ->
@@ -206,12 +267,15 @@ private fun PosterRow(
 @Composable
 fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) {
     val vault by container.session.vault.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val item = container.cache.get(itemId) ?: if (vault.preview) ShowcaseCatalog.item(itemId) else null
     if (item == null) {
         StatusLine("that title wandered off")
         return
     }
     var episodes by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var download by remember { mutableStateOf<String?>(null) }
+    val saved = container.offline.has(item.id)
     LaunchedEffect(item.id) {
         if (item.type == MediaType.SERIES) {
             episodes = runCatching {
@@ -221,11 +285,19 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
         }
     }
     val urls = if (vault.preview) emptyList() else container.backend.backdropUrls(item)
+    val resume = item.resumePositionMs ?: 0L
     Box(Modifier.fillMaxSize().background(Ink)) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.55f)))
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.92f), Ink.copy(alpha = 0.35f))),
+            ),
+        )
         Column(Modifier.padding(48.dp).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
             if (vault.preview) Text("PREVIEW  ·  art is a plate, not a poster", color = Gold, fontFamily = FontFamily.Monospace)
+            item.genres.take(3).joinToString("  ·  ").takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+            }
             Text(item.title, color = Mist, fontSize = 52.sp, fontWeight = FontWeight.Black)
             val meta = listOfNotNull(
                 item.year?.toString(),
@@ -233,26 +305,94 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
                 Ratings.format(item.communityRating),
                 item.officialRating,
             ).joinToString("   ")
-            if (meta.isNotBlank()) Text(meta, color = Sky, fontFamily = FontFamily.Monospace)
+            if (meta.isNotBlank()) Text(meta, color = Dim, fontFamily = FontFamily.Monospace)
             Text(item.overview.orEmpty(), color = Mist, modifier = Modifier.padding(top = 12.dp, bottom = 18.dp).fillMaxWidth(0.62f))
-            Row {
-                if (item.type != MediaType.SERIES) {
-                    Pill("play") {
-                        if (vault.preview) return@Pill
-                        playAndOpen(container, navigator, container.backend.jellyfinPlay(item, item.resumePositionMs ?: 0L))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (item.type != MediaType.SERIES && !vault.preview) {
+                    if (resume > 15_000) {
+                        ActionButton("Resume ${Durations.format(resume)}", primary = true) {
+                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, resume)) }
+                        }
+                        ActionButton("Play from start") {
+                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, 0)) }
+                        }
+                    } else {
+                        ActionButton("Play", primary = true) {
+                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, 0)) }
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
+                    if (saved) {
+                        ActionButton("Play offline") {
+                            val file = container.offline.video(item.id)
+                            playAndOpen(
+                                container,
+                                navigator,
+                                tv.netsky.app.data.PlaybackSpec(
+                                    title = item.title,
+                                    subtitle = "On this device",
+                                    url = file.toURI().toString(),
+                                    headers = emptyMap(),
+                                    startMs = 0,
+                                    kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
+                                    localFile = file.absolutePath,
+                                ),
+                            )
+                        }
+                    } else {
+                        ActionButton(download ?: "Download") {
+                            if (download != null) return@ActionButton
+                            scope.launch {
+                                val (url, headers) = container.backend.downloadRequest(item)
+                                runCatching {
+                                    container.offline.download(item.id, item.title, url, headers, container.http) { fraction ->
+                                        download = "Saving ${(fraction * 100).toInt()}%"
+                                    }
+                                }.onSuccess { download = null }
+                                    .onFailure { download = explain(it) }
+                            }
+                        }
+                    }
                 }
-                Pill("back") { navigator.back() }
+                ActionButton("Back") { navigator.back() }
             }
             if (episodes.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
                 PosterRow("Episodes", episodes, container, vault.preview) { episode ->
-                    if (!vault.preview) {
-                        playAndOpen(container, navigator, container.backend.jellyfinPlay(episode, episode.resumePositionMs ?: 0L))
-                    }
+                    navigator.push(Route.Detail(episode.id))
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun CollectionScreen(container: AppContainer, navigator: Navigator, name: String) {
+    val vault by container.session.vault.collectAsStateWithLifecycle()
+    var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(name) {
+        runCatching {
+            if (vault.preview) emptyList() else container.backend.collection(name)
+        }.onSuccess {
+            items = if (name.equals("Christmas", ignoreCase = true)) it.filter { item -> Christmas.matches(item) } else it
+            container.cache.remember(items)
+        }.onFailure { error = explain(it) }
+    }
+    Column(Modifier.fillMaxSize().background(Ink).padding(28.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ActionButton("Back") { navigator.back() }
+            Spacer(Modifier.width(16.dp))
+            Text(
+                if (name.equals("Christmas", ignoreCase = true)) "Christmas shows and films" else name,
+                color = if (name.equals("Christmas", ignoreCase = true)) Gold else Mist,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+        if (items.isEmpty()) {
+            StatusLine(error ?: "fetching $name")
+        } else {
+            PosterRow(name, items, container, vault.preview) { navigator.push(Route.Detail(it.id)) }
         }
     }
 }
@@ -292,41 +432,30 @@ private fun LiveScreen(
                         container.backend.livePlay(lane.channel.id, lane.channel.name, pair.now?.title),
                     )
                 }
-            }, modifier = Modifier.fillMaxWidth().height(86.dp)) {
-                Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val icons = if (preview || !settings.live.showLogos) {
-                        emptyList()
-                    } else {
-                        Pictures.channelIcons(
-                            container.session.vault.value.tvheadend?.baseUrl.orEmpty(),
-                            lane.channel,
-                            settings.live.freeLogoBaseUrl,
-                        )
+            }, modifier = Modifier.fillMaxWidth().height(78.dp), shape = RoundedCornerShape(10.dp)) {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.width(168.dp).fillMaxHeight().background(Color(0xFF0A1626)).padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        if (settings.live.showChannelNumbers) {
+                            Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        }
+                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 16.sp)
                     }
-                    Box(Modifier.width(72.dp).height(54.dp)) {
-                        ServerImage(icons, lane.channel.name.hashCode(), lane.channel.name, Modifier.fillMaxSize())
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    if (settings.live.showChannelNumbers) {
-                        Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
-                        Spacer(Modifier.width(14.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        Text(pair.now?.title ?: "Off air", color = Dim, fontSize = 15.sp)
-                    }
-                    Text(
-                        pair.now?.let {
-                            Clocks.formatRange(
-                                it.startEpochSec,
-                                it.endEpochSec,
-                                settings.hour12,
-                                java.util.TimeZone.getDefault().rawOffset / 1000,
+                    Column(Modifier.weight(1.4f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+                        Text("NOW", color = Gold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(pair.now?.title ?: "Off air", color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(Line)) {
+                            Box(
+                                Modifier.fillMaxWidth(pair.now?.progress(now) ?: 0f).height(3.dp).background(Gold),
                             )
-                        } ?: "",
-                        color = Gold,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                        }
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+                        Text("NEXT", color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                        Text(pair.next?.title ?: "—", color = Dim, maxLines = 1)
+                    }
                 }
             }
         }
@@ -370,27 +499,36 @@ private fun RetroScreen(
         Text(slot?.item?.title ?: "HOLDING SLIDE", color = Color(0xFF55FF55), fontFamily = FontFamily.Monospace, fontSize = 32.sp)
         Text(slot?.item?.overview.orEmpty().take(220), color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
         Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val scope = rememberCoroutineScope()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("zap −") {
+                RetroPlanner.zap(channels, channel.number, -1)?.let { next -> index = channels.indexOf(next) }
+            }
             Pill("zap +") {
                 RetroPlanner.zap(channels, channel.number, 1)?.let { next -> index = channels.indexOf(next) }
             }
-            Pill("zap -") {
-                RetroPlanner.zap(channels, channel.number, -1)?.let { next -> index = channels.indexOf(next) }
-            }
-            (0..9).forEach { digit ->
-                Pill(digit.toString()) {
-                    val page = buffer.push(digit)
-                    typed = buffer.partial().ifEmpty { page?.toString().orEmpty() }
-                    if (page != null && TeletextPages.isValid(page)) {
-                        val found = RetroPlanner.byPage(channels, page)
-                        if (found != null) index = channels.indexOf(found)
-                        typed = ""
+            if (!preview && slot != null) {
+                Pill("watch") {
+                    val onAir = slot
+                    scope.launch {
+                        playAndOpen(container, navigator, container.backend.openItem(onAir.item, onAir.offsetMs))
                     }
                 }
             }
-            if (!preview && slot != null) {
-                Pill("watch") {
-                    playAndOpen(container, navigator, container.backend.jellyfinPlay(slot.item, slot.offsetMs))
+        }
+        Spacer(Modifier.height(8.dp))
+        listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0)).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                row.forEach { digit ->
+                    Pill(digit.toString()) {
+                        val page = buffer.push(digit)
+                        typed = buffer.partial().ifEmpty { page?.toString().orEmpty() }
+                        if (page != null && TeletextPages.isValid(page)) {
+                            val found = RetroPlanner.byPage(channels, page)
+                            if (found != null) index = channels.indexOf(found)
+                            typed = ""
+                        }
+                    }
                 }
             }
         }
@@ -464,24 +602,51 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         return
     }
     val context = LocalContext.current
-    val player = remember(spec.url) {
+    val scope = rememberCoroutineScope()
+    val player = remember(spec.url, spec.localFile) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
     }
     DisposableEffect(player, spec.url) {
-        player.setMediaItem(ExoItem.fromUri(spec.url))
+        val subtitles = spec.subtitles.map { track ->
+            ExoItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
+                .setMimeType(MimeTypes.TEXT_VTT)
+                .setLanguage(track.language)
+                .setLabel(track.label)
+                .build()
+        }
+        val item = if (spec.localFile != null) {
+            ExoItem.fromUri(android.net.Uri.fromFile(java.io.File(spec.localFile)))
+        } else {
+            ExoItem.Builder().setUri(spec.url).setSubtitleConfigurations(subtitles).build()
+        }
+        player.setMediaItem(item)
+        if (spec.directPlay && spec.startMs > 0) player.seekTo(spec.startMs)
         player.prepare()
         player.playWhenReady = true
-        onDispose { player.release() }
+        onDispose {
+            val position = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+            player.release()
+            scope.launch { container.backend.reportPlayback(spec, PlaybackReportKind.STOP, position) }
+        }
     }
+    LaunchedEffect(player, spec.itemId) {
+        if (spec.itemId == null || spec.localFile != null) return@LaunchedEffect
+        container.backend.reportPlayback(spec, PlaybackReportKind.START, spec.startMs)
+        while (isActive) {
+            delay(10_000)
+            container.backend.reportPlayback(spec, PlaybackReportKind.PROGRESS, player.currentPosition)
+        }
+    }
+    var caption by remember(spec.url) { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { viewContext ->
                 PlayerView(viewContext).apply {
                     this.player = player
-                    useController = false
+                    useController = true
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -490,11 +655,30 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             },
             modifier = Modifier.fillMaxSize(),
         )
-        Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
-            Text(spec.title, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            spec.subtitle?.let { Text(it, color = Dim) }
-            Spacer(Modifier.height(8.dp))
-            Pill("close") { navigator.back() }
+        Column(Modifier.align(Alignment.TopStart).padding(20.dp)) {
+            ActionButton("Close") { navigator.back() }
+            if (spec.subtitles.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton(if (caption == null) "Subtitles off" else "Subtitles") {
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                        caption = null
+                    }
+                    spec.subtitles.take(4).forEach { track ->
+                        ActionButton(track.label) {
+                            player.trackSelectionParameters = player.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setPreferredTextLanguage(track.language)
+                                .build()
+                            caption = track.label
+                        }
+                    }
+                }
+            }
         }
     }
 }
