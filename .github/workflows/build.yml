@@ -1,0 +1,83 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.2" "build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and assemble the sideload APK
+        run: ./gradlew :core:test :app:assembleRelease exportApk --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netsky-apk
+          path: dist/netsky.apk
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: netsky-apk
+          path: dist
+
+      - name: Publish netsky.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="NetSky ${TAG}"
+            FLAGS=(--latest)
+          else
+            TAG="continuous"
+            TITLE="NetSky continuous"
+            FLAGS=(--prerelease --latest=false)
+          fi
+          NOTES="Built from ${GITHUB_SHA}.
+
+          Sideload build. Signed with the public CI debug key so a Fire TV can install it. This is not an Amazon Appstore signature.
+
+          Install on a television that already trusts your computer:
+
+              adb connect <fire-tv>
+              adb install -r netsky.apk
+
+          The same file name is replaced on every build of this tag, so the download address stays put."
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}" "${FLAGS[@]}"
+          else
+            gh release create "${TAG}" --title "${TITLE}" --notes "${NOTES}" "${FLAGS[@]}"
+          fi
+          gh release upload "${TAG}" dist/netsky.apk --clobber

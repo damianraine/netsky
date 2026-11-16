@@ -1,0 +1,3 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn org.jetbrains.annotations.**
+-keep class tv.netsky.core.** { *; }

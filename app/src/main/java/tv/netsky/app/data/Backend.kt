@@ -1,0 +1,622 @@
+package tv.netsky.app.data
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import tv.netsky.core.NetSkyInfo
+import tv.netsky.core.artwork.Pictures
+import tv.netsky.core.catalog.LiveGuide
+import tv.netsky.core.catalog.OnDemandCatalog
+import tv.netsky.core.catalog.RetroInput
+import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.guide.GuideSources
+import tv.netsky.core.guide.Xmltv
+import tv.netsky.core.jellyfin.JellyfinAuthHeader
+import tv.netsky.core.jellyfin.JellyfinDiscovery
+import tv.netsky.core.jellyfin.JellyfinParsing
+import tv.netsky.core.jellyfin.JellyfinUrls
+import tv.netsky.core.jellyfin.StreamRequest
+import tv.netsky.core.jellyfin.jellyfinItemTypes
+import tv.netsky.core.model.CollectionKind
+import tv.netsky.core.model.DiscoveredServer
+import tv.netsky.core.model.GuideSnapshot
+import tv.netsky.core.model.LibraryPage
+import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.NetSkySettings
+import tv.netsky.core.model.OnDemandHome
+import tv.netsky.core.model.PlayKind
+import tv.netsky.core.model.RetroChannel
+import tv.netsky.core.model.ServerKind
+import tv.netsky.core.model.ServerVault
+import tv.netsky.core.model.StoredJellyfin
+import tv.netsky.core.model.StoredTvHeadend
+import tv.netsky.core.model.isVideo
+import tv.netsky.core.model.safeJellyfinPort
+import tv.netsky.core.model.safeTvhPort
+import tv.netsky.core.model.safeWindowHours
+import tv.netsky.core.model.toOptions
+import tv.netsky.core.net.BasicAuth
+import tv.netsky.core.net.Ipv4Subnets
+import tv.netsky.core.net.LogRedactor
+import tv.netsky.core.net.ServerAddress
+import tv.netsky.core.showcase.ShowcaseCatalog
+import tv.netsky.core.store.SettingsCodec
+import tv.netsky.core.store.VaultCodec
+import tv.netsky.core.tvheadend.TvHeadendParsing
+import tv.netsky.core.tvheadend.TvHeadendUrls
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.security.KeyStore
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+
+private val Context.settingsDataStore by preferencesDataStore("netsky_settings")
+
+class FriendlyException(message: String) : Exception(message)
+
+class AuthHolder {
+    @Volatile var jellyfinHost: String? = null
+    @Volatile var jellyfinHeader: String? = null
+    @Volatile var tvhHost: String? = null
+    @Volatile var tvhHeader: String? = null
+}
+
+class VaultStore(context: Context) {
+    private val file = File(context.noBackupFilesDir, "vault.bin")
+
+    fun read(): ServerVault {
+        if (!file.exists() || file.length() < 16) return ServerVault()
+        return try {
+            VaultCodec.decode(decrypt(file.readBytes()).decodeToString())
+        } catch (_: Exception) {
+            ServerVault()
+        }
+    }
+
+    fun write(vault: ServerVault) {
+        try {
+            val plain = VaultCodec.encode(vault).encodeToByteArray()
+            file.parentFile?.mkdirs()
+            file.writeBytes(encrypt(plain))
+        } catch (_: Exception) {
+            // A television without a working keystore keeps the session in memory only.
+        }
+    }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    private fun encrypt(plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val iv = cipher.iv
+        val body = cipher.doFinal(plain)
+        return byteArrayOf('N'.code.toByte(), 'S'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte(), iv.size.toByte()) +
+            iv + body
+    }
+
+    private fun decrypt(blob: ByteArray): ByteArray {
+        require(blob.size > 5 && blob[0] == 'N'.code.toByte())
+        val ivLength = blob[4].toInt() and 0xFF
+        val iv = blob.copyOfRange(5, 5 + ivLength)
+        val body = blob.copyOfRange(5 + ivLength, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(body)
+    }
+
+    private companion object {
+        const val ALIAS = "netsky.vault"
+    }
+}
+
+class SettingsStore(context: Context, scope: CoroutineScope) {
+    private val data = context.applicationContext.settingsDataStore
+    private val key = stringPreferencesKey("json")
+    val settings: StateFlow<NetSkySettings> = data.data
+        .map { SettingsCodec.decode(it[key]) }
+        .stateIn(scope, SharingStarted.Eagerly, NetSkySettings())
+
+    suspend fun update(block: (NetSkySettings) -> NetSkySettings) {
+        data.edit { prefs ->
+            prefs[key] = SettingsCodec.encode(block(SettingsCodec.decode(prefs[key])))
+        }
+    }
+}
+
+class Session(private val vaultStore: VaultStore, private val auth: AuthHolder) {
+    private val state = MutableStateFlow(initial())
+    val vault: StateFlow<ServerVault> = state.asStateFlow()
+
+    fun deviceId(): String = state.value.deviceId
+
+    fun update(block: (ServerVault) -> ServerVault) {
+        val next = block(state.value)
+        state.value = next
+        vaultStore.write(next)
+        push(next)
+    }
+
+    private fun initial(): ServerVault {
+        val saved = vaultStore.read()
+        val ready = if (saved.deviceId.isBlank()) saved.copy(deviceId = UUID.randomUUID().toString()) else saved
+        if (ready != saved) vaultStore.write(ready)
+        push(ready)
+        return ready
+    }
+
+    private fun push(vault: ServerVault) {
+        auth.jellyfinHost = vault.jellyfin?.baseUrl?.let(::hostOf)
+        auth.jellyfinHeader = vault.jellyfin?.accessToken?.let { token ->
+            JellyfinAuthHeader.build(vault.deviceId, token = token)
+        }
+        auth.tvhHost = vault.tvheadend?.baseUrl?.let(::hostOf)
+        val user = vault.tvheadend?.username
+        val password = vault.tvheadend?.password
+        auth.tvhHeader = if (!user.isNullOrBlank() && password != null) BasicAuth.header(user, password) else null
+    }
+}
+
+class LibraryCache {
+    private val items = linkedMapOf<String, MediaItem>()
+    fun remember(list: List<MediaItem>) {
+        list.forEach { items[it.id] = it }
+    }
+    fun get(id: String): MediaItem? = items[id]
+}
+
+data class PlaybackSpec(
+    val title: String,
+    val subtitle: String?,
+    val url: String,
+    val headers: Map<String, String>,
+    val startMs: Long,
+    val kind: PlayKind,
+) {
+    override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
+}
+
+class PlaybackPad {
+    private val state = MutableStateFlow<PlaybackSpec?>(null)
+    val current: StateFlow<PlaybackSpec?> = state.asStateFlow()
+    fun play(spec: PlaybackSpec) {
+        state.value = spec
+    }
+}
+
+class Backend(
+    context: Context,
+    private val session: Session,
+    private val settings: SettingsStore,
+    val auth: AuthHolder,
+    val http: OkHttpClient,
+) {
+    private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+    private val probe = http.newBuilder()
+        .connectTimeout(400, TimeUnit.MILLISECONDS)
+        .readTimeout(400, TimeUnit.MILLISECONDS)
+        .callTimeout(800, TimeUnit.MILLISECONDS)
+        .build()
+
+    suspend fun discover(onProgress: (String) -> Unit): List<DiscoveredServer> = withContext(Dispatchers.IO) {
+        val found = linkedMapOf<String, DiscoveredServer>()
+        onProgress("asking who is JellyfinServer")
+        discoverJellyfin().forEach { found[it.id] = it }
+        val config = settings.settings.value.discovery
+        if (config.probeTvHeadend || config.probeJellyfinHttp) {
+            val hosts = localHosts()
+            onProgress("knocking on ${hosts.size} doors, politely")
+            val gate = Semaphore(24)
+            val probed = coroutineScope {
+                hosts.map { host ->
+                    async {
+                        gate.withPermit {
+                            val hits = mutableListOf<DiscoveredServer>()
+                            if (config.probeJellyfinHttp) probeJellyfin("http://$host:${config.safeJellyfinPort()}")?.let(hits::add)
+                            if (config.probeTvHeadend) probeTvHeadend("http://$host:${config.safeTvhPort()}")?.let(hits::add)
+                            hits
+                        }
+                    }
+                }.awaitAll()
+            }
+            probed.flatten().forEach { found.putIfAbsent(it.id, it) }
+        }
+        found.values.toList()
+    }
+
+    suspend fun connectJellyfin(baseUrl: String, username: String, password: String, remember: Boolean): StoredJellyfin =
+        withContext(Dispatchers.IO) {
+            val base = ServerAddress.normalizeBaseUrl(baseUrl, allowHttp = settings.settings.value.allowInsecureHttp)
+                ?: throw FriendlyException("That address does not look usable.")
+            val raw = post(
+                JellyfinUrls.authenticate(base),
+                """{"Username":${jsonString(username)},"Pw":${jsonString(password)}}""",
+                jellyfinHeaders(null) + mapOf("Content-Type" to "application/json"),
+            )
+            val login = JellyfinParsing.parseLogin(raw) ?: throw FriendlyException("Jellyfin did not hand over a session.")
+            val info = runCatching { JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base))) }.getOrNull()
+            val stored = StoredJellyfin(
+                baseUrl = base,
+                serverName = info?.name ?: "Jellyfin",
+                serverId = info?.id ?: login.serverId,
+                userId = login.userId,
+                username = login.username.ifBlank { username },
+                accessToken = login.accessToken,
+                remember = remember,
+            )
+            session.update { it.copy(jellyfin = stored, preview = false) }
+            stored
+        }
+
+    suspend fun connectTvHeadend(baseUrl: String, username: String, password: String, remember: Boolean): StoredTvHeadend =
+        withContext(Dispatchers.IO) {
+            val base = ServerAddress.normalizeBaseUrl(baseUrl, 9981, settings.settings.value.allowInsecureHttp)
+                ?: throw FriendlyException("That address does not look usable.")
+            val headers = tvhHeaders(username, password)
+            val code = probeCode(TvHeadendUrls.serverInfo(base), headers)
+            if (code == 401) throw FriendlyException("TVHeadend would like the password again.")
+            if (code !in 200..299) throw FriendlyException("TVHeadend did not answer.")
+            val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base), headers), base)
+                ?: throw FriendlyException("TVHeadend answered, but not in a way NetSky understands.")
+            val stored = StoredTvHeadend(base, info.name, username.ifBlank { null }, password.ifBlank { null }, remember)
+            session.update { it.copy(tvheadend = stored) }
+            stored
+        }
+
+    suspend fun onDemand(): OnDemandHome = withContext(Dispatchers.IO) {
+        val session = requireJellyfin()
+        val settings = settings.settings.value.onDemand
+        val headers = jellyfinHeaders(session.accessToken)
+        val libraries = JellyfinParsing.parseLibraries(get(JellyfinUrls.views(session.baseUrl, session.userId), headers))
+        val resume = JellyfinParsing.parseItems(get(JellyfinUrls.resume(session.baseUrl, session.userId, 16), headers)).items
+        val next = JellyfinParsing.parseItems(get(JellyfinUrls.nextUp(session.baseUrl, session.userId, 16), headers)).items
+        val latest = libraries.filter { it.kind.isVideo && it.id !in settings.hiddenLibraryIds }.associate { library ->
+            library.id to JellyfinParsing.parseItems(
+                get(JellyfinUrls.latest(session.baseUrl, session.userId, library.id, 20), headers),
+            ).items
+        }
+        OnDemandHome(
+            serverName = session.serverName,
+            libraries = libraries,
+            rows = OnDemandCatalog.build(libraries, resume, next, latest, settings),
+            preview = false,
+        )
+    }
+
+    suspend fun library(libraryId: String, kind: CollectionKind, start: Int): LibraryPage = withContext(Dispatchers.IO) {
+        val session = requireJellyfin()
+        val raw = get(
+            JellyfinUrls.libraryItems(session.baseUrl, session.userId, libraryId, kind.jellyfinItemTypes(), start, 60),
+            jellyfinHeaders(session.accessToken),
+        )
+        JellyfinParsing.page(raw, start)
+    }
+
+    suspend fun episodes(seriesId: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val session = requireJellyfin()
+        JellyfinParsing.parseItems(
+            get(JellyfinUrls.episodes(session.baseUrl, session.userId, seriesId), jellyfinHeaders(session.accessToken)),
+        ).items
+    }
+
+    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val session = requireJellyfin()
+        JellyfinParsing.parseItems(
+            get(JellyfinUrls.search(session.baseUrl, session.userId, query), jellyfinHeaders(session.accessToken)),
+        ).items
+    }
+
+    suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
+        val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
+        val headers = tvhHeaders(stored.username, stored.password)
+        val channels = TvHeadendParsing.parseChannels(get(TvHeadendUrls.channels(stored.baseUrl), headers))
+        val events = TvHeadendParsing.parseEvents(get(TvHeadendUrls.events(stored.baseUrl, 2000), headers))
+        val xml = loadXmltv()
+        val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
+        val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xml?.airings.orEmpty())
+        val now = System.currentTimeMillis() / 1000
+        val hours = settings.settings.value.live.safeWindowHours()
+        LiveGuide.assemble(
+            serverName = stored.serverName,
+            channels = mergedChannels,
+            airings = mergedEvents,
+            sort = settings.settings.value.live.sort,
+            windowStartSec = now - 30 * 60,
+            windowEndSec = now + hours * 3600,
+            preview = false,
+        )
+    }
+
+    suspend fun retro(): List<RetroChannel> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        val headers = jellyfinHeaders(stored.accessToken)
+        val libraries = JellyfinParsing.parseLibraries(get(JellyfinUrls.views(stored.baseUrl, stored.userId), headers))
+            .filter { it.kind.isVideo }
+        val items = linkedMapOf<String, List<MediaItem>>()
+        libraries.forEach { library ->
+            val page = JellyfinParsing.page(
+                get(
+                    JellyfinUrls.libraryItems(
+                        stored.baseUrl,
+                        stored.userId,
+                        library.id,
+                        library.kind.jellyfinItemTypes(),
+                        0,
+                        40,
+                    ),
+                    headers,
+                ),
+                0,
+            )
+            val collected = page.items.toMutableList()
+            if (library.kind == CollectionKind.SHOWS) {
+                page.items.take(6).forEach { series ->
+                    collected += JellyfinParsing.parseItems(
+                        get(JellyfinUrls.episodes(stored.baseUrl, stored.userId, series.id), headers),
+                    ).items
+                }
+            }
+            items[library.id] = collected
+        }
+        RetroPlanner.build(
+            RetroInput(
+                libraries = libraries,
+                itemsByLibrary = items,
+                options = settings.settings.value.retro.toOptions(),
+            ),
+        )
+    }
+
+    fun jellyfinPlay(item: MediaItem, startMs: Long): PlaybackSpec {
+        val stored = requireJellyfinBlocking()
+        val direct = settings.settings.value.playback.preferDirectPlay
+        val url = JellyfinUrls.stream(
+            StreamRequest(
+                baseUrl = stored.baseUrl,
+                itemId = item.id,
+                mediaSourceId = item.mediaSourceId,
+                startMs = startMs,
+                compatible = !direct,
+            ),
+        )
+        return PlaybackSpec(
+            title = item.title,
+            subtitle = item.seriesName,
+            url = url,
+            headers = jellyfinHeaders(stored.accessToken),
+            startMs = startMs,
+            kind = PlayKind.ON_DEMAND,
+        )
+    }
+
+    fun livePlay(channelId: String, name: String, programme: String?): PlaybackSpec {
+        val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
+        val url = TvHeadendUrls.stream(stored.baseUrl, channelId, settings.settings.value.live.streamProfile)
+        return PlaybackSpec(name, programme, url, tvhHeaders(stored.username, stored.password), 0, PlayKind.LIVE)
+    }
+
+    fun posterUrls(item: MediaItem): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        return Pictures.posters(base, item)
+    }
+
+    fun backdropUrls(item: MediaItem): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        return Pictures.backdrops(base, item)
+    }
+
+    private fun requireJellyfin(): StoredJellyfin {
+        val stored = session.vault.value.jellyfin ?: throw FriendlyException("Jellyfin is not connected.")
+        if (stored.accessToken.isNullOrBlank()) throw FriendlyException("Sign in to Jellyfin again. The key was not kept.")
+        return stored
+    }
+
+    private fun requireJellyfinBlocking(): StoredJellyfin = requireJellyfin()
+
+    private fun loadXmltv(): tv.netsky.core.guide.XmltvGuide? {
+        val url = settings.settings.value.live.xmltvUrl.trim()
+        if (url.isEmpty()) return null
+        return try {
+            Xmltv.parse(get(url))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun discoverJellyfin(): List<DiscoveredServer> {
+        val lock = wifi?.createMulticastLock("netsky")?.apply { setReferenceCounted(false); acquire() }
+        val socket = DatagramSocket(null)
+        return try {
+            socket.reuseAddress = true
+            socket.broadcast = true
+            socket.bind(InetSocketAddress(0))
+            val message = JellyfinDiscovery.MESSAGE.toByteArray()
+            socket.send(DatagramPacket(message, message.size, InetAddress.getByName("255.255.255.255"), JellyfinDiscovery.PORT))
+            val found = mutableListOf<DiscoveredServer>()
+            val deadline = System.currentTimeMillis() + 1200
+            val buffer = ByteArray(2048)
+            while (System.currentTimeMillis() < deadline && found.size < 8) {
+                socket.soTimeout = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(50)
+                try {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    socket.receive(packet)
+                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    JellyfinDiscovery.parse(text)?.let { found += it }
+                } catch (_: SocketTimeoutException) {
+                    break
+                }
+            }
+            found.distinctBy { it.id }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            socket.close()
+            if (lock?.isHeld == true) lock.release()
+        }
+    }
+
+    private fun localHosts(): List<String> {
+        val hosts = linkedSetOf<String>()
+        val interfaces = try {
+            NetworkInterface.getNetworkInterfaces().toList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        interfaces.forEach { nif ->
+            nif.interfaceAddresses.forEach { address ->
+                val ip = address.address
+                if (ip is Inet4Address && !ip.isLoopbackAddress) {
+                    val host = ip.hostAddress ?: return@forEach
+                    hosts += Ipv4Subnets.hosts(host, address.networkPrefixLength.toInt(), limit = 254)
+                }
+            }
+        }
+        return hosts.toList()
+    }
+
+    private fun probeJellyfin(base: String): DiscoveredServer? {
+        return try {
+            val info = JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base), client = probe)) ?: return null
+            DiscoveredServer(ServerKind.JELLYFIN, info.id.ifBlank { base }, info.name, base, info.version, true)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun probeTvHeadend(base: String): DiscoveredServer? {
+        return try {
+            val code = probeCode(TvHeadendUrls.serverInfo(base), emptyMap(), probe)
+            if (code == 401) {
+                return DiscoveredServer(ServerKind.TVHEADEND, "tvh:$base", "TVHeadend", base, null, true)
+            }
+            if (code !in 200..299) return null
+            val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base), client = probe), base) ?: return null
+            TvHeadendParsing.discovered(info, base, false)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun jellyfinHeaders(token: String?): Map<String, String> =
+        mapOf("Authorization" to JellyfinAuthHeader.build(session.deviceId(), token = token))
+
+    private fun tvhHeaders(username: String?, password: String?): Map<String, String> {
+        if (username.isNullOrBlank()) return emptyMap()
+        return mapOf("Authorization" to BasicAuth.header(username, password.orEmpty()))
+    }
+
+    private fun get(url: String, headers: Map<String, String> = emptyMap(), client: OkHttpClient = http): String =
+        execute(Request.Builder().url(url).get(), headers, client)
+
+    private fun post(url: String, json: String, headers: Map<String, String>): String =
+        execute(
+            Request.Builder().url(url).post(json.toRequestBody("application/json".toMediaType())),
+            headers,
+            http,
+        )
+
+    private fun execute(seed: Request.Builder, headers: Map<String, String>, client: OkHttpClient): String {
+        headers.forEach { (name, value) -> seed.header(name, value) }
+        seed.header("Accept", "application/json")
+        seed.header("User-Agent", NetSkyInfo.USER_AGENT)
+        try {
+            client.newCall(seed.build()).execute().use { response ->
+                val body = response.body.string()
+                Log.i("NetSky", LogRedactor.redact("${response.request.method} ${response.request.url} -> ${response.code}"))
+                if (!response.isSuccessful) throw FriendlyException(httpMessage(response.code))
+                return body
+            }
+        } catch (error: FriendlyException) {
+            throw error
+        } catch (_: SocketTimeoutException) {
+            throw FriendlyException("The server took too long to answer.")
+        } catch (_: Exception) {
+            throw FriendlyException("Could not reach the server.")
+        }
+    }
+
+    private fun probeCode(url: String, headers: Map<String, String>, client: OkHttpClient = probe): Int {
+        val builder = Request.Builder().url(url).get()
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        client.newCall(builder.build()).execute().use { return it.code }
+    }
+
+    private fun httpMessage(code: Int): String = when (code) {
+        401 -> "The username or password was not accepted."
+        403 -> "This account is not allowed to see that."
+        else -> "The server answered HTTP $code."
+    }
+}
+
+fun hostOf(url: String): String? = runCatching { URI(url).host }.getOrNull()
+
+private fun jsonString(value: String): String = buildString {
+    append('"')
+    value.forEach { character ->
+        when (character) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            else -> append(character)
+        }
+    }
+    append('"')
+}
+
+fun explain(error: Throwable): String = when (error) {
+    is FriendlyException -> error.message ?: "Something went sideways."
+    else -> "Something went sideways."
+}
+
+fun previewHome(settings: NetSkySettings): OnDemandHome = ShowcaseCatalog.home(settings.onDemand)
+
+fun previewGuide(settings: NetSkySettings): GuideSnapshot = ShowcaseCatalog.guide(System.currentTimeMillis() / 1000, settings)
+
+fun previewRetro(settings: NetSkySettings): List<RetroChannel> = ShowcaseCatalog.retro(settings.retro)

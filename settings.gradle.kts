@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "netsky"
 include(":core")
+include(":app")
