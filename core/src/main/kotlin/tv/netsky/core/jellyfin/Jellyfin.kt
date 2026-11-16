@@ -1,0 +1,427 @@
+package tv.netsky.core.jellyfin
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import tv.netsky.core.NetSkyInfo
+import tv.netsky.core.json.NetSkyJson
+import tv.netsky.core.model.CollectionKind
+import tv.netsky.core.model.DiscoveredServer
+import tv.netsky.core.model.Library
+import tv.netsky.core.model.LibraryPage
+import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.MediaType
+import tv.netsky.core.model.ServerKind
+import tv.netsky.core.net.FormEncoding
+import tv.netsky.core.net.ServerAddress
+
+@Serializable
+data class JellyfinDiscoveryDto(
+    @SerialName("Address") val address: String? = null,
+    @SerialName("Id") val id: String? = null,
+    @SerialName("Name") val name: String? = null,
+)
+
+@Serializable
+data class JellyfinPublicInfoDto(
+    @SerialName("ServerName") val serverName: String = "Jellyfin",
+    @SerialName("Version") val version: String = "",
+    @SerialName("Id") val id: String = "",
+)
+
+@Serializable
+data class JellyfinUserDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String = "",
+)
+
+@Serializable
+data class JellyfinAuthDto(
+    @SerialName("AccessToken") val accessToken: String? = null,
+    @SerialName("ServerId") val serverId: String? = null,
+    @SerialName("User") val user: JellyfinUserDto? = null,
+)
+
+@Serializable
+data class JellyfinUserDataDto(
+    @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0,
+    @SerialName("PlayedPercentage") val playedPercentage: Double? = null,
+    @SerialName("Played") val played: Boolean = false,
+)
+
+@Serializable
+data class JellyfinMediaSourceDto(
+    @SerialName("Id") val id: String? = null,
+)
+
+@Serializable
+data class JellyfinItemDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Type") val type: String = "",
+    @SerialName("Overview") val overview: String? = null,
+    @SerialName("ProductionYear") val productionYear: Int? = null,
+    @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    @SerialName("CommunityRating") val communityRating: Double? = null,
+    @SerialName("OfficialRating") val officialRating: String? = null,
+    @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
+    @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
+    @SerialName("SeriesName") val seriesName: String? = null,
+    @SerialName("SeriesId") val seriesId: String? = null,
+    @SerialName("ParentIndexNumber") val parentIndexNumber: Int? = null,
+    @SerialName("IndexNumber") val indexNumber: Int? = null,
+    @SerialName("ParentId") val parentId: String? = null,
+    @SerialName("ChildCount") val childCount: Int? = null,
+    @SerialName("UserData") val userData: JellyfinUserDataDto? = null,
+    @SerialName("CollectionType") val collectionType: String? = null,
+    @SerialName("MediaSources") val mediaSources: List<JellyfinMediaSourceDto> = emptyList(),
+)
+
+data class JellyfinServerInfo(
+    val name: String,
+    val version: String,
+    val id: String,
+)
+
+data class JellyfinLogin(
+    val accessToken: String,
+    val userId: String,
+    val username: String,
+    val serverId: String,
+)
+
+data class ParsedItems(
+    val items: List<MediaItem>,
+    val total: Int,
+)
+
+enum class ImageKind { PRIMARY, BACKDROP, THUMB, LOGO, BANNER }
+
+data class StreamRequest(
+    val baseUrl: String,
+    val itemId: String,
+    val mediaSourceId: String?,
+    val startMs: Long = 0,
+    val compatible: Boolean = false,
+    val maxBitrate: Int = 20_000_000,
+)
+
+object JellyfinAuthHeader {
+    fun build(deviceId: String, version: String = NetSkyInfo.VERSION, token: String? = null): String {
+        val safeDevice = deviceId.replace("\"", "").ifBlank { "netsky" }
+        val base = "MediaBrowser Client=\"${NetSkyInfo.CLIENT}\", Device=\"${NetSkyInfo.DEVICE}\", " +
+            "DeviceId=\"$safeDevice\", Version=\"$version\""
+        return if (token.isNullOrBlank()) base else "$base, Token=\"$token\""
+    }
+}
+
+object JellyfinDiscovery {
+    const val MESSAGE = "who is JellyfinServer?"
+    const val MESSAGE_CAPITALISED = "Who is JellyfinServer?"
+    const val PORT = 7359
+
+    fun parse(raw: String): DiscoveredServer? {
+        val dto = try {
+            NetSkyJson.json.decodeFromString<JellyfinDiscoveryDto>(raw)
+        } catch (_: Exception) {
+            return null
+        }
+        val address = dto.address?.takeIf { it.isNotBlank() } ?: return null
+        val base = ServerAddress.normalizeBaseUrl(address) ?: return null
+        val id = dto.id?.takeIf { it.isNotBlank() } ?: base
+        val name = dto.name?.takeIf { it.isNotBlank() } ?: "Jellyfin"
+        return DiscoveredServer(
+            kind = ServerKind.JELLYFIN,
+            id = id,
+            name = name,
+            baseUrl = base,
+            needsPassword = true,
+        )
+    }
+}
+
+object JellyfinParsing {
+    fun parsePublicInfo(raw: String): JellyfinServerInfo? {
+        val dto = decode<JellyfinPublicInfoDto>(raw) ?: return null
+        if (dto.id.isBlank() && dto.serverName.isBlank()) return null
+        return JellyfinServerInfo(
+            name = dto.serverName.ifBlank { "Jellyfin" },
+            version = dto.version,
+            id = dto.id.ifBlank { dto.serverName },
+        )
+    }
+
+    fun parseLogin(raw: String): JellyfinLogin? {
+        val dto = decode<JellyfinAuthDto>(raw) ?: return null
+        val token = dto.accessToken?.takeIf { it.isNotBlank() } ?: return null
+        val user = dto.user ?: return null
+        if (user.id.isBlank()) return null
+        return JellyfinLogin(
+            accessToken = token,
+            userId = user.id,
+            username = user.name,
+            serverId = dto.serverId.orEmpty(),
+        )
+    }
+
+    fun parseItems(raw: String): ParsedItems {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return ParsedItems(emptyList(), 0)
+        }
+        val array: JsonArray
+        val total: Int
+        when (element) {
+            is JsonArray -> {
+                array = element
+                total = element.size
+            }
+            is JsonObject -> {
+                array = element["Items"] as? JsonArray ?: JsonArray(emptyList())
+                total = (element["TotalRecordCount"] as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.content
+                    ?.toIntOrNull()
+                    ?: array.size
+            }
+            else -> return ParsedItems(emptyList(), 0)
+        }
+        val items = array.mapNotNull { node ->
+            try {
+                NetSkyJson.json.decodeFromJsonElement(JellyfinItemDto.serializer(), node).toMedia()
+            } catch (_: Exception) {
+                null
+            }
+        }.filter { it.id.isNotBlank() }
+        return ParsedItems(items, total)
+    }
+
+    fun parseLibraries(raw: String): List<Library> = librariesFromRaw(raw)
+
+    private fun librariesFromRaw(raw: String): List<Library> {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val array = when (element) {
+            is JsonArray -> element
+            is JsonObject -> element["Items"] as? JsonArray ?: return emptyList()
+            else -> return emptyList()
+        }
+        return array.mapNotNull { node ->
+            val dto = try {
+                NetSkyJson.json.decodeFromJsonElement(JellyfinItemDto.serializer(), node)
+            } catch (_: Exception) {
+                return@mapNotNull null
+            }
+            if (dto.id.isBlank()) return@mapNotNull null
+            Library(
+                id = dto.id,
+                name = dto.name.ifBlank { "Library" },
+                kind = mapCollection(dto.collectionType),
+            )
+        }
+    }
+
+    fun page(raw: String, start: Int): LibraryPage {
+        val parsed = parseItems(raw)
+        return LibraryPage(parsed.items, parsed.total, start)
+    }
+
+    private inline fun <reified T> decode(raw: String): T? = try {
+        NetSkyJson.json.decodeFromString<T>(raw)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun mapCollection(raw: String?): CollectionKind = when (raw?.lowercase()) {
+    "movies" -> CollectionKind.MOVIES
+    "tvshows" -> CollectionKind.SHOWS
+    "music" -> CollectionKind.MUSIC
+    "books" -> CollectionKind.BOOKS
+    "homevideos", "photos" -> CollectionKind.HOME
+    else -> CollectionKind.MIXED
+}
+
+fun CollectionKind.jellyfinItemTypes(): String = when (this) {
+    CollectionKind.MOVIES -> "Movie"
+    CollectionKind.SHOWS -> "Series"
+    CollectionKind.MUSIC -> "Audio"
+    else -> "Movie,Series"
+}
+
+fun JellyfinItemDto.toMedia(): MediaItem {
+    val mediaType = when (type.lowercase()) {
+        "movie" -> MediaType.MOVIE
+        "series" -> MediaType.SERIES
+        "episode" -> MediaType.EPISODE
+        "season" -> MediaType.SEASON
+        "boxset" -> MediaType.COLLECTION
+        "collectionfolder" -> MediaType.LIBRARY
+        else -> MediaType.OTHER
+    }
+    return MediaItem(
+        id = id,
+        title = name.ifBlank { "Untitled" },
+        type = mediaType,
+        overview = overview?.trim()?.ifBlank { null },
+        year = productionYear,
+        runtimeMs = runTimeTicks?.takeIf { it > 0 }?.div(10_000),
+        communityRating = communityRating?.toFloat(),
+        officialRating = officialRating?.ifBlank { null },
+        genres = genres.map { it.trim() }.filter { it.isNotEmpty() },
+        primaryTag = imageTags["Primary"],
+        backdropTag = backdropImageTags.firstOrNull(),
+        thumbTag = imageTags["Thumb"],
+        logoTag = imageTags["Logo"],
+        seriesName = seriesName?.ifBlank { null },
+        seriesId = seriesId?.ifBlank { null },
+        seasonNumber = parentIndexNumber,
+        episodeNumber = indexNumber,
+        parentId = parentId,
+        childCount = childCount,
+        resumePositionMs = userData?.playbackPositionTicks?.takeIf { it > 0 }?.div(10_000),
+        playedPercentage = userData?.playedPercentage?.toFloat(),
+        mediaSourceId = mediaSources.firstOrNull()?.id,
+        artworkSeed = (name.ifBlank { id }).hashCode(),
+    )
+}
+
+object JellyfinUrls {
+    fun image(
+        baseUrl: String,
+        itemId: String,
+        kind: ImageKind,
+        tag: String?,
+        maxWidth: Int,
+    ): String {
+        val root = baseUrl.trimEnd('/')
+        val imageType = when (kind) {
+            ImageKind.BACKDROP -> "Backdrop"
+            ImageKind.THUMB -> "Thumb"
+            ImageKind.LOGO -> "Logo"
+            ImageKind.BANNER -> "Banner"
+            ImageKind.PRIMARY -> "Primary"
+        }
+        val tagQuery = tag?.takeIf { it.isNotBlank() }?.let { "&tag=${FormEncoding.encode(it)}" }.orEmpty()
+        return "$root/Items/${FormEncoding.encode(itemId)}/Images/$imageType?maxWidth=$maxWidth&quality=90$tagQuery"
+    }
+
+    fun stream(request: StreamRequest): String {
+        val root = request.baseUrl.trimEnd('/')
+        val id = FormEncoding.encode(request.itemId)
+        val params = mutableListOf<String>()
+        request.mediaSourceId?.takeIf { it.isNotBlank() }?.let {
+            params += "MediaSourceId=${FormEncoding.encode(it)}"
+        }
+        if (request.startMs > 0) {
+            params += "StartTimeTicks=${request.startMs * 10_000}"
+        }
+        return if (request.compatible) {
+            params += "VideoCodec=h264,hevc"
+            params += "AudioCodec=aac,mp3,opus"
+            params += "MaxStreamingBitrate=${request.maxBitrate}"
+            "$root/Videos/$id/master.m3u8?${params.joinToString("&")}"
+        } else {
+            params += "Static=true"
+            "$root/Videos/$id/stream?${params.joinToString("&")}"
+        }
+    }
+
+    fun views(baseUrl: String, userId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Views"
+
+    fun resume(baseUrl: String, userId: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/Resume" +
+            "?Limit=$limit&MediaTypes=Video&Fields=${fields()}"
+
+    fun nextUp(baseUrl: String, userId: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Shows/NextUp?UserId=${FormEncoding.encode(userId)}&Limit=$limit&Fields=${fields()}"
+
+    fun latest(baseUrl: String, userId: String, libraryId: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/Latest" +
+            "?ParentId=${FormEncoding.encode(libraryId)}&Limit=$limit&Fields=${fields()}"
+
+    fun libraryItems(
+        baseUrl: String,
+        userId: String,
+        libraryId: String,
+        itemTypes: String,
+        start: Int,
+        limit: Int,
+    ): String = "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+        "?ParentId=${FormEncoding.encode(libraryId)}" +
+        "&Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+        "&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=${fields()}"
+
+    fun episodes(baseUrl: String, userId: String, seriesId: String): String =
+        "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
+            "?UserId=${FormEncoding.encode(userId)}&Fields=${fields()}"
+
+    fun search(baseUrl: String, userId: String, query: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +
+            "&IncludeItemTypes=Movie,Series,Episode&Limit=40&Fields=${fields()}"
+
+    fun publicInfo(baseUrl: String): String = "${baseUrl.trimEnd('/')}/System/Info/Public"
+
+    fun authenticate(baseUrl: String): String = "${baseUrl.trimEnd('/')}/Users/AuthenticateByName"
+
+    private fun fields(): String = FormEncoding.encode(
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,ImageTags,BackdropImageTags",
+    )
+}
+
+enum class PlaybackReportKind { START, PROGRESS, STOP }
+
+@Serializable
+data class PlaybackReportBody(
+    @SerialName("ItemId") val itemId: String,
+    @SerialName("MediaSourceId") val mediaSourceId: String? = null,
+    @SerialName("PositionTicks") val positionTicks: Long,
+    @SerialName("IsPaused") val isPaused: Boolean = false,
+    @SerialName("PlayMethod") val playMethod: String = "DirectPlay",
+    @SerialName("PlaySessionId") val playSessionId: String,
+    @SerialName("EventName") val eventName: String? = null,
+)
+
+object JellyfinPlaybackReport {
+    fun path(kind: PlaybackReportKind): String = when (kind) {
+        PlaybackReportKind.START -> "Sessions/Playing"
+        PlaybackReportKind.PROGRESS -> "Sessions/Playing/Progress"
+        PlaybackReportKind.STOP -> "Sessions/Playing/Stopped"
+    }
+
+    fun body(
+        itemId: String,
+        mediaSourceId: String?,
+        positionMs: Long,
+        playSessionId: String,
+        kind: PlaybackReportKind,
+        paused: Boolean,
+        directPlay: Boolean,
+    ): String {
+        val event = when {
+            kind != PlaybackReportKind.PROGRESS -> null
+            paused -> "Pause"
+            else -> "TimeUpdate"
+        }
+        val payload = PlaybackReportBody(
+            itemId = itemId,
+            mediaSourceId = mediaSourceId,
+            positionTicks = positionMs.coerceAtLeast(0) * 10_000,
+            isPaused = paused,
+            playMethod = if (directPlay) "DirectPlay" else "Transcode",
+            playSessionId = playSessionId,
+            eventName = event,
+        )
+        return NetSkyJson.json.encodeToString(payload)
+    }
+}

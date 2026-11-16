@@ -1,0 +1,292 @@
+package tv.netsky.core.catalog
+
+import tv.netsky.core.model.Airing
+import tv.netsky.core.model.ChannelSort
+import tv.netsky.core.model.GuideChannel
+import tv.netsky.core.model.GuideSnapshot
+import tv.netsky.core.model.HomeRow
+import tv.netsky.core.model.Library
+import tv.netsky.core.model.LiveChannel
+import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.MediaType
+import tv.netsky.core.model.OnDemandSettings
+import tv.netsky.core.model.RetroChannel
+import tv.netsky.core.model.RetroChannelKind
+import tv.netsky.core.model.RetroOptions
+import tv.netsky.core.model.TeletextColor
+import tv.netsky.core.model.isVideo
+import tv.netsky.core.text.decadeLabel
+import tv.netsky.core.util.floorMod
+import kotlin.random.Random
+
+object OnDemandCatalog {
+    fun build(
+        libraries: List<Library>,
+        resume: List<MediaItem>,
+        nextUp: List<MediaItem>,
+        latestByLibrary: Map<String, List<MediaItem>>,
+        settings: OnDemandSettings,
+    ): List<HomeRow> {
+        val hidden = settings.hiddenLibraryIds.toSet()
+        val rows = mutableListOf<HomeRow>()
+        if (settings.continueWatching) {
+            val items = resume.filter { (it.resumePositionMs ?: 0L) >= settings.resumeThresholdMs }
+            if (items.isNotEmpty()) rows += HomeRow("resume", "Continue Watching", items)
+        }
+        if (settings.nextUp && nextUp.isNotEmpty()) {
+            rows += HomeRow("nextup", "Next Up", nextUp)
+        }
+        libraries.filter { it.id !in hidden && it.kind.isVideo }.forEach { library ->
+            val items = latestByLibrary[library.id].orEmpty()
+            if (items.isNotEmpty()) {
+                rows += HomeRow(id = "lib-${library.id}", title = library.name, items = items, libraryId = library.id)
+            }
+        }
+        return rows
+    }
+}
+
+object LiveGuide {
+    fun assemble(
+        serverName: String,
+        channels: List<LiveChannel>,
+        airings: List<Airing>,
+        sort: ChannelSort,
+        windowStartSec: Long,
+        windowEndSec: Long,
+        preview: Boolean,
+    ): GuideSnapshot {
+        val grouped = airings
+            .filter { it.endEpochSec > windowStartSec && it.startEpochSec < windowEndSec }
+            .groupBy { it.channelId }
+        val sorted = when (sort) {
+            ChannelSort.NUMBER -> channels.sortedWith(compareBy({ it.sortNumber }, { it.name.lowercase() }))
+            ChannelSort.NAME -> channels.sortedBy { it.name.lowercase() }
+        }
+        val lanes = sorted.map { channel ->
+            GuideChannel(
+                channel = channel,
+                airings = grouped[channel.id].orEmpty().sortedBy { it.startEpochSec },
+            )
+        }
+        return GuideSnapshot(
+            serverName = serverName,
+            channels = lanes,
+            windowStartEpochSec = windowStartSec,
+            windowEndEpochSec = windowEndSec,
+            preview = preview,
+        )
+    }
+}
+
+data class RetroInput(
+    val libraries: List<Library>,
+    val itemsByLibrary: Map<String, List<MediaItem>>,
+    val options: RetroOptions = RetroOptions(),
+    val shuffleSeed: Int = 20_200_101,
+)
+
+/**
+ * Builds the virtual teletext channels NetSky airs from a Jellyfin library.
+ * Movie libraries, genres, decades, and series marathons each become a station.
+ */
+object RetroPlanner {
+    const val INDEX_PAGE = 100
+    const val MAX_PAGE = 899
+
+    fun build(input: RetroInput): List<RetroChannel> {
+        val options = input.options
+        val cap = options.maxItemsPerChannel.coerceIn(1, 200)
+        val channels = mutableListOf<RetroChannel>()
+
+        fun add(
+            name: String,
+            tagline: String,
+            kind: RetroChannelKind,
+            color: TeletextColor,
+            items: List<MediaItem>,
+            preserveOrder: Boolean,
+        ) {
+            val page = INDEX_PAGE + channels.size + 1
+            if (page > MAX_PAGE) return
+            val cleaned = items
+                .asSequence()
+                .filter { it.type == MediaType.MOVIE || it.type == MediaType.EPISODE }
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+                .let { sequence -> if (preserveOrder) sequence else sequence.sortedBy { it.title.lowercase() } }
+                .take(cap)
+                .toList()
+            if (cleaned.isEmpty()) return
+            channels += RetroChannel(
+                number = channels.size + 1,
+                page = page,
+                name = name.uppercase(),
+                tagline = tagline.uppercase(),
+                kind = kind,
+                color = color,
+                items = cleaned,
+            )
+        }
+
+        if (options.groupByLibrary) {
+            input.libraries.filter { it.kind.isVideo }.forEach { library ->
+                add(
+                    name = library.name,
+                    tagline = "From your ${library.name} library",
+                    kind = RetroChannelKind.LIBRARY,
+                    color = TeletextColor.CYAN,
+                    items = input.itemsByLibrary[library.id].orEmpty(),
+                    preserveOrder = false,
+                )
+            }
+        }
+
+        val pool = input.itemsByLibrary.values.flatten()
+        if (options.groupByGenre) {
+            val byGenre = linkedMapOf<String, MutableList<MediaItem>>()
+            pool.forEach { item ->
+                if (item.type != MediaType.MOVIE && item.type != MediaType.EPISODE) return@forEach
+                item.genres.forEach { genre ->
+                    val key = genre.trim()
+                    if (key.isNotEmpty()) byGenre.getOrPut(key) { mutableListOf() }.add(item)
+                }
+            }
+            byGenre.entries
+                .sortedByDescending { it.value.size }
+                .take(options.maxGenreChannels.coerceIn(0, 24))
+                .forEach { (genre, items) ->
+                    add(genre, "A night of $genre", RetroChannelKind.GENRE, TeletextColor.YELLOW, items, false)
+                }
+        }
+        if (options.groupByDecade) {
+            val decades = java.util.TreeMap<String, MutableList<MediaItem>>()
+            pool.forEach { item ->
+                if (item.type != MediaType.MOVIE) return@forEach
+                val label = decadeLabel(item.year) ?: return@forEach
+                decades.getOrPut(label) { mutableListOf() }.add(item)
+            }
+            decades.forEach { (label, items) ->
+                add(label, "Broadcast from the $label", RetroChannelKind.DECADE, TeletextColor.GREEN, items, false)
+            }
+        }
+        if (options.seriesMarathons) {
+            val minimum = options.minEpisodesForMarathon.coerceIn(1, 20)
+            val shows = java.util.TreeMap<String, MutableList<MediaItem>>(String.CASE_INSENSITIVE_ORDER)
+            pool.forEach { item ->
+                if (item.type != MediaType.EPISODE) return@forEach
+                val show = item.seriesName?.trim().orEmpty()
+                if (show.isEmpty()) return@forEach
+                shows.getOrPut(show) { mutableListOf() }.add(item)
+            }
+            shows.forEach { (show, episodes) ->
+                if (episodes.size < minimum) return@forEach
+                val ordered = episodes.sortedWith(
+                    compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }),
+                )
+                add(show, "Marathon", RetroChannelKind.SERIES, TeletextColor.MAGENTA, ordered, true)
+            }
+        }
+        val movies = pool.filter { it.type == MediaType.MOVIE }
+        if (options.includeShorts) {
+            add(
+                "Night Light",
+                "Under 90 minutes",
+                RetroChannelKind.SHORTS,
+                TeletextColor.WHITE,
+                movies.filter { (it.runtimeMs ?: Long.MAX_VALUE) < 90 * 60_000L },
+                false,
+            )
+        }
+        if (options.includeEpics) {
+            add(
+                "Double Feature",
+                "Over 140 minutes",
+                RetroChannelKind.EPICS,
+                TeletextColor.RED,
+                movies.filter { (it.runtimeMs ?: 0L) >= 140 * 60_000L },
+                false,
+            )
+        }
+        if (options.includeSurprise) {
+            val shuffled = movies.shuffled(Random(input.shuffleSeed))
+            add("Surprise", "Shuffled from your libraries", RetroChannelKind.SURPRISE, TeletextColor.BLUE, shuffled, true)
+        }
+        return channels
+    }
+
+    fun zap(channels: List<RetroChannel>, currentNumber: Int, delta: Int): RetroChannel? {
+        if (channels.isEmpty()) return null
+        val index = channels.indexOfFirst { it.number == currentNumber }.let { if (it < 0) 0 else it }
+        return channels[floorMod(index + delta, channels.size)]
+    }
+
+    fun byPage(channels: List<RetroChannel>, page: Int): RetroChannel? {
+        if (page == INDEX_PAGE) return null
+        return channels.firstOrNull { it.page == page }
+    }
+}
+
+object VirtualBroadcast {
+    private const val FALLBACK_RUNTIME_MS = 45 * 60_000L
+
+    fun onAir(items: List<MediaItem>, nowEpochMs: Long, originEpochMs: Long): tv.netsky.core.model.BroadcastSlot? {
+        if (items.isEmpty()) return null
+        val durations = items.map { (it.runtimeMs ?: FALLBACK_RUNTIME_MS).coerceAtLeast(60_000L) }
+        val cycle = durations.sum()
+        if (cycle <= 0L) return null
+        val elapsed = floorMod(nowEpochMs - originEpochMs, cycle)
+        var cursor = 0L
+        for (index in items.indices) {
+            val duration = durations[index]
+            if (elapsed < cursor + duration) {
+                val offset = elapsed - cursor
+                val start = nowEpochMs - offset
+                return tv.netsky.core.model.BroadcastSlot(
+                    item = items[index],
+                    startEpochMs = start,
+                    endEpochMs = start + duration,
+                    offsetMs = offset,
+                )
+            }
+            cursor += duration
+        }
+        return null
+    }
+
+    fun upNext(items: List<MediaItem>, nowEpochMs: Long, originEpochMs: Long): MediaItem? {
+        val slot = onAir(items, nowEpochMs, originEpochMs) ?: return null
+        if (items.size == 1) return items.first()
+        val index = items.indexOfFirst { it.id == slot.item.id }
+        if (index < 0) return items.first()
+        return items[floorMod(index + 1, items.size)]
+    }
+}
+
+/**
+ * Three-digit teletext page entry. Fire TV number keys feed this one digit at a time.
+ */
+class TeletextBuffer {
+    private val digits = StringBuilder()
+
+    fun push(digit: Int): Int? {
+        if (digit !in 0..9) return null
+        digits.append(digit)
+        if (digits.length >= 3) {
+            val page = digits.toString().toInt()
+            digits.clear()
+            return page
+        }
+        return null
+    }
+
+    fun clear() {
+        digits.clear()
+    }
+
+    fun partial(): String = digits.toString()
+}
+
+object TeletextPages {
+    fun isValid(page: Int): Boolean = page in 100..899
+}

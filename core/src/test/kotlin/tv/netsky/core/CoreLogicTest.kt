@@ -1,0 +1,493 @@
+package tv.netsky.core
+
+import tv.netsky.core.catalog.LiveGuide
+import tv.netsky.core.catalog.OnDemandCatalog
+import tv.netsky.core.catalog.RetroInput
+import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.catalog.TeletextBuffer
+import tv.netsky.core.catalog.TeletextPages
+import tv.netsky.core.catalog.VirtualBroadcast
+import tv.netsky.core.jellyfin.ImageKind
+import tv.netsky.core.jellyfin.JellyfinAuthHeader
+import tv.netsky.core.jellyfin.JellyfinDiscovery
+import tv.netsky.core.jellyfin.JellyfinParsing
+import tv.netsky.core.jellyfin.JellyfinPlaybackReport
+import tv.netsky.core.jellyfin.JellyfinUrls
+import tv.netsky.core.jellyfin.PlaybackReportKind
+import tv.netsky.core.jellyfin.StreamRequest
+import tv.netsky.core.model.Airing
+import tv.netsky.core.model.ChannelSort
+import tv.netsky.core.model.CollectionKind
+import tv.netsky.core.model.Library
+import tv.netsky.core.model.LiveChannel
+import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.MediaType
+import tv.netsky.core.model.NetSkySettings
+import tv.netsky.core.model.OnDemandSettings
+import tv.netsky.core.model.RetroOptions
+import tv.netsky.core.model.RetroSettings
+import tv.netsky.core.model.ServerVault
+import tv.netsky.core.model.StoredJellyfin
+import tv.netsky.core.model.StoredTvHeadend
+import tv.netsky.core.model.safeJellyfinPort
+import tv.netsky.core.model.safeTvhPort
+import tv.netsky.core.model.toOptions
+import tv.netsky.core.net.BasicAuth
+import tv.netsky.core.net.Ipv4Subnets
+import tv.netsky.core.net.LogRedactor
+import tv.netsky.core.net.ServerAddress
+import tv.netsky.core.showcase.ShowcaseCatalog
+import tv.netsky.core.store.SettingsCodec
+import tv.netsky.core.store.VaultCodec
+import tv.netsky.core.text.Clocks
+import tv.netsky.core.text.Durations
+import tv.netsky.core.text.Ratings
+import tv.netsky.core.text.decadeLabel
+import tv.netsky.core.tvheadend.TvHeadendParsing
+import tv.netsky.core.tvheadend.TvHeadendUrls
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CoreLogicTest {
+    @Test
+    fun discoveryMessageMatchesTheOfficialClient() {
+        assertEquals("who is JellyfinServer?", JellyfinDiscovery.MESSAGE)
+        assertEquals(7359, JellyfinDiscovery.PORT)
+    }
+
+    @Test
+    fun parsesJellyfinDiscoveryResponse() {
+        val raw = """{"Address":"http://192.168.1.20:8096/","Id":"abc","Name":"Harbor"}"""
+        val found = JellyfinDiscovery.parse(raw)
+        assertNotNull(found)
+        assertEquals("http://192.168.1.20:8096", found.baseUrl)
+        assertEquals("Harbor", found.name)
+        assertEquals("abc", found.id)
+        assertTrue(found.needsPassword)
+    }
+
+    @Test
+    fun rejectsBrokenDiscoveryPayloads() {
+        assertNull(JellyfinDiscovery.parse("not json"))
+        assertNull(JellyfinDiscovery.parse("""{"Name":"Nope"}"""))
+        assertNull(JellyfinDiscovery.parse(""))
+    }
+
+    @Test
+    fun parsesJellyfinPublicInfoAndLogin() {
+        val info = JellyfinParsing.parsePublicInfo("""{"ServerName":"Harbor","Version":"10.10.0","Id":"srv"}""")
+        assertEquals("Harbor", info?.name)
+        assertEquals("10.10.0", info?.version)
+        val login = JellyfinParsing.parseLogin(
+            """{"AccessToken":"secret-token","ServerId":"srv","User":{"Id":"user-1","Name":"ada"}}""",
+        )
+        assertEquals("user-1", login?.userId)
+        assertEquals("secret-token", login?.accessToken)
+        assertNull(JellyfinParsing.parseLogin("""{"User":{"Id":"u","Name":"a"}}"""))
+    }
+
+    @Test
+    fun parsesItemsAndSkipsGarbageEntries() {
+        val raw = """
+            {
+              "Items": [
+                {
+                  "Id": "m1",
+                  "Name": "Neon Harbor",
+                  "Type": "Movie",
+                  "ProductionYear": 2024,
+                  "RunTimeTicks": 600000000,
+                  "CommunityRating": 8.25,
+                  "Genres": ["Science Fiction"],
+                  "ImageTags": {"Primary": "tag1"},
+                  "BackdropImageTags": ["back1"],
+                  "UserData": {"PlaybackPositionTicks": 300000000, "PlayedPercentage": 12.5},
+                  "MediaSources": [{"Id": "src1"}]
+                },
+                {"Name": "broken"}
+              ],
+              "TotalRecordCount": 40
+            }
+        """.trimIndent()
+        val parsed = JellyfinParsing.parseItems(raw)
+        assertEquals(1, parsed.items.size)
+        assertEquals(40, parsed.total)
+        val item = parsed.items.first()
+        assertEquals(MediaType.MOVIE, item.type)
+        assertEquals(60_000L, item.runtimeMs)
+        assertEquals(30_000L, item.resumePositionMs)
+        assertEquals("src1", item.mediaSourceId)
+        assertEquals("tag1", item.primaryTag)
+    }
+
+    @Test
+    fun parsesLibrariesByCollectionType() {
+        val raw = """
+            {"Items":[
+              {"Id":"a","Name":"Films","CollectionType":"movies","Type":"CollectionFolder"},
+              {"Id":"b","Name":"Songs","CollectionType":"music","Type":"CollectionFolder"}
+            ]}
+        """.trimIndent()
+        val libraries = JellyfinParsing.parseLibraries(raw)
+        assertEquals(CollectionKind.MOVIES, libraries[0].kind)
+        assertEquals(CollectionKind.MUSIC, libraries[1].kind)
+    }
+
+    @Test
+    fun streamUrlsCarryNoSecrets() {
+        val direct = JellyfinUrls.stream(
+            StreamRequest("http://host:8096/", "movie 1", "src", startMs = 1500, compatible = false),
+        )
+        assertTrue(direct.startsWith("http://host:8096/Videos/movie+1/stream?"))
+        assertTrue(direct.contains("Static=true"))
+        assertTrue(direct.contains("StartTimeTicks=15000000"))
+        assertFalse(direct.contains("api_key"))
+        assertFalse(direct.contains("Token"))
+        val hls = JellyfinUrls.stream(
+            StreamRequest("http://host:8096", "m1", null, compatible = true),
+        )
+        assertTrue(hls.endsWith(".m3u8") || hls.contains("master.m3u8"))
+        assertFalse(hls.contains("StartTimeTicks"))
+        val image = JellyfinUrls.image("http://host:8096", "m1", ImageKind.BACKDROP, "t", 1280)
+        assertTrue(image.contains("/Images/Backdrop"))
+        assertFalse(image.contains("api_key"))
+    }
+
+    @Test
+    fun authHeaderOmitsTokenUntilPresent() {
+        val anonymous = JellyfinAuthHeader.build("device-1")
+        assertFalse(anonymous.contains("Token="))
+        assertTrue(anonymous.contains("Client=\"NetSky\""))
+        val signedIn = JellyfinAuthHeader.build("device-1", token = "abc")
+        assertTrue(signedIn.contains("Token=\"abc\""))
+        assertFalse(JellyfinAuthHeader.build("bad\"id").contains("bad\"id"))
+    }
+
+    @Test
+    fun playbackReportUsesTheRightPathAndTicks() {
+        assertEquals("Sessions/Playing", JellyfinPlaybackReport.path(PlaybackReportKind.START))
+        assertEquals("Sessions/Playing/Progress", JellyfinPlaybackReport.path(PlaybackReportKind.PROGRESS))
+        val body = JellyfinPlaybackReport.body(
+            itemId = "m1",
+            mediaSourceId = "src",
+            positionMs = 2500,
+            playSessionId = "play-1",
+            kind = PlaybackReportKind.PROGRESS,
+            paused = false,
+            directPlay = true,
+        )
+        assertTrue(body.contains("\"PositionTicks\":25000000"))
+        assertTrue(body.contains("DirectPlay"))
+        assertTrue(body.contains("TimeUpdate"))
+        assertFalse(body.contains("secret"))
+    }
+
+    @Test
+    fun catalogHidesEmptyAndNonVideoLibraries() {
+        val movies = Library("movies", "Films", CollectionKind.MOVIES)
+        val music = Library("music", "Songs", CollectionKind.MUSIC)
+        val hidden = Library("old", "Old", CollectionKind.MOVIES)
+        val rows = OnDemandCatalog.build(
+            libraries = listOf(movies, music, hidden),
+            resume = listOf(movie("a", resume = 2_000), movie("b", resume = 30_000)),
+            nextUp = listOf(movie("c")),
+            latestByLibrary = mapOf("movies" to listOf(movie("d")), "old" to listOf(movie("e"))),
+            settings = OnDemandSettings(hiddenLibraryIds = listOf("old"), resumeThresholdMs = 15_000),
+        )
+        assertEquals(listOf("Continue Watching", "Next Up", "Films"), rows.map { it.title })
+        assertEquals(listOf("b"), rows.first().items.map { it.id })
+    }
+
+    @Test
+    fun parsesTvHeadendChannelsEventsAndGenres() {
+        val channels = TvHeadendParsing.parseChannels(
+            """
+            {"entries":[
+              {"uuid":"c1","name":"Harbor One","number":1,"enabled":true,"icon_public_url":"imagecache/1"},
+              {"uuid":"c2","name":"City","number":"12.1","enabled":true},
+              {"uuid":"c3","name":"Off","number":3,"enabled":false}
+            ]}
+            """.trimIndent(),
+        )
+        assertEquals(2, channels.size)
+        assertEquals("1", channels[0].numberLabel)
+        assertEquals(1.0, channels[0].sortNumber)
+        assertEquals("12.1", channels[1].numberLabel)
+        val events = TvHeadendParsing.parseEvents(
+            """
+            {"entries":[
+              {"eventId":9,"channelUuid":"c1","start":100,"stop":160,"title":"Open Water","genre":[16]},
+              {"eventId":10,"channelUuid":"c1","start":50,"stop":40,"title":"Bad"}
+            ]}
+            """.trimIndent(),
+        )
+        assertEquals(1, events.size)
+        assertEquals("Drama", events.first().genre)
+        assertEquals("9", events.first().id)
+        assertEquals(
+            "http://tv.local:9981/imagecache/1",
+            TvHeadendUrls.icon("http://tv.local:9981/", "imagecache/1"),
+        )
+        val stream = TvHeadendUrls.stream("http://tv.local:9981", "c 1", "pass")
+        assertEquals("http://tv.local:9981/stream/channel/c%201?profile=pass", stream)
+        assertFalse(stream.contains("password"))
+    }
+
+    @Test
+    fun serverInfoFallsBackWhenTheNameIsMissing() {
+        val info = TvHeadendParsing.parseServerInfo("""{"sw_version":"4.3"}""", "Living room")
+        assertEquals("Living room", info?.name)
+        assertEquals("4.3", info?.version)
+    }
+
+    @Test
+    fun guideSortsAndFindsWhatIsOnNow() {
+        val channels = listOf(
+            LiveChannel("b", "2", 2.0, "Beta"),
+            LiveChannel("a", "1", 1.0, "Alpha"),
+        )
+        val airings = listOf(
+            Airing("1", "a", "Now", startEpochSec = 90, endEpochSec = 150, genre = "News"),
+            Airing("2", "a", "Next", startEpochSec = 150, endEpochSec = 200),
+            Airing("3", "a", "Outside", startEpochSec = 10, endEpochSec = 20),
+        )
+        val guide = LiveGuide.assemble("TV", channels, airings, ChannelSort.NUMBER, 80, 180, false)
+        assertEquals(listOf("Alpha", "Beta"), guide.channels.map { it.channel.name })
+        assertEquals(2, guide.channels[0].airings.size)
+        val nowNext = guide.channels[0].nowAndNext(100)
+        assertEquals("Now", nowNext.now?.title)
+        assertEquals("Next", nowNext.next?.title)
+        assertEquals(0.16f, nowNext.now?.progress(100)!!, 0.02f)
+        val byName = LiveGuide.assemble("TV", channels, emptyList(), ChannelSort.NAME, 0, 10, true)
+        assertEquals(listOf("Alpha", "Beta"), byName.channels.map { it.channel.name })
+    }
+
+    @Test
+    fun retroPlannerBuildsStableChannelsAndWrapsZapping() {
+        val movies = Library("movies", "Films", CollectionKind.MOVIES)
+        val shows = Library("shows", "Series", CollectionKind.SHOWS)
+        val input = RetroInput(
+            libraries = listOf(movies, shows),
+            itemsByLibrary = mapOf(
+                "movies" to listOf(
+                    movie("m1", "Neon Harbor", year = 2024, minutes = 118, genres = listOf("Science Fiction")),
+                    movie("m2", "Night Bus", year = 1998, minutes = 80, genres = listOf("Thriller")),
+                    movie("m3", "Glass Orchard", year = 2008, minutes = 150, genres = listOf("Drama")),
+                ),
+                "shows" to listOf(
+                    episode("e1", "Harbor & Co.", 1, 2),
+                    episode("e2", "Harbor & Co.", 1, 1),
+                ),
+            ),
+            options = RetroOptions(),
+            shuffleSeed = 7,
+        )
+        val channels = RetroPlanner.build(input)
+        assertEquals(101, channels.first().page)
+        assertEquals(channels.map { it.page }.distinct().size, channels.size)
+        assertTrue(channels.any { it.name == "FILMS" })
+        assertTrue(channels.any { it.name == "SCIENCE FICTION" })
+        assertTrue(channels.any { it.name == "1990S" })
+        assertTrue(channels.any { it.name == "NIGHT LIGHT" })
+        assertTrue(channels.any { it.name == "DOUBLE FEATURE" })
+        val marathon = channels.first { it.name == "HARBOR & CO." }
+        assertEquals(listOf("e2", "e1"), marathon.items.map { it.id })
+        assertEquals(channels.first().number, RetroPlanner.zap(channels, channels.last().number, 1)?.number)
+        assertNull(RetroPlanner.byPage(channels, RetroPlanner.INDEX_PAGE))
+        assertEquals(channels.first(), RetroPlanner.byPage(channels, 101))
+        val again = RetroPlanner.build(input)
+        assertEquals(channels.map { it.name to it.items.map { item -> item.id } }, again.map { it.name to it.items.map { item -> item.id } })
+        val quiet = RetroPlanner.build(input.copy(options = RetroOptions(
+            groupByLibrary = false,
+            groupByGenre = false,
+            groupByDecade = false,
+            seriesMarathons = false,
+            includeShorts = false,
+            includeEpics = false,
+            includeSurprise = false,
+        )))
+        assertTrue(quiet.isEmpty())
+    }
+
+    @Test
+    fun virtualBroadcastJoinsMidProgrammeAndLoops() {
+        val items = listOf(movie("a", minutes = 10), movie("b", minutes = 10))
+        val slot = VirtualBroadcast.onAir(items, nowEpochMs = 15 * 60_000L, originEpochMs = 0)
+        assertNotNull(slot)
+        assertEquals("b", slot.item.id)
+        assertEquals(5 * 60_000L, slot.offsetMs)
+        assertTrue(slot.startEpochMs <= 15 * 60_000L && 15 * 60_000L < slot.endEpochMs)
+        assertEquals("a", VirtualBroadcast.upNext(items, 15 * 60_000L, 0)?.id)
+        val wrapped = assertNotNull(VirtualBroadcast.onAir(items, nowEpochMs = 25 * 60_000L, originEpochMs = 0))
+        assertEquals("a", wrapped.item.id)
+        assertEquals(5 * 60_000L, wrapped.offsetMs)
+        assertNull(VirtualBroadcast.onAir(emptyList(), 0, 0))
+        val negative = VirtualBroadcast.onAir(items, nowEpochMs = -5 * 60_000L, originEpochMs = 0)
+        assertNotNull(negative)
+        assertTrue(negative.offsetMs >= 0)
+    }
+
+    @Test
+    fun teletextBufferCommitsThreeDigits() {
+        val buffer = TeletextBuffer()
+        assertNull(buffer.push(1))
+        assertNull(buffer.push(0))
+        assertEquals("10", buffer.partial())
+        assertEquals(101, buffer.push(1))
+        assertEquals("", buffer.partial())
+        assertNull(buffer.push(11))
+        assertTrue(TeletextPages.isValid(100))
+        assertFalse(TeletextPages.isValid(99))
+    }
+
+    @Test
+    fun addressesAreNormalisedAndSecretsAreRejected() {
+        assertEquals("http://192.168.1.20:8096", ServerAddress.normalizeBaseUrl("192.168.1.20", 8096))
+        assertEquals("http://192.168.1.20:8096", ServerAddress.normalizeBaseUrl("http://192.168.1.20:8096/"))
+        assertEquals("https://media.home", ServerAddress.normalizeBaseUrl("https://media.home", 8096))
+        assertEquals("http://192.168.1.20/jellyfin", ServerAddress.normalizeBaseUrl("http://192.168.1.20/jellyfin/"))
+        assertNull(ServerAddress.normalizeBaseUrl("http://user:secret@host"))
+        assertNull(ServerAddress.normalizeBaseUrl("javascript:alert(1)"))
+        assertNull(ServerAddress.normalizeBaseUrl("   "))
+        assertNull(ServerAddress.normalizeBaseUrl("http://192.168.1.20", allowHttp = false))
+        assertEquals("https://media.home", ServerAddress.normalizeBaseUrl("https://media.home", allowHttp = false))
+    }
+
+    @Test
+    fun subnetScanStaysInsideOneSlash24() {
+        assertEquals("192.168.1.255", Ipv4Subnets.broadcast("192.168.1.40", 24))
+        assertEquals("10.0.255.255", Ipv4Subnets.broadcast("10.0.5.9", 16))
+        val hosts = Ipv4Subnets.hosts("10.1.2.30", 16)
+        assertEquals("10.1.2.1", hosts[0])
+        assertEquals("10.1.2.2", hosts[1])
+        assertFalse(hosts.contains("10.1.2.30"))
+        assertFalse(hosts.any { it.startsWith("10.1.3.") })
+        assertTrue(hosts.size < 255)
+        assertTrue(Ipv4Subnets.hosts("10.1.2.30", 8, limit = 10).size <= 10)
+        assertTrue(Ipv4Subnets.hosts("10.1.2.30", 32).isEmpty())
+        assertNull(Ipv4Subnets.ipv4ToLong("10.1.2"))
+        assertNull(Ipv4Subnets.ipv4ToLong("10.1.2.300"))
+    }
+
+    @Test
+    fun logsLosePasswordsTokensAndBasicHeaders() {
+        val raw = "GET http://h/stream?api_key=abc123&x=1 Authorization: MediaBrowser Token=\"zzz\" " +
+            "{\"Pw\":\"hunter2\",\"AccessToken\":\"tok\"} Basic QWxhZGRpbjpvcGVu"
+        val clean = LogRedactor.redact(raw)
+        assertFalse(clean.contains("abc123"))
+        assertFalse(clean.contains("hunter2"))
+        assertFalse(clean.contains("tok"))
+        assertFalse(clean.contains("QWxhZGRpbjpvcGVu"))
+        assertTrue(clean.contains("api_key=***"))
+        assertEquals("playing Neon Harbor", LogRedactor.redact("playing Neon Harbor"))
+    }
+
+    @Test
+    fun basicAuthDoesNotRevealThePassword() {
+        val header = BasicAuth.header("ada", "x")
+        assertEquals("Basic YWRhOng=", header)
+        assertFalse(header.contains(":x"))
+    }
+
+    @Test
+    fun settingsAndVaultRoundTripWithoutLeakingSecrets() {
+        val custom = NetSkySettings(hour12 = true, allowInsecureHttp = false)
+        assertEquals(custom, SettingsCodec.decode(SettingsCodec.encode(custom)))
+        assertEquals(NetSkySettings(), SettingsCodec.decode("{not json"))
+        assertEquals(NetSkySettings(), SettingsCodec.decode(null))
+        val vault = ServerVault(
+            jellyfin = StoredJellyfin(
+                baseUrl = "http://h",
+                serverName = "H",
+                serverId = "s",
+                userId = "u",
+                username = "ada",
+                accessToken = "super-secret-token",
+                remember = false,
+            ),
+            tvheadend = StoredTvHeadend("http://t", "T", "ada", "super-secret-pass", remember = true),
+            deviceId = "device",
+        )
+        val stored = VaultCodec.decode(VaultCodec.encode(vault))
+        assertNull(stored.jellyfin?.accessToken)
+        assertEquals("super-secret-pass", stored.tvheadend?.password)
+        val text = vault.toString() + stored.toString()
+        assertFalse(text.contains("super-secret-token"))
+        assertFalse(text.contains("super-secret-pass"))
+        assertEquals(9981, NetSkySettings().discovery.copy(tvheadendPort = 0).safeTvhPort())
+        assertEquals(8096, NetSkySettings().discovery.copy(jellyfinPort = 0).safeJellyfinPort())
+        assertEquals(80, NetSkySettings().discovery.copy(jellyfinPort = 80).safeJellyfinPort())
+        assertEquals(1, RetroSettings(maxItemsPerChannel = 0).toOptions().maxItemsPerChannel)
+    }
+
+    @Test
+    fun clocksRatingsAndDecadesAreStable() {
+        assertEquals("00:30", Clocks.format(1_800, hour12 = false, zoneOffsetSec = 0))
+        assertEquals("1:00 AM", Clocks.format(0, hour12 = true, zoneOffsetSec = 3_600))
+        assertEquals("12:30 PM", Clocks.format(45_000, hour12 = true, zoneOffsetSec = 0))
+        assertEquals("1h 42m", Durations.format(102 * 60_000L))
+        assertEquals("8.4", Ratings.format(8.36f))
+        assertEquals("1990s", decadeLabel(1994))
+        assertNull(decadeLabel(1800))
+        assertEquals("", Durations.format(null))
+    }
+
+    @Test
+    fun showcaseIsAFullPreviewAndEveryChannelIsOnAir() {
+        val home = ShowcaseCatalog.home()
+        assertTrue(home.preview)
+        assertTrue(home.rows.any { it.title == "Continue Watching" })
+        assertTrue(home.rows.any { it.title == "Films" })
+        assertTrue(ShowcaseCatalog.search("neon").isNotEmpty())
+        assertTrue(ShowcaseCatalog.episodesOf("showcase-series-harbor-co").size >= 2)
+        val now = 1_700_000_000L
+        val guide = ShowcaseCatalog.guide(now)
+        assertTrue(guide.channels.isNotEmpty())
+        guide.channels.forEach { lane ->
+            assertNotNull(lane.nowAndNext(now).now, lane.channel.name)
+            val sorted = lane.airings
+            for (index in 1 until sorted.size) {
+                assertTrue(sorted[index].startEpochSec >= sorted[index - 1].endEpochSec)
+            }
+        }
+        val channels = ShowcaseCatalog.retro()
+        assertTrue(channels.size >= 4)
+        val slot = VirtualBroadcast.onAir(channels.first().items, now * 1000, NetSkyInfo.BROADCAST_ORIGIN_MS)
+        assertNotNull(slot)
+        val again = ShowcaseCatalog.guide(now)
+        assertEquals(guide.channels.first().airings.first().title, again.channels.first().airings.first().title)
+    }
+
+    private fun movie(
+        id: String,
+        title: String = id,
+        year: Int? = 2020,
+        minutes: Int = 100,
+        genres: List<String> = emptyList(),
+        resume: Long? = null,
+    ) = MediaItem(
+        id = id,
+        title = title,
+        type = MediaType.MOVIE,
+        year = year,
+        runtimeMs = minutes * 60_000L,
+        genres = genres,
+        resumePositionMs = resume,
+    )
+
+    private fun episode(id: String, show: String, season: Int, episode: Int) = MediaItem(
+        id = id,
+        title = "Episode $episode",
+        type = MediaType.EPISODE,
+        runtimeMs = 40 * 60_000L,
+        seriesName = show,
+        seasonNumber = season,
+        episodeNumber = episode,
+        genres = listOf("Drama"),
+    )
+}
