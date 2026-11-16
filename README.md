@@ -43,7 +43,7 @@ If you would rather walk the rooms before connecting anything, choose the previe
 
 Settings can hide a library, sort the guide by number or by name, prefer a direct file or a compatible stream, point at a logo folder, and point at an XMLTV file. Retro will group a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Page 100 is the index. Three digits and you have changed channel.
 
-In December a Christmas shelf appears, and it only holds Christmas shows and Christmas films. The rest of the library stays on its own rows. Genres get shelves of their own. A title can be saved on the device for later, and Jellyfin is told where you left off. TVHeadend is signed in with the digest password it usually asks for.
+From 15 October the house goes spooky, and Bonfire Night burns through 5 November. Christmas starts the next morning and stays up through Twelfth Night, 6 January. Those shelves only hold the matching shows and films, and a title you finish this year steps off the shelf until next year. Christmas, Halloween, and Bonfire Night stay in the side menu all year, and opening one still lists what you already watched. Movies and TV each have their own genres there. Next Up uses the series poster and both titles. Left and right on the remote whoosh: the first press skips ten seconds, and another press before the moment passes jumps further. The same whoosh steps through live channels and retro pages. A title can be saved on the device for later, and Jellyfin is told where you left off. TVHeadend is signed in with the digest password it usually asks for.
 
 ## Licence
 

@@ -1,7 +1,13 @@
 package tv.netsky.core
 
+import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.catalog.GenreShelves
+import tv.netsky.core.catalog.Halloween
+import tv.netsky.core.catalog.HouseCalendar
+import tv.netsky.core.catalog.HouseLook
+import tv.netsky.core.catalog.WatchedThisYear
+import tv.netsky.core.catalog.Whoosh
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
@@ -482,8 +488,18 @@ class CoreLogicTest {
         assertTrue(authorization!!.contains("response=\"6629fae49393a05397450978507c4ef1\""))
         assertNull(HttpDigest.authorization("a", "b", "GET", "/", "Basic realm=\"x\""))
 
-        assertTrue(Christmas.inSeason(12))
-        assertFalse(Christmas.inSeason(11))
+        assertTrue(Christmas.inSeason(12, 25))
+        assertTrue(Christmas.inSeason(11, 6))
+        assertTrue(Christmas.inSeason(1, 6))
+        assertFalse(Christmas.inSeason(11, 5))
+        assertFalse(Christmas.inSeason(1, 7))
+        assertTrue(HouseCalendar.showHalloween(10, 15))
+        assertTrue(HouseCalendar.showBonfire(11, 5))
+        assertFalse(HouseCalendar.showHalloween(10, 14))
+        assertEquals(HouseLook.HALLOWEEN, HouseCalendar.look(10, 31))
+        assertEquals(HouseLook.BONFIRE, HouseCalendar.look(11, 5))
+        assertEquals(HouseLook.CHRISTMAS, HouseCalendar.look(12, 1))
+        assertEquals(HouseLook.ORDINARY, HouseCalendar.look(6, 1))
         val festiveFilm = movie("elf", title = "Elf", genres = listOf("Holiday"))
         val festiveEpisode = episode("party", "The Office", 2, 10).copy(title = "Christmas Party")
         val ordinary = movie("harbor", title = "Neon Harbor", genres = listOf("Drama"))
@@ -494,9 +510,30 @@ class CoreLogicTest {
         assertFalse(Christmas.matches(halloween))
         val row = Christmas.row(listOf(festiveFilm, festiveEpisode, ordinary, halloween))
         assertEquals(listOf("elf", "party"), row?.items?.map { it.id })
+        val watched = festiveFilm.copy(lastPlayedYear = 2026)
+        assertNull(Christmas.row(listOf(watched), year = 2026))
+        assertTrue(Christmas.matches(watched))
+        assertTrue(Halloween.matches(halloween))
+        assertFalse(Halloween.matches(festiveFilm))
+        assertTrue(Bonfire.matches(movie("guy", title = "Guy Fawkes Night")))
+        assertFalse(Bonfire.matches(ordinary))
         val genres = GenreShelves.rows(listOf(ordinary, ordinary.copy(id = "harbor-2"), festiveFilm))
         assertTrue(genres.any { it.title == "Drama" })
         assertTrue(genres.none { it.title == "Holiday" })
+        assertTrue(WatchedThisYear.finished(90_000, 100_000))
+        assertFalse(WatchedThisYear.finished(10_000, 100_000))
+        val first = Whoosh.burst(null, 1, 1_000)
+        assertEquals(10_000L, first.skipMs)
+        assertEquals("▶  whoosh  10s", Whoosh.label(first))
+        val second = Whoosh.burst(first, 1, 1_400)
+        assertEquals(20_000L, second.skipMs)
+        assertEquals(2, Whoosh.stride(second))
+        val cooled = Whoosh.burst(second, 1, 3_000)
+        assertEquals(1, cooled.steps)
+        val back = Whoosh.burst(second, -1, 1_500)
+        assertEquals(-10_000L, back.skipMs)
+        assertEquals(4, Whoosh.neighbor(0, 5, -1))
+        assertEquals(2, Whoosh.neighbor(1, 5, 1))
 
         val choice = JellyfinPlayback.choose(
             raw = """{"PlaySessionId":"play-1","MediaSources":[{"Id":"src","SupportsDirectPlay":true,"DirectStreamUrl":"/Videos/item/stream?Static=true","TranscodingUrl":"/Videos/item/master.m3u8","MediaStreams":[{"Index":2,"Type":"Subtitle","Codec":"subrip","Language":"eng","DisplayTitle":"English","IsTextSubtitleStream":true,"DeliveryUrl":"/Videos/item/src/Subtitles/2/Stream.vtt"}]}]}""",

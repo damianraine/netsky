@@ -24,9 +24,13 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.artwork.Pictures
+import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.Christmas
-import tv.netsky.core.catalog.GenreShelves
+import tv.netsky.core.catalog.Halloween
+import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.LiveGuide
+import tv.netsky.core.catalog.SeasonalShelves
+import tv.netsky.core.catalog.WatchedThisYear
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
@@ -44,6 +48,7 @@ import tv.netsky.core.jellyfin.jellyfinItemTypes
 import tv.netsky.core.model.CollectionKind
 import tv.netsky.core.model.DiscoveredServer
 import tv.netsky.core.model.GuideSnapshot
+import tv.netsky.core.model.HomeRow
 import tv.netsky.core.model.LibraryPage
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.NetSkySettings
@@ -243,14 +248,20 @@ data class PlaybackSpec(
     val directPlay: Boolean = true,
     val playSessionId: String? = null,
     val subtitles: List<tv.netsky.core.jellyfin.RemoteSubtitle> = emptyList(),
+    val audio: List<tv.netsky.core.jellyfin.AudioChoice> = emptyList(),
+    val runtimeMs: Long? = null,
+    val channelId: String? = null,
     val localFile: String? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
 
+data class ZapStop(val id: String, val name: String, val programme: String?)
+
 class PlaybackPad {
     private val state = MutableStateFlow<PlaybackSpec?>(null)
     val current: StateFlow<PlaybackSpec?> = state.asStateFlow()
+    var liveStops: List<ZapStop> = emptyList()
     fun play(spec: PlaybackSpec) {
         state.value = spec
     }
@@ -354,38 +365,105 @@ class Backend(
             ).items
         }
         val pool = resume + next + latest.values.flatten()
-        var rows = OnDemandCatalog.build(libraries, resume, next, latest, settings) + GenreShelves.rows(pool)
-        if (Christmas.inSeason(java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1)) {
-            val fetched = runCatching { festive(session, headers) }.getOrDefault(emptyList())
-            Christmas.row(pool + fetched)?.let { rows = listOf(it) + rows }
+        var rows = OnDemandCatalog.build(libraries, resume, next, latest, settings)
+        val clock = java.util.Calendar.getInstance()
+        val month = clock.get(java.util.Calendar.MONTH) + 1
+        val day = clock.get(java.util.Calendar.DAY_OF_MONTH)
+        val year = clock.get(java.util.Calendar.YEAR)
+        val seasonal = mutableListOf<MediaItem>()
+        if (HouseCalendar.showChristmas(month, day)) {
+            seasonal += runCatching { festive(session, headers) }.getOrDefault(emptyList())
         }
+        if (HouseCalendar.showHalloween(month, day)) {
+            seasonal += runCatching { themed(session, headers, listOf("Halloween"), "Halloween", Halloween::matches) }.getOrDefault(emptyList())
+        }
+        if (HouseCalendar.showBonfire(month, day)) {
+            seasonal += runCatching { themed(session, headers, listOf("Bonfire"), "Bonfire", Bonfire::matches) }.getOrDefault(emptyList())
+        }
+        val dressed = pool + seasonal
+        val lead = mutableListOf<HomeRow>()
+        if (HouseCalendar.showChristmas(month, day)) Christmas.row(dressed, year)?.let { lead += it }
+        if (HouseCalendar.showHalloween(month, day)) {
+            SeasonalShelves.row("halloween", "Halloween", dressed, year, Halloween::matches)?.let { lead += it }
+        }
+        if (HouseCalendar.showBonfire(month, day)) {
+            SeasonalShelves.row("bonfire", "Bonfire Night", dressed, year, Bonfire::matches)?.let { lead += it }
+        }
+        rows = lead + rows
+        val movieGenres = runCatching {
+            JellyfinParsing.parseNames(get(JellyfinUrls.genreList(session.baseUrl, session.userId, "Movie"), headers))
+        }.getOrDefault(emptyList())
+        val showGenres = runCatching {
+            JellyfinParsing.parseNames(get(JellyfinUrls.genreList(session.baseUrl, session.userId, "Series"), headers))
+        }.getOrDefault(emptyList())
         OnDemandHome(
             serverName = session.serverName,
             libraries = libraries,
             rows = rows,
             preview = false,
+            movieGenres = movieGenres,
+            showGenres = showGenres,
         )
     }
 
     suspend fun collection(name: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         val headers = jellyfinHeaders(stored.accessToken)
-        val fetched = if (name.equals("Christmas", ignoreCase = true)) {
-            festive(stored, headers)
-        } else {
-            JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name, 80), headers)).items
+        val fetched = when {
+            name.equals("Christmas", ignoreCase = true) -> festive(stored, headers)
+            name.equals("Halloween", ignoreCase = true) ->
+                themed(stored, headers, listOf("Halloween"), "Halloween", Halloween::matches)
+            name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) ->
+                themed(stored, headers, listOf("Bonfire"), "Bonfire", Bonfire::matches)
+            name.equals("Movies", ignoreCase = true) ->
+                JellyfinParsing.parseItems(get(JellyfinUrls.byType(stored.baseUrl, stored.userId, "Movie", 80), headers)).items
+            name.equals("TV", ignoreCase = true) ->
+                JellyfinParsing.parseItems(get(JellyfinUrls.byType(stored.baseUrl, stored.userId, "Series", 80), headers)).items
+            name.startsWith("movie:") ->
+                JellyfinParsing.parseItems(
+                    get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name.substringAfter(":"), "Movie", 80), headers),
+                ).items
+            name.startsWith("series:") ->
+                JellyfinParsing.parseItems(
+                    get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name.substringAfter(":"), "Series", 80), headers),
+                ).items
+            else ->
+                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name, 80), headers)).items
         }
         fetched.distinctBy { it.id }
     }
 
+    suspend fun fetchItem(itemId: String): MediaItem? = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        JellyfinParsing.parseItem(get(JellyfinUrls.item(stored.baseUrl, stored.userId, itemId), jellyfinHeaders(stored.accessToken)))
+    }
+
+    suspend fun setPlayed(item: MediaItem, played: Boolean): MediaItem = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        val url = JellyfinUrls.played(stored.baseUrl, stored.userId, item.id)
+        val headers = jellyfinHeaders(stored.accessToken)
+        if (played) post(url, "{}", headers) else delete(url, headers)
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        item.copy(played = played, lastPlayedYear = if (played) year else null, resumePositionMs = if (played) null else item.resumePositionMs)
+    }
+
+    suspend fun setFavorite(item: MediaItem, favorite: Boolean): MediaItem = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        val url = JellyfinUrls.favorite(stored.baseUrl, stored.userId, item.id)
+        val headers = jellyfinHeaders(stored.accessToken)
+        if (favorite) post(url, "{}", headers) else delete(url, headers)
+        item.copy(favorite = favorite)
+    }
+
     suspend fun openItem(item: MediaItem, startMs: Long): PlaybackSpec = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
-        val direct = settings.settings.value.playback.preferDirectPlay
+        val playback = settings.settings.value.playback
+        val direct = playback.preferDirectPlay
         val headers = jellyfinHeaders(stored.accessToken)
         val choice = runCatching {
             val raw = post(
                 JellyfinUrls.playbackInfo(stored.baseUrl, item.id),
-                JellyfinPlayback.requestJson(stored.userId, if (direct) 0L else startMs),
+                JellyfinPlayback.requestJson(stored.userId, if (direct) 0L else startMs, playback.maxBitrateMbps.coerceAtLeast(1) * 1_000_000),
                 headers,
             )
             JellyfinPlayback.choose(raw, stored.baseUrl, item.id, direct, startMs)
@@ -403,6 +481,8 @@ class Backend(
                 directPlay = choice.direct,
                 playSessionId = choice.playSessionId,
                 subtitles = choice.subtitles,
+                audio = choice.audio,
+                runtimeMs = item.runtimeMs,
             )
         }
         PlaybackSpec(
@@ -424,6 +504,7 @@ class Backend(
             mediaSourceId = item.mediaSourceId,
             directPlay = direct,
             playSessionId = UUID.randomUUID().toString(),
+            runtimeMs = item.runtimeMs,
         )
     }
 
@@ -444,6 +525,9 @@ class Backend(
         val url = stored.baseUrl.trimEnd('/') + "/" + JellyfinPlaybackReport.path(kind)
         withContext(Dispatchers.IO) {
             runCatching { post(url, body, jellyfinHeaders(stored.accessToken)) }
+            if (kind == PlaybackReportKind.STOP && WatchedThisYear.finished(positionMs, spec.runtimeMs)) {
+                runCatching { post(JellyfinUrls.played(stored.baseUrl, stored.userId, itemId), "{}", jellyfinHeaders(stored.accessToken)) }
+            }
         }
     }
 
@@ -454,10 +538,31 @@ class Backend(
                 JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, 80), headers)).items
             }.getOrDefault(emptyList())
         }
-        found += runCatching {
-            JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, "Christmas"), headers)).items
-        }.getOrDefault(emptyList())
+        listOf("Christmas", "Xmas", "Claus").forEach { query ->
+            found += runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
+            }.getOrDefault(emptyList())
+        }
         return found.filter { Christmas.matches(it) }.distinctBy { it.id }
+    }
+
+    private fun themed(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        genres: List<String>,
+        query: String,
+        matches: (MediaItem) -> Boolean,
+    ): List<MediaItem> {
+        val found = mutableListOf<MediaItem>()
+        genres.forEach { genre ->
+            found += runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, 80), headers)).items
+            }.getOrDefault(emptyList())
+        }
+        found += runCatching {
+            JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
+        }.getOrDefault(emptyList())
+        return found.filter(matches).distinctBy { it.id }
     }
 
     suspend fun library(libraryId: String, kind: CollectionKind, start: Int): LibraryPage = withContext(Dispatchers.IO) {
@@ -577,12 +682,25 @@ class Backend(
     fun livePlay(channelId: String, name: String, programme: String?): PlaybackSpec {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
         val url = TvHeadendUrls.stream(stored.baseUrl, channelId, settings.settings.value.live.streamProfile)
-        return PlaybackSpec(name, programme, url, tvhHeaders(stored.username, stored.password), 0, PlayKind.LIVE)
+        return PlaybackSpec(
+            title = name,
+            subtitle = programme,
+            url = url,
+            headers = tvhHeaders(stored.username, stored.password),
+            startMs = 0,
+            kind = PlayKind.LIVE,
+            channelId = channelId,
+        )
     }
 
     fun posterUrls(item: MediaItem): List<String> {
         val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
         return Pictures.posters(base, item)
+    }
+
+    fun showPosterUrls(item: MediaItem): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        return Pictures.showPoster(base, item)
     }
 
     fun backdropUrls(item: MediaItem): List<String> {
@@ -699,6 +817,9 @@ class Backend(
             headers,
             http,
         )
+
+    private fun delete(url: String, headers: Map<String, String>): String =
+        execute(Request.Builder().url(url).delete(), headers, http)
 
     private fun execute(seed: Request.Builder, headers: Map<String, String>, client: OkHttpClient): String {
         headers.forEach { (name, value) -> seed.header(name, value) }

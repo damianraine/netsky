@@ -46,6 +46,10 @@ data class MediaItem(
     val playedPercentage: Float? = null,
     val mediaSourceId: String? = null,
     val artworkSeed: Int = 0,
+    val played: Boolean = false,
+    val favorite: Boolean = false,
+    /** Year of Jellyfin's LastPlayedDate, when the server sent one. */
+    val lastPlayedYear: Int? = null,
 )
 
 data class Library(
@@ -66,6 +70,8 @@ data class OnDemandHome(
     val libraries: List<Library>,
     val rows: List<HomeRow>,
     val preview: Boolean,
+    val movieGenres: List<String> = emptyList(),
+    val showGenres: List<String> = emptyList(),
 )
 
 data class LibraryPage(
@@ -252,6 +258,8 @@ data class PlaybackSettings(
     val preferDirectPlay: Boolean = true,
     val rememberPosition: Boolean = true,
     val subtitleScale: Float = 1.15f,
+    /** Megabits per second asked of Jellyfin when it has to transcode. */
+    val maxBitrateMbps: Int = 20,
 )
 
 @Serializable

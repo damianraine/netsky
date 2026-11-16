@@ -36,6 +36,22 @@ val Coral = Color(0xFFFF5A7A)
 val Mist = Color(0xFFF6F3EA)
 val Dim = Color(0xFF9AABC0)
 val Good = Color(0xFF7DFFB3)
+val Ember = Color(0xFFFF6A2A)
+val Pine = Color(0xFF9DFFC8)
+
+fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = when (look) {
+    tv.netsky.core.catalog.HouseLook.HALLOWEEN -> Color(0xFF140810)
+    tv.netsky.core.catalog.HouseLook.BONFIRE -> Color(0xFF1A0C06)
+    tv.netsky.core.catalog.HouseLook.CHRISTMAS -> Color(0xFF07140E)
+    tv.netsky.core.catalog.HouseLook.ORDINARY -> Ink
+}
+
+fun houseAccent(look: tv.netsky.core.catalog.HouseLook): Color = when (look) {
+    tv.netsky.core.catalog.HouseLook.HALLOWEEN -> Ember
+    tv.netsky.core.catalog.HouseLook.BONFIRE -> Ember
+    tv.netsky.core.catalog.HouseLook.CHRISTMAS -> Gold
+    tv.netsky.core.catalog.HouseLook.ORDINARY -> Sky
+}
 
 fun plateBrush(seed: Int): Brush {
     val hues = listOf(

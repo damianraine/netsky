@@ -39,6 +39,17 @@ object Pictures {
         return urls.distinct()
     }
 
+    /** Series poster first, for Next Up. Episode thumbs are a fallback, not the face of the card. */
+    fun showPoster(baseUrl: String, item: MediaItem, maxWidth: Int = 440): List<String> {
+        if (!usableServer(baseUrl) || item.id.isBlank()) return emptyList()
+        val urls = mutableListOf<String>()
+        item.seriesId?.takeIf { it.isNotBlank() }?.let { seriesId ->
+            urls += still(baseUrl, seriesId, ImageKind.PRIMARY, null, maxWidth)
+        }
+        urls += posters(baseUrl, item, maxWidth)
+        return urls.distinct()
+    }
+
     fun backdrops(baseUrl: String, item: MediaItem, maxWidth: Int = 1920): List<String> {
         if (!usableServer(baseUrl) || item.id.isBlank()) return emptyList()
         val urls = mutableListOf<String>()

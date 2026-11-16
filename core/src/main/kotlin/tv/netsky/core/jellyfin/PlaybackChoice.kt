@@ -10,6 +10,14 @@ data class RemoteSubtitle(
     val label: String,
     val language: String?,
     val url: String,
+    val index: Int = -1,
+)
+
+data class AudioChoice(
+    val index: Int,
+    val label: String,
+    val language: String?,
+    val channels: Int? = null,
 )
 
 /**
@@ -22,6 +30,7 @@ data class PlayChoice(
     val playSessionId: String,
     val mediaSourceId: String?,
     val subtitles: List<RemoteSubtitle>,
+    val audio: List<AudioChoice>,
     /** Seek the local player here. Zero when the server stream already starts at the resume point. */
     val startMs: Long,
 )
@@ -54,8 +63,23 @@ object JellyfinPlayback {
             playSessionId = sessionId,
             mediaSourceId = sourceId,
             subtitles = subtitles,
+            audio = audio(source),
             startMs = if (useDirect || transcodeUrl == null) startMs.coerceAtLeast(0) else 0L,
         )
+    }
+
+    private fun audio(source: JsonObject): List<AudioChoice> {
+        val streams = source["MediaStreams"] as? JsonArray ?: return emptyList()
+        return streams.mapNotNull { node ->
+            val stream = node as? JsonObject ?: return@mapNotNull null
+            if (!text(stream["Type"]).equals("Audio", ignoreCase = true)) return@mapNotNull null
+            val index = (stream["Index"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return@mapNotNull null
+            val language = text(stream["Language"])
+            val channels = (stream["Channels"] as? JsonPrimitive)?.content?.toIntOrNull()
+            val title = text(stream["DisplayTitle"]) ?: text(stream["Title"])
+            val label = title ?: listOfNotNull(language, channels?.let { "${it}ch" }).joinToString(" ").ifBlank { "Audio ${index + 1}" }
+            AudioChoice(index, label, language, channels)
+        }
     }
 
     private fun subtitles(baseUrl: String, itemId: String, source: JsonObject, sourceId: String?): List<RemoteSubtitle> {
@@ -76,7 +100,7 @@ object JellyfinPlayback {
             val url = delivery ?: built ?: return@mapNotNull null
             val language = text(stream["Language"])
             val label = text(stream["DisplayTitle"]) ?: language ?: "Subtitles"
-            RemoteSubtitle(label, language, url)
+            RemoteSubtitle(label, language, url, index)
         }
     }
 

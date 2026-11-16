@@ -6,6 +6,8 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.json.NetSkyJson
@@ -51,6 +53,8 @@ data class JellyfinUserDataDto(
     @SerialName("PlaybackPositionTicks") val playbackPositionTicks: Long = 0,
     @SerialName("PlayedPercentage") val playedPercentage: Double? = null,
     @SerialName("Played") val played: Boolean = false,
+    @SerialName("IsFavorite") val isFavorite: Boolean = false,
+    @SerialName("LastPlayedDate") val lastPlayedDate: String? = null,
 )
 
 @Serializable
@@ -203,6 +207,29 @@ object JellyfinParsing {
 
     fun parseLibraries(raw: String): List<Library> = librariesFromRaw(raw)
 
+    fun parseNames(raw: String): List<String> {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val array = when (element) {
+            is kotlinx.serialization.json.JsonArray -> element
+            is kotlinx.serialization.json.JsonObject -> element["Items"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+            else -> return emptyList()
+        }
+        return array.mapNotNull { node ->
+            val name = ((node as? JsonObject)?.get("Name") as? JsonPrimitive)?.contentOrNull?.trim()
+            name?.takeIf { it.isNotEmpty() }
+        }.distinct()
+    }
+
+    fun parseItem(raw: String): MediaItem? {
+        val dto = decode<JellyfinItemDto>(raw) ?: return null
+        if (dto.id.isBlank()) return null
+        return dto.toMedia()
+    }
+
     private fun librariesFromRaw(raw: String): List<Library> {
         val element = try {
             NetSkyJson.json.parseToJsonElement(raw)
@@ -291,6 +318,9 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         playedPercentage = userData?.playedPercentage?.toFloat(),
         mediaSourceId = mediaSources.firstOrNull()?.id,
         artworkSeed = (name.ifBlank { id }).hashCode(),
+        played = userData?.played == true,
+        favorite = userData?.isFavorite == true,
+        lastPlayedYear = userData?.lastPlayedDate?.take(4)?.toIntOrNull(),
     )
 }
 
@@ -366,9 +396,30 @@ object JellyfinUrls {
             "?UserId=${FormEncoding.encode(userId)}&Fields=${fields()}"
 
     fun byGenre(baseUrl: String, userId: String, genre: String, limit: Int): String =
+        byGenre(baseUrl, userId, genre, "Movie,Series,Episode", limit)
+
+    fun byGenre(baseUrl: String, userId: String, genre: String, itemTypes: String, limit: Int): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
-            "?Recursive=true&IncludeItemTypes=Movie,Series,Episode" +
+            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
             "&Genres=${FormEncoding.encode(genre)}&Limit=$limit&Fields=${fields()}"
+
+    fun byType(baseUrl: String, userId: String, itemTypes: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&SortBy=SortName&SortOrder=Ascending&Limit=$limit&Fields=${fields()}"
+
+    fun genreList(baseUrl: String, userId: String, itemTypes: String): String =
+        "${baseUrl.trimEnd('/')}/Genres?UserId=${FormEncoding.encode(userId)}" +
+            "&Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}&SortBy=SortName&Limit=40"
+
+    fun item(baseUrl: String, userId: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}"
+
+    fun played(baseUrl: String, userId: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/PlayedItems/${FormEncoding.encode(itemId)}"
+
+    fun favorite(baseUrl: String, userId: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/FavoriteItems/${FormEncoding.encode(itemId)}"
 
     fun playbackInfo(baseUrl: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/PlaybackInfo"
