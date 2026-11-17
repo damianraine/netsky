@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -94,6 +96,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1173,52 +1177,131 @@ private fun LiveScreen(
         return
     }
     val now = System.currentTimeMillis() / 1000
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Text(snapshot.serverName, color = Dim, fontFamily = FontFamily.Monospace)
-            if (snapshot.preview) Text("sample guide · no broadcaster logos", color = Gold, fontSize = 13.sp)
+    val scroll = rememberScrollState()
+    val span = (snapshot.windowEndEpochSec - snapshot.windowStartEpochSec).coerceAtLeast(1L)
+    val hourWidth = 240.dp
+    val timelineWidth = hourWidth * (span / 3600f)
+    val channelWidth = 156.dp
+    LaunchedEffect(snapshot.windowStartEpochSec, scroll.maxValue) {
+        if (scroll.maxValue <= 0) return@LaunchedEffect
+        val frac = ((now - snapshot.windowStartEpochSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val target = (scroll.maxValue * frac).toInt() - (scroll.viewportSize / 5)
+        scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.width(channelWidth).padding(start = 8.dp)) {
+                Text(snapshot.serverName, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1)
+                if (snapshot.preview) Text("sample", color = Gold, fontSize = 11.sp)
+            }
+            Box(Modifier.weight(1f).horizontalScroll(scroll)) {
+                GuideRuler(snapshot.windowStartEpochSec, snapshot.windowEndEpochSec, timelineWidth, hourWidth, now)
+            }
         }
-        items(snapshot.channels, key = { it.channel.id }) { lane ->
-            val pair = lane.nowAndNext(now)
-            FocusCard(onClick = {
-                if (!preview) {
-                    container.playback.liveStops = snapshot.channels.map { entry ->
-                        val onNow = entry.nowAndNext(now)
-                        ZapStop(entry.channel.id, entry.channel.name, onNow.now?.title)
-                    }
-                    playAndOpen(
-                        container,
-                        navigator,
-                        container.backend.livePlay(lane.channel.id, lane.channel.name, pair.now?.title),
-                    )
-                }
-            }, modifier = Modifier.fillMaxWidth().height(78.dp), shape = RoundedCornerShape(10.dp)) {
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(snapshot.channels, key = { it.channel.id }) { lane ->
+                val onNow = lane.nowAndNext(now).now
+                Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(
-                        Modifier.width(168.dp).fillMaxHeight().background(Color(0xFF0A1626)).padding(horizontal = 12.dp),
+                        Modifier.width(channelWidth).fillMaxHeight().background(Color(0xFF0A1626), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
                         if (settings.live.showChannelNumbers) {
-                            Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
-                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 16.sp)
+                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2, fontSize = 14.sp)
                     }
-                    Column(Modifier.weight(1.4f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
-                        Text("NOW", color = Gold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        Text(pair.now?.title ?: "Off air", color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Box(Modifier.fillMaxWidth().height(3.dp).background(Line)) {
+                    Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll)) {
+                        Box(Modifier.width(timelineWidth).fillMaxHeight()) {
+                            lane.airings.forEach { airing ->
+                                val leftSec = (airing.startEpochSec - snapshot.windowStartEpochSec).coerceAtLeast(0L)
+                                val rightSec = (airing.endEpochSec - snapshot.windowStartEpochSec).coerceAtMost(span)
+                                if (rightSec <= leftSec) return@forEach
+                                val left = timelineWidth * (leftSec.toFloat() / span.toFloat())
+                                val width = (timelineWidth * ((rightSec - leftSec).toFloat() / span.toFloat())).coerceAtLeast(72.dp)
+                                val current = now in airing.startEpochSec until airing.endEpochSec
+                                FocusCard(
+                                    onClick = {
+                                        if (preview) return@FocusCard
+                                        container.playback.liveStops = snapshot.channels.map { entry ->
+                                            val showing = entry.nowAndNext(now).now
+                                            ZapStop(entry.channel.id, entry.channel.name, showing?.title)
+                                        }
+                                        playAndOpen(
+                                            container,
+                                            navigator,
+                                            container.backend.livePlay(
+                                                lane.channel.id,
+                                                lane.channel.name,
+                                                airing.title,
+                                                airing.startEpochSec,
+                                                airing.endEpochSec,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
+                                        Text(
+                                            guideSpan(airing.startEpochSec, airing.endEpochSec),
+                                            color = if (current) Gold else Dim,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                        )
+                                        Text(airing.title, color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                            if (lane.airings.isEmpty()) {
+                                Text(onNow?.title ?: "No guide", color = Dim, modifier = Modifier.padding(12.dp), maxLines = 1)
+                            }
+                            val nowFrac = ((now - snapshot.windowStartEpochSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
                             Box(
-                                Modifier.fillMaxWidth(pair.now?.progress(now) ?: 0f).height(3.dp).background(Gold),
+                                Modifier
+                                    .offset(x = timelineWidth * nowFrac)
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(Gold),
                             )
                         }
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
-                        Text("NEXT", color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        Text(pair.next?.title ?: "—", color = Dim, maxLines = 1)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuideRuler(startSec: Long, endSec: Long, width: androidx.compose.ui.unit.Dp, hourWidth: androidx.compose.ui.unit.Dp, nowSec: Long) {
+    val span = (endSec - startSec).coerceAtLeast(1L)
+    Box(Modifier.width(width).height(36.dp)) {
+        var tick = startSec - java.lang.Math.floorMod(startSec, 1800L)
+        var previousDay = ""
+        while (tick < endSec) {
+            if (tick >= startSec) {
+                val day = guideDay.format(java.util.Date(tick * 1000))
+                val label = if (day != previousDay) {
+                    previousDay = day
+                    guideClock.format(java.util.Date(tick * 1000))
+                } else {
+                    guideTime.format(java.util.Date(tick * 1000))
+                }
+                val left = hourWidth * ((tick - startSec).toFloat() / 3600f)
+                Text(
+                    label,
+                    color = Dim,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    modifier = Modifier.offset(x = left).width(hourWidth),
+                )
+            }
+            tick += 1800
+        }
+        val nowFrac = ((nowSec - startSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        Box(Modifier.offset(x = width * nowFrac).width(2.dp).fillMaxHeight().background(Gold))
     }
 }
 
@@ -1437,13 +1520,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
         val load = if (live) {
             androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(8_000, 30_000, 1_500, 3_000)
+                .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
+                .setBackBuffer(10 * 60_000, true)
                 .build()
         } else {
             androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
                 .setTargetBufferBytes(48 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(5 * 60_000, true)
                 .build()
         }
         ExoPlayer.Builder(context)
@@ -1485,6 +1570,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     var caption by remember(spec.url) { mutableStateOf<String?>(null) }
+    var loadedSubtitles by remember(spec.url) { mutableStateOf<List<LoadedSubtitle>>(emptyList()) }
+    var subsReady by remember(spec.url) { mutableStateOf(false) }
+    val tunedAtMs = remember(spec.url) { System.currentTimeMillis() }
     var audioOpen by remember(spec.url) { mutableStateOf(false) }
     var subsOpen by remember(spec.url) { mutableStateOf(false) }
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
@@ -1538,6 +1626,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ended = state == Player.STATE_ENDED
+                if (state == Player.STATE_READY) {
+                    subsReady = true
+                    loadedSubtitles = loadedSubtitles(player)
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                loadedSubtitles = loadedSubtitles(player)
+                if (tracks.groups.isNotEmpty()) subsReady = true
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1557,20 +1654,33 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     fun seekBy(deltaMs: Long) {
-        val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
-        val stops = container.playback.liveStops
-        if (live && stops.size > 1) {
-            val index = stops.indexOfFirst { it.id == spec.channelId }.let { if (it < 0) 0 else it }
-            val nextStop = stops[Whoosh.neighbor(index, stops.size, if (deltaMs < 0) -1 else 1)]
-            whoosh = if (deltaMs < 0) "◀  ${nextStop.name}" else "▶  ${nextStop.name}"
-            container.playback.play(container.backend.livePlay(nextStop.id, nextStop.name, nextStop.programme))
-            return
-        }
-        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 } ?: Long.MAX_VALUE
         val at = runCatching { player.currentPosition }.getOrDefault(0L)
-        player.seekTo((at + deltaMs).coerceIn(0L, duration))
+        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 && it != C.TIME_UNSET }
+        val target = if (duration != null) (at + deltaMs).coerceIn(0L, duration) else (at + deltaMs).coerceAtLeast(0L)
+        player.seekTo(target)
         val seconds = kotlin.math.abs(deltaMs / 1000)
         whoosh = if (deltaMs < 0) "◀  ${seconds}s" else "▶  ${seconds}s"
+    }
+    fun seekToFraction(fraction: Float) {
+        val start = spec.liveStartSec
+        val end = spec.liveEndSec
+        if (spec.kind == tv.netsky.core.model.PlayKind.LIVE && start != null && end != null && end > start) {
+            val nowSec = System.currentTimeMillis() / 1000
+            val target = (start + ((end - start) * fraction.toDouble()).toLong()).coerceAtMost(nowSec)
+            val offsetMs = target * 1000 - tunedAtMs
+            if (offsetMs < 0) {
+                player.seekTo(0)
+                whoosh = "Start of the live buffer"
+            } else {
+                player.seekTo(offsetMs)
+                whoosh = guideTime.format(java.util.Date(target * 1000))
+            }
+            return
+        }
+        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 && it != C.TIME_UNSET }
+            ?: spec.runtimeMs?.takeIf { it > 0 }
+            ?: return
+        player.seekTo((duration * fraction).toLong().coerceIn(0L, duration))
     }
     LaunchedEffect(whoosh) {
         if (whoosh != null) {
@@ -1676,6 +1786,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 PlayerView(viewContext).apply {
                     this.player = player
                     useController = false
+                    subtitleView?.visibility = android.view.View.VISIBLE
                     isFocusable = false
                     isFocusableInTouchMode = false
                     descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -1690,8 +1801,20 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             update = { view -> view.player = player },
             modifier = Modifier.fillMaxSize(),
         )
-        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 } ?: (spec.runtimeMs ?: 0L)
-        val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 && it != C.TIME_UNSET } ?: (spec.runtimeMs ?: 0L)
+        val liveStart = spec.liveStartSec
+        val liveEnd = spec.liveEndSec
+        val liveBar = spec.kind == tv.netsky.core.model.PlayKind.LIVE && liveStart != null && liveEnd != null && liveEnd > liveStart
+        var scrub by remember(spec.url) { mutableStateOf<Float?>(null) }
+        val playhead = if (liveBar && liveStart != null && liveEnd != null) {
+            val at = tunedAtMs / 1000 + position / 1000
+            ((at - liveStart).toFloat() / (liveEnd - liveStart).toFloat()).coerceIn(0f, 1f)
+        } else if (duration > 0) {
+            (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val fraction = scrub ?: playhead
         if (whoosh != null && !chrome) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
                 Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(Color.White))
@@ -1734,8 +1857,59 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 spec.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp, maxLines = 1) }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(spokenTime(position), color = Color.White, fontSize = 14.sp, modifier = Modifier.width(72.dp))
-                    BoxWithConstraints(Modifier.weight(1f).height(22.dp)) {
+                    Text(
+                        if (liveBar && liveStart != null) guideTime.format(java.util.Date(liveStart * 1000)) else spokenTime(position),
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        modifier = Modifier.width(if (liveBar) 52.dp else 72.dp),
+                    )
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .height(28.dp)
+                            .focusable()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        seekBy(-30_000)
+                                        poke()
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        seekBy(30_000)
+                                        poke()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .pointerInput(spec.url, liveStart, liveEnd, duration) {
+                                detectDragGestures(
+                                    onDragStart = { start ->
+                                        scrub = (start.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        poke()
+                                    },
+                                    onDragEnd = {
+                                        scrub?.let { seekToFraction(it) }
+                                        scrub = null
+                                        poke()
+                                    },
+                                    onDragCancel = { scrub = null },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        scrub = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    },
+                                )
+                            }
+                            .pointerInput(spec.url, liveStart, liveEnd, duration) {
+                                detectTapGestures { tap ->
+                                    val picked = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                    seekToFraction(picked)
+                                    poke()
+                                }
+                            },
+                    ) {
                         Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
                         Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(4.dp).background(Color(0xFFE4D4FF)))
                         Box(
@@ -1747,8 +1921,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         )
                     }
                     Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
-                        Text("Ends at $endsAt", color = Color.White, fontSize = 13.sp)
-                        Text("-${spokenTime(remain)}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                        if (liveBar && liveStart != null && liveEnd != null) {
+                            Text(guideSpan(liveStart, liveEnd), color = Color.White, fontSize = 13.sp, maxLines = 1)
+                        } else {
+                            Text("Ends at $endsAt", color = Color.White, fontSize = 13.sp)
+                            Text("-${spokenTime(remain)}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1809,25 +1987,47 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 }
                 if (subsOpen) {
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Off") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton(if (caption == null) "● Off" else "Off") {
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                                 .build()
                             caption = null
                             poke()
                         }
-                        spec.subtitles.forEach { track ->
-                            ActionButton(if (caption == track.label) "● ${track.label}" else track.label) {
-                                player.trackSelectionParameters = player.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                    .setPreferredTextLanguage(track.language)
-                                    .build()
-                                caption = track.label
-                                poke()
+                        if (!subsReady && loadedSubtitles.isEmpty() && spec.subtitles.isEmpty()) {
+                            Text("Loading subtitles", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
+                        }
+                        if (loadedSubtitles.isNotEmpty()) {
+                            loadedSubtitles.forEach { track ->
+                                ActionButton(if (caption == track.label) "● ${track.label}" else track.label) {
+                                    player.trackSelectionParameters = player.trackSelectionParameters
+                                        .buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .addOverride(TrackSelectionOverride(track.group, track.index))
+                                        .build()
+                                    caption = track.label
+                                    poke()
+                                }
                             }
+                        } else {
+                            spec.subtitles.forEach { track ->
+                                ActionButton(if (caption == track.label) "● ${track.label}" else track.label) {
+                                    player.trackSelectionParameters = player.trackSelectionParameters
+                                        .buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .setPreferredTextLanguage(track.language)
+                                        .build()
+                                    caption = track.label
+                                    poke()
+                                }
+                            }
+                        }
+                        if (subsReady && loadedSubtitles.isEmpty() && spec.subtitles.isEmpty()) {
+                            Text("No subtitles in this file", color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
                         }
                     }
                 }
@@ -1945,6 +2145,40 @@ private fun playbackDenial(error: PlaybackException): String = when (error.error
     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
     -> "This television cannot decode that file."
     else -> "Playback was denied. ${error.errorCodeName}"
+}
+
+private val guideTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK)
+private val guideClock = java.text.SimpleDateFormat("EEE d MMM HH:mm", java.util.Locale.UK)
+private val guideDay = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.UK)
+
+private fun guideSpan(startSec: Long, endSec: Long): String {
+    val start = java.util.Date(startSec * 1000)
+    val end = java.util.Date(endSec * 1000)
+    val today = guideDay.format(java.util.Date())
+    val opening = if (guideDay.format(start) == today) guideTime.format(start) else guideClock.format(start)
+    val closing = if (guideDay.format(start) == guideDay.format(end)) guideTime.format(end) else guideClock.format(end)
+    return "$opening–$closing"
+}
+
+private data class LoadedSubtitle(
+    val label: String,
+    val group: androidx.media3.common.TrackGroup,
+    val index: Int,
+)
+
+private fun loadedSubtitles(player: Player): List<LoadedSubtitle> {
+    val found = mutableListOf<LoadedSubtitle>()
+    player.currentTracks.groups.forEach { group ->
+        if (group.type != C.TRACK_TYPE_TEXT) return@forEach
+        for (index in 0 until group.length) {
+            val format = group.getTrackFormat(index)
+            val label = format.label?.takeIf { it.isNotBlank() }
+                ?: format.language?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                ?: "Subtitle ${found.size + 1}"
+            found += LoadedSubtitle(label, group.mediaTrackGroup, index)
+        }
+    }
+    return found
 }
 
 private fun spokenTime(ms: Long): String {

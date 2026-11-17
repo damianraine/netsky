@@ -280,6 +280,9 @@ data class PlaybackSpec(
     val localFile: String? = null,
     val chapters: List<tv.netsky.core.jellyfin.ChapterMark> = emptyList(),
     val upNext: MediaItem? = null,
+    /** Live programme window, so the seek ball can sit on the guide times. */
+    val liveStartSec: Long? = null,
+    val liveEndSec: Long? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -752,14 +755,13 @@ class Backend(
         val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
         val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xml?.airings.orEmpty())
         val now = System.currentTimeMillis() / 1000
-        val hours = settings.settings.value.live.safeWindowHours().coerceAtLeast(24)
         LiveGuide.assemble(
             serverName = stored.serverName,
             channels = mergedChannels,
             airings = mergedEvents,
             sort = settings.settings.value.live.sort,
-            windowStartSec = now - 60 * 60,
-            windowEndSec = now + hours * 3600,
+            windowStartSec = now - 3 * 3600,
+            windowEndSec = now + 36 * 3600,
             preview = false,
         )
     }
@@ -834,7 +836,13 @@ class Backend(
         )
     }
 
-    fun livePlay(channelId: String, name: String, programme: String?): PlaybackSpec {
+    fun livePlay(
+        channelId: String,
+        name: String,
+        programme: String?,
+        startsAt: Long? = null,
+        endsAt: Long? = null,
+    ): PlaybackSpec {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
         val profile = settings.settings.value.live.streamProfile.trim()
             .takeUnless { it.isEmpty() || it.equals("pass", ignoreCase = true) }
@@ -847,6 +855,8 @@ class Backend(
             startMs = 0,
             kind = PlayKind.LIVE,
             channelId = channelId,
+            liveStartSec = startsAt,
+            liveEndSec = endsAt,
         )
     }
 
@@ -1001,7 +1011,7 @@ class Backend(
 
     private fun loadTvhEvents(base: String): List<Airing> {
         val now = System.currentTimeMillis() / 1000
-        val from = now - 60 * 60
+        val from = now - 3 * 3600
         val until = now + 36 * 3600
         val filter = tv.netsky.core.net.FormEncoding.encode(
             """[{"field":"stop","type":"numeric","value":"$from","comparison":"gt"},{"field":"start","type":"numeric","value":"$until","comparison":"lt"}]""",
