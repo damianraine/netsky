@@ -391,21 +391,18 @@ class Backend(
                     throw FriendlyException("This TVHeadend user is not allowed to use the API at $base. Enable web interface access for the user.")
                 }
                 if (code !in 200..299) throw FriendlyException("TVHeadend at $base answered HTTP $code.")
-                val channels = try {
-                    probeCode(TvHeadendUrls.channelProbe(base), emptyMap(), http)
-                } catch (error: Exception) {
-                    throw FriendlyException(tvhWhy(error, base))
+                try {
+                    tvhDocument(base, "/api/channel/grid", "start=0&limit=50")
+                } catch (error: FriendlyException) {
+                    val detail = error.message.orEmpty()
+                    if (detail.contains("401")) {
+                        throw FriendlyException("The address answered, but that name or password cannot open the channel list at $base.")
+                    }
+                    if (detail.contains("403")) {
+                        throw FriendlyException("This user cannot view channels at $base. In TVHeadend, allow the user to view channels and the web interface.")
+                    }
+                    throw error
                 }
-                if (channels == 401) {
-                    throw FriendlyException("The address answered, but that name or password cannot open the channel list at $base. NetSky drops a trailing space or newline the keyboard sometimes adds. Type the password again.")
-                }
-                if (channels == 403) {
-                    throw FriendlyException("The password was accepted, but this user cannot view channels at $base. In TVHeadend, allow the user to view channels and the web interface.")
-                }
-                if (channels == 400) {
-                    throw FriendlyException("TVHeadend answered HTTP 400 for /api/channel/grid. The user may not be allowed to list channels.")
-                }
-                if (channels !in 200..299) throw FriendlyException("TVHeadend at $base answered HTTP $channels for the channel list.")
                 val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base)), "TVHeadend")
                     ?: throw FriendlyException("TVHeadend at $base answered, but not in a way NetSky understands.")
                 val stored = StoredTvHeadend(base, info.name, name.ifBlank { null }, secret.ifBlank { null }, remember)
@@ -548,9 +545,10 @@ class Backend(
         )
         if (choice != null) {
             val sharp = direct
+            val (headline, line) = playbackNames(item)
             return@withContext PlaybackSpec(
-                title = item.title,
-                subtitle = item.seriesName,
+                title = headline,
+                subtitle = line,
                 url = if (sharp) original else choice.url,
                 headers = headers,
                 startMs = if (sharp) startMs else choice.startMs,
@@ -566,9 +564,10 @@ class Backend(
                 upNext = upNext,
             )
         }
+        val (headline, line) = playbackNames(item)
         PlaybackSpec(
-            title = item.title,
-            subtitle = item.seriesName,
+            title = headline,
+            subtitle = line,
             url = JellyfinUrls.stream(
                 StreamRequest(
                     baseUrl = stored.baseUrl,
@@ -588,6 +587,29 @@ class Backend(
             runtimeMs = item.runtimeMs,
             upNext = upNext,
         )
+    }
+
+    private fun playbackNames(item: MediaItem): Pair<String, String?> {
+        if (item.type != MediaType.EPISODE) return item.title to null
+        val season = item.seasonNumber
+        val episode = item.episodeNumber
+        val code = if (season != null && episode != null) {
+            "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+        } else {
+            null
+        }
+        val line = listOfNotNull(code, item.title, aired(item.premiere)).joinToString(" - ")
+        return (item.seriesName ?: item.title) to line.ifBlank { null }
+    }
+
+    private fun aired(iso: String?): String? {
+        val parts = iso?.split("-") ?: return null
+        if (parts.size < 3) return null
+        val day = parts[2].toIntOrNull() ?: return null
+        val month = parts[1].toIntOrNull()?.minus(1)?.let { index ->
+            arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").getOrNull(index)
+        } ?: return null
+        return "$day $month ${parts[0]}"
     }
 
     private fun nextEpisode(stored: StoredJellyfin, item: MediaItem, headers: Map<String, String>): MediaItem? {
@@ -668,6 +690,13 @@ class Backend(
         JellyfinParsing.page(raw, start)
     }
 
+    suspend fun seasons(seriesId: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val session = requireJellyfin()
+        JellyfinParsing.parseItems(
+            get(JellyfinUrls.seasons(session.baseUrl, session.userId, seriesId), jellyfinHeaders(session.accessToken)),
+        ).items.sortedBy { it.seasonNumber ?: 0 }
+    }
+
     suspend fun episodes(seriesId: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
         JellyfinParsing.parseItems(
@@ -708,20 +737,26 @@ class Backend(
 
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
-        val channelRaw = tryGet(TvHeadendUrls.channels(stored.baseUrl))
-        val eventRaw = tryGet(TvHeadendUrls.events(stored.baseUrl, 500))
-            ?: tryGet(TvHeadendUrls.events(stored.baseUrl, 100))
-        val exported = if (channelRaw == null || eventRaw == null) tryGet(TvHeadendUrls.xmltv(stored.baseUrl)) else null
+        val channelRaw = runCatching { tvhDocument(stored.baseUrl, "/api/channel/grid", "start=0&limit=500") }.getOrNull()
+        val eventRaw = runCatching { tvhDocument(stored.baseUrl, "/api/epg/events/grid", "limit=300") }.getOrNull()
+        val exported = if (channelRaw == null || eventRaw == null) {
+            runCatching { tvhRaw("${stored.baseUrl.trimEnd('/')}/xmltv") }.getOrNull()
+        } else {
+            null
+        }
         val exportedGuide = exported?.takeIf { it.trimStart().startsWith("<") }?.let { runCatching { Xmltv.parse(it) }.getOrNull() }
         val channels = when {
-            channelRaw != null -> TvHeadendParsing.parseChannels(channelRaw)
+            channelRaw != null -> TvHeadendParsing.parseChannels(channelRaw).ifEmpty { exportedGuide?.channels.orEmpty() }
             exportedGuide != null -> exportedGuide.channels
             else -> throw FriendlyException(
-                "TVHeadend answered HTTP 400 for the channel list. The user may not be allowed to view channels, or this server rejected /api/channel/grid.",
+                "TVHeadend did not return a channel list from $stored.baseUrl. The web interface user needs permission to view channels.",
             )
         }
+        if (channels.isEmpty()) {
+            throw FriendlyException("TVHeadend at ${stored.baseUrl} returned no channels this user is allowed to view.")
+        }
         val events = when {
-            eventRaw != null -> TvHeadendParsing.parseEvents(eventRaw)
+            eventRaw != null -> TvHeadendParsing.parseEvents(eventRaw).ifEmpty { exportedGuide?.airings.orEmpty() }
             exportedGuide != null -> exportedGuide.airings
             else -> emptyList()
         }
@@ -825,6 +860,12 @@ class Backend(
             kind = PlayKind.LIVE,
             channelId = channelId,
         )
+    }
+
+    fun logoUrls(item: MediaItem): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        val tag = item.logoTag?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return listOf(tv.netsky.core.jellyfin.JellyfinUrls.image(base, item.id, tv.netsky.core.jellyfin.ImageKind.LOGO, tag, 800))
     }
 
     fun posterUrls(item: MediaItem): List<String> {
@@ -936,6 +977,46 @@ class Backend(
             TvHeadendParsing.discovered(info, base, false)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun tvhDocument(base: String, path: String, form: String): String {
+        val root = base.trimEnd('/')
+        val tries = listOf(
+            Request.Builder().url("$root$path").post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType())),
+            Request.Builder().url("$root$path?$form").get(),
+            Request.Builder().url("$root$path?limit=200").get(),
+        )
+        val failures = mutableListOf<String>()
+        var last = ""
+        for (seed in tries) {
+            val body = tvhRaw(seed) { code, sentPath -> failures += "HTTP $code $sentPath" } ?: continue
+            last = body
+            if (body.trimStart().startsWith("<")) return body
+            if (TvHeadendParsing.parseChannels(body).isNotEmpty() || TvHeadendParsing.parseEvents(body).isNotEmpty()) return body
+        }
+        if (last.isNotBlank()) return last
+        throw FriendlyException(failures.distinct().joinToString("; ").ifBlank { "TVHeadend rejected $path." })
+    }
+
+    private fun tvhRaw(url: String): String = tvhRaw(Request.Builder().url(url).get()) { code, path ->
+        throw FriendlyException("HTTP $code $path")
+    } ?: throw FriendlyException("TVHeadend did not answer.")
+
+    private fun tvhRaw(seed: Request.Builder, onFailure: (Int, String) -> Unit): String? {
+        seed.header("Accept", "*/*")
+        seed.header("User-Agent", NetSkyInfo.USER_AGENT)
+        http.newCall(seed.build()).execute().use { response ->
+            val body = response.body.string()
+            val path = response.request.url.encodedPath
+            if (!response.isSuccessful) {
+                onFailure(response.code, path)
+                return null
+            }
+            val trimmed = body.trimStart()
+            if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("<")) return body
+            onFailure(response.code, path)
+            return null
         }
     }
 

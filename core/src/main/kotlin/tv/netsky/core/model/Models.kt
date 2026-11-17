@@ -55,6 +55,8 @@ data class MediaItem(
     val favorite: Boolean = false,
     /** Year of Jellyfin's LastPlayedDate, when the server sent one. */
     val lastPlayedYear: Int? = null,
+    /** PremiereDate, yyyy-MM-dd, when the server sent one. */
+    val premiere: String? = null,
 )
 
 @Serializable

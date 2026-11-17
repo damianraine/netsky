@@ -75,7 +75,12 @@ jobs:
             TITLE="NetSky continuous"
             FLAGS=(--prerelease --latest=false)
           fi
-          NOTES="Built from ${GITHUB_SHA}.
+          VERSION_NAME=$(sed -n 's/^appVersion = "\(.*\)"/\1/p' gradle/libs.versions.toml)
+          VERSION_CODE=$(sed -n 's/^appVersionCode = "\(.*\)"/\1/p' gradle/libs.versions.toml)
+          NOTES="versionName: ${VERSION_NAME}
+          versionCode: ${VERSION_CODE}
+
+          Built from ${GITHUB_SHA}.
 
           Sideload build. Signed with the public CI debug key so a Fire TV can install it. This is not an Amazon Appstore signature.
 

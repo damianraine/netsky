@@ -2,6 +2,7 @@ package tv.netsky.app.ui
 
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,9 +10,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +30,19 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -51,6 +68,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,18 +127,46 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    Column(Modifier.fillMaxSize().background(houseInk(look)).drawBehind { dress(look) }) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = 22.sp)
-            Text("SKY", color = houseAccent(look), fontWeight = FontWeight.Black, fontSize = 22.sp)
-            Spacer(Modifier.weight(1f))
-            Section.entries.forEach { entry ->
-                NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
+    Column(Modifier.fillMaxSize().background(houseInk(look)).drawBehind { if (look != HouseLook.CHRISTMAS) dress(look) }) {
+        Box(Modifier.fillMaxWidth()) {
+            if (look == HouseLook.CHRISTMAS) {
+                Image(
+                    painterResource(tv.netsky.app.R.drawable.festive_garland),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                )
+                Image(
+                    painterResource(tv.netsky.app.R.drawable.festive_holly),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(58.dp).clip(CircleShape),
+                )
+                Image(
+                    painterResource(tv.netsky.app.R.drawable.festive_bauble),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(54.dp).clip(CircleShape),
+                )
+                Image(
+                    painterResource(tv.netsky.app.R.drawable.festive_snowflake),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(42.dp).clip(CircleShape),
+                )
             }
-            NavChip("Search", selected = false) { navigator.push(Route.Search) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 72.dp, vertical = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = 22.sp)
+                Text("SKY", color = houseAccent(look), fontWeight = FontWeight.Black, fontSize = 22.sp)
+                Spacer(Modifier.weight(1f))
+                Section.entries.forEach { entry ->
+                    NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
+                }
+                NavChip("Search", selected = false) { navigator.push(Route.Search) }
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (section) {
@@ -554,6 +600,173 @@ private fun PosterRow(
     }
 }
 
+@Composable
+private fun SeriesPage(container: AppContainer, navigator: Navigator, series: MediaItem, preview: Boolean) {
+    val scope = rememberCoroutineScope()
+    var seasons by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var episodes by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var seasonNumber by remember(series.id) { mutableStateOf<Int?>(null) }
+    var current by remember(series.id) { mutableStateOf(series) }
+    LaunchedEffect(series.id, preview) {
+        if (preview) return@LaunchedEffect
+        seasons = runCatching { container.backend.seasons(series.id) }.getOrDefault(emptyList())
+        episodes = runCatching { container.backend.episodes(series.id) }.getOrDefault(emptyList())
+        container.cache.remember(seasons + episodes)
+    }
+    BackHandler(enabled = seasonNumber != null) { seasonNumber = null }
+    val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
+    val openSeason = seasonNumber
+    val inSeason = episodes.filter { openSeason == null || it.seasonNumber == openSeason }
+    var focusedId by remember(openSeason) { mutableStateOf(inSeason.firstOrNull { !it.played }?.id ?: inSeason.firstOrNull()?.id) }
+    val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
+    val backdrop = if (preview) emptyList() else container.backend.backdropUrls(current)
+    val logos = if (preview) emptyList() else container.backend.logoUrls(current)
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        ServerImage(backdrop, current.artworkSeed, current.title, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.94f), Ink.copy(alpha = 0.55f)))))
+        Column(Modifier.fillMaxSize().padding(start = 36.dp, top = 24.dp, end = 36.dp, bottom = 16.dp)) {
+            if (openSeason == null) {
+                if (logos.isNotEmpty()) {
+                    ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(80.dp))
+                } else {
+                    Text(current.title, color = Mist, fontSize = 40.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                }
+                val genres = current.genres.take(5).joinToString(", ")
+                if (genres.isNotBlank()) Text(genres, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(current.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.62f))
+                Spacer(Modifier.height(12.dp))
+                val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 } ?: episodes.firstOrNull { !it.played } ?: episodes.firstOrNull()
+                if (next != null && !preview) {
+                    val at = next.resumePositionMs ?: 0L
+                    ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
+                        scope.launch { playAndOpen(container, navigator, container.backend.openItem(next, if (at > 15_000) at else 0L)) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("Seasons (${numbers.size.coerceAtLeast(seasons.size)})", color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    items(numbers, key = { it }) { number ->
+                        val season = seasons.firstOrNull { it.seasonNumber == number }
+                        val count = season?.childCount ?: episodes.count { it.seasonNumber == number }
+                        Column(Modifier.width(148.dp)) {
+                            FocusCard(onClick = { seasonNumber = number }, modifier = Modifier.fillMaxWidth().height(222.dp), shape = RoundedCornerShape(10.dp)) {
+                                Box(Modifier.fillMaxSize()) {
+                                    if (season != null && !preview) {
+                                        ServerImage(container.backend.posterUrls(season), season.artworkSeed, season.title, Modifier.fillMaxSize())
+                                    } else {
+                                        TitlePlate(current.title, number, Modifier.fillMaxSize())
+                                    }
+                                    Text(
+                                        count.toString(),
+                                        color = Ink,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(season?.title ?: current.title, color = Mist, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                            Text((season?.year ?: current.year)?.toString().orEmpty(), color = Dim, fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    items(numbers, key = { "tab-$it" }) { number ->
+                        val season = seasons.firstOrNull { it.seasonNumber == number }
+                        val label = season?.title ?: "Season $number"
+                        Text(
+                            label,
+                            color = if (number == openSeason) Mist else Dim,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.clickable { seasonNumber = number }.padding(bottom = 6.dp),
+                        )
+                    }
+                }
+                if (logos.isNotEmpty()) {
+                    ServerImage(logos, current.artworkSeed, current.title, Modifier.padding(top = 8.dp).width(260.dp).height(72.dp))
+                }
+                val episode = focused
+                if (episode != null) {
+                    Text(episode.title, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black, maxLines = 1, modifier = Modifier.padding(top = 8.dp))
+                    val at = episode.resumePositionMs ?: 0L
+                    val meta = listOfNotNull(
+                        "S${episode.seasonNumber ?: openSeason} E${episode.episodeNumber ?: 1}",
+                        airedLabel(episode.premiere),
+                        episode.runtimeMs?.let { Durations.format(it) },
+                        if (at > 15_000) "${Durations.format((episode.runtimeMs ?: at) - at)} left" else null,
+                        Ratings.format(episode.communityRating),
+                    ).joinToString("  ·  ")
+                    Text(meta, color = Dim, fontSize = 14.sp)
+                    Text(episode.overview.orEmpty(), color = Mist, fontSize = 15.sp, maxLines = 3, modifier = Modifier.padding(top = 6.dp).fillMaxWidth(0.7f))
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+                    items(inSeason, key = { it.id }) { episode ->
+                        val selected = episode.id == focused?.id
+                        FocusCard(
+                            onClick = { focusedId = episode.id },
+                            modifier = Modifier.width(220.dp).height(124.dp),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Box(Modifier.fillMaxSize().border(if (selected) 3.dp else 0.dp, Color(0xFFB388FF), RoundedCornerShape(8.dp))) {
+                                if (!preview) {
+                                    ServerImage(container.backend.posterUrls(episode), episode.artworkSeed, episode.title, Modifier.fillMaxSize())
+                                } else {
+                                    TitlePlate(episode.title, episode.episodeNumber ?: 0, Modifier.fillMaxSize())
+                                }
+                                Text(
+                                    "E${episode.episodeNumber ?: ""}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                                if (episode.played) {
+                                    Text("✓", color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (episode != null && !preview) {
+                    val at = episode.resumePositionMs ?: 0L
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+                        ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
+                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(episode, if (at > 15_000) at else 0L)) }
+                        }
+                        ActionButton("From start") {
+                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(episode, 0)) }
+                        }
+                        ActionButton(if (episode.played) "Unplayed" else "Watched") {
+                            scope.launch {
+                                runCatching { container.backend.setPlayed(episode, !episode.played) }.onSuccess { updated ->
+                                    episodes = episodes.map { if (it.id == updated.id) updated else it }
+                                }
+                            }
+                        }
+                        ActionButton(if (current.favorite) "Unfavorite" else "Favorite") {
+                            scope.launch {
+                                runCatching { container.backend.setFavorite(current, !current.favorite) }.onSuccess { current = it }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun airedLabel(iso: String?): String? {
+    val parts = iso?.split("-") ?: return null
+    if (parts.size < 3) return null
+    val day = parts[2].toIntOrNull() ?: return null
+    val month = parts[1].toIntOrNull()?.minus(1)?.let { index ->
+        arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").getOrNull(index)
+    } ?: return null
+    return "$day $month ${parts[0]}"
+}
+
 private fun episodeCaption(item: MediaItem): String {
     val code = if (item.seasonNumber != null && item.episodeNumber != null) {
         "S${item.seasonNumber} E${item.episodeNumber}"
@@ -596,6 +809,10 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
     }
     val urls = if (vault.preview) emptyList() else container.backend.backdropUrls(item)
     val resume = item.resumePositionMs ?: 0L
+    if (item.type == MediaType.SERIES) {
+        SeriesPage(container, navigator, item, vault.preview)
+        return
+    }
     Box(Modifier.fillMaxSize().background(Ink)) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
         Box(
@@ -1039,6 +1256,21 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
                 fontFamily = FontFamily.Monospace,
             )
         }
+        item {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var updateNote by remember { mutableStateOf("Installed ${tv.netsky.app.BuildConfig.VERSION_NAME}") }
+            var updating by remember { mutableStateOf(false) }
+            Pill(if (updating) "Updating" else "Update NetSky") {
+                if (!updating) {
+                    updating = true
+                    scope.launch {
+                        tv.netsky.app.data.AppUpdate(context, container.http).installLatest { updateNote = it }
+                        updating = false
+                    }
+                }
+            }
+            Text(updateNote, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        }
         item { Field("free logo folder", logo) { logo = it } }
         item { Field("xmltv address", xmltv) { xmltv = it } }
         item {
@@ -1271,13 +1503,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         true
                     }
                     Key.DirectionLeft -> {
-                        if (picking) false else {
+                        if (chrome || picking) false else {
                             seekBy(-10_000)
                             true
                         }
                     }
                     Key.DirectionRight -> {
-                        if (picking) false else {
+                        if (chrome || picking) false else {
                             seekBy(30_000)
                             true
                         }
@@ -1342,50 +1574,69 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         if (chrome) {
+            val remain = (duration - position).coerceAtLeast(0L)
+            val endsAt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK).format(java.util.Date(System.currentTimeMillis() + remain))
             Column(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.78f)).padding(20.dp),
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))),
+                ).padding(start = 28.dp, end = 28.dp, bottom = 18.dp, top = 48.dp),
             ) {
-                Text(spec.title, color = Mist, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1)
-                spec.subtitle?.let { Text(it, color = Dim, fontSize = 14.sp, maxLines = 1) }
+                Text(spec.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 28.sp, maxLines = 1)
+                spec.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp, maxLines = 1) }
                 Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f))) {
-                    Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(Color.White))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(spokenTime(position), color = Color.White, fontSize = 14.sp, modifier = Modifier.width(72.dp))
+                    BoxWithConstraints(Modifier.weight(1f).height(22.dp)) {
+                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
+                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(4.dp).background(Color(0xFFE4D4FF)))
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .offset(x = (maxWidth * fraction - 7.dp).coerceAtLeast(0.dp))
+                                .size(14.dp)
+                                .background(Color.White, CircleShape),
+                        )
+                    }
+                    Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
+                        Text("Ends at $endsAt", color = Color.White, fontSize = 13.sp)
+                        Text("-${spokenTime(remain)}", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                    }
                 }
-                Text(
-                    "${Durations.format(position)}  /  ${Durations.format(duration)}",
-                    color = Dim,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton(if (player.isPlaying) "Pause" else "Play", primary = true) {
-                        if (player.isPlaying) player.pause() else player.play()
-                        poke()
-                    }
-                    ActionButton("Back 10s") { seekBy(-10_000); poke() }
-                    ActionButton("Forward 30s") { seekBy(30_000); poke() }
-                    ActionButton(if (audioOpen) "Hide audio" else "Audio") {
-                        val open = !audioOpen
-                        closePickers(); audioOpen = open; poke()
-                    }
-                    ActionButton(if (subsOpen) "Hide subs" else "Subtitles") {
-                        val open = !subsOpen
-                        closePickers(); subsOpen = open; poke()
-                    }
-                    ActionButton(if (speed == 1f) "Speed" else "${speed}×") {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PlayerDisc(Icons.Filled.Settings, "Options") {
                         val open = !speedOpen
                         closePickers(); speedOpen = open; poke()
                     }
+                    Spacer(Modifier.weight(1f))
                     if (spec.chapters.isNotEmpty()) {
-                        ActionButton(if (chaptersOpen) "Hide chapters" else "Chapters") {
-                            val open = !chaptersOpen
-                            closePickers(); chaptersOpen = open; poke()
+                        PlayerDisc(Icons.Filled.SkipPrevious, "Previous chapter") {
+                            val previous = spec.chapters.lastOrNull { it.startMs + 2_000 < position }
+                            player.seekTo(previous?.startMs ?: 0L)
+                            poke()
                         }
                     }
-                    if (skip != null) {
-                        ActionButton("Skip ${skip.type.lowercase()}") { player.seekTo(skip.endMs); poke() }
+                    PlayerDisc(Icons.Filled.FastRewind, "Back 10 seconds") { seekBy(-10_000); poke() }
+                    PlayerDisc(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Pause", large = true) {
+                        if (player.isPlaying) player.pause() else player.play()
+                        poke()
+                    }
+                    PlayerDisc(Icons.Filled.FastForward, "Forward 30 seconds") { seekBy(30_000); poke() }
+                    if (spec.chapters.isNotEmpty()) {
+                        PlayerDisc(Icons.Filled.SkipNext, "Next chapter") {
+                            val next = spec.chapters.firstOrNull { it.startMs > position + 2_000 }
+                            if (next != null) player.seekTo(next.startMs)
+                            poke()
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    PlayerDisc(Icons.Filled.ClosedCaption, "Subtitles") {
+                        val open = !subsOpen
+                        closePickers(); subsOpen = open; poke()
+                    }
+                    PlayerDisc(Icons.AutoMirrored.Filled.VolumeUp, "Audio") {
+                        val open = !audioOpen
+                        closePickers(); audioOpen = open; poke()
                     }
                 }
                 if (audioOpen) {
@@ -1501,15 +1752,35 @@ private fun StatusLine(text: String) {
     }
 }
 
+@Composable
+private fun PlayerDisc(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    large: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val disc = if (large) 64.dp else 46.dp
+    FocusCard(onClick = onClick, modifier = Modifier.padding(horizontal = 5.dp).size(disc), shape = CircleShape) {
+        Box(
+            Modifier.fillMaxSize().background(if (large) Color(0xFF7C4DFF) else Color.White.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(if (large) 32.dp else 22.dp))
+        }
+    }
+}
+
+private fun spokenTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = total % 60
+    return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m ${seconds}s"
+}
+
 private fun DrawScope.dress(look: HouseLook) {
     when (look) {
-        HouseLook.CHRISTMAS -> {
-            holly(Offset(24f, 8f))
-            holly(Offset(size.width - 92f, 6f))
-            holly(Offset(size.width * 0.46f, 4f))
-            drawCircle(Color(0xFFFFF6D8), radius = 3f, center = Offset(size.width * 0.3f, 22f))
-            drawCircle(Color(0xFFFFF6D8), radius = 2.5f, center = Offset(size.width * 0.62f, 14f))
-        }
+        HouseLook.CHRISTMAS -> Unit
         HouseLook.HALLOWEEN -> {
             bat(Offset(36f, 18f))
             bat(Offset(size.width - 80f, 16f))
@@ -1523,13 +1794,6 @@ private fun DrawScope.dress(look: HouseLook) {
         }
         HouseLook.ORDINARY -> Unit
     }
-}
-
-private fun DrawScope.holly(at: Offset) {
-    drawOval(Color(0xFF1F8A4C), topLeft = at, size = Size(34f, 16f))
-    drawOval(Color(0xFF146B38), topLeft = at + Offset(18f, 8f), size = Size(32f, 15f))
-    drawCircle(Color(0xFFD7263D), radius = 4.5f, center = at + Offset(20f, 14f))
-    drawCircle(Color(0xFFD7263D), radius = 3.5f, center = at + Offset(28f, 18f))
 }
 
 private fun DrawScope.bat(at: Offset) {
