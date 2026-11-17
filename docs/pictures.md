@@ -9,8 +9,9 @@ On Demand art is loaded from **your Jellyfin server**, and only from there.
 | On screen | Jellyfin image |
 | --- | --- |
 | Poster | `Items/{id}/Images/Primary` |
-| Episode card | `Thumb`, then `Primary`, then the series poster |
-| Hero background | `Backdrop`, then the series backdrop |
+| Next Up and Continue Watching | The series `Primary`, never the episode still. The episode name sits underneath. |
+| An episode inside a series | `Thumb`, then `Primary`, then the series poster |
+| Hero background | For an episode, the series backdrop. Otherwise `Backdrop`, then the series backdrop. |
 | Clearlogo | `Logo` |
 
 The request uses your access token in a header. The token is not put in the URL. If Jellyfin has no image, NetSky shows the title and nothing else. It does not call The Movie Database, fanart.tv, or any other catalogue.

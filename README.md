@@ -2,51 +2,99 @@
 
 the living room, rewired.
 
-A Fire TV and Android TV app for the servers you already run. Three moods, one remote.
+[![version 1.3.0](https://img.shields.io/badge/version-1.3.0-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![download netsky.apk](https://img.shields.io/badge/download-netsky.apk-F2C14E?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F6F3EA?style=flat-square)](LICENSE)
+[![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-7DFFB3?style=flat-square)](#requirements)
+[![Kotlin 2.4](https://img.shields.io/badge/Kotlin-2.4-9AABC0?style=flat-square)](#build-it-yourself)
 
-**On demand** is the shelf: films, series, and the libraries Jellyfin already knows about.
-**Live** is the guide: TVHeadend channels, what's on, and the logos those servers are willing to hand over.
-**Retro** is the surf: teletext pages, a zap button, and channels NetSky builds out of your own libraries.
+A Fire TV and Android TV app for the servers you already run. Jellyfin for the shelves. TVHeadend for the guide. A retro surf built out of your own libraries. No account with us, and no posters of ours.
 
-No account with us. No posters of ours. The television asks your house.
+Not affiliated with Netflix, Sky, Amazon, Jellyfin, or TVHeadend. Those names belong to their owners.
 
 ## Download
 
-The installable build is published by the workflow, not stored in git.
+The installable build is published by GitHub Actions. It is not stored in git.
 
-[**netsky.apk**](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+**[Download netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)**
 
-That address stays the same. Every push to `main` rebuilds it and replaces the file on the `continuous` release. A tag such as `v1.2.0` publishes a numbered release as well.
+That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.3.0` also publishes a numbered release, marked latest, with the same asset name.
 
-The first time the build is still running, that link answers 404. Give the workflow a minute.
+The APK is signed with the public CI debug key so a television can install it without a private keystore. It is not an Amazon Appstore signature. Install the next file over the top to update. If the link answers 404, the workflow is still running, or the repository is not visible to you yet.
 
-Sideload onto a television that already trusts the computer:
+Sideload:
 
-```
+```bash
 adb connect <fire-tv>
 adb install -r netsky.apk
 ```
 
-The APK is signed with the public CI debug key so it can be installed without a private keystore. It is not an Amazon Appstore signature. Updating later means installing the next file over the top.
+## Requirements
 
-## What it will and will not fetch
+| | |
+| --- | --- |
+| Device | Fire TV, Android TV, or an Android phone. The app is landscape. `minSdk` 23 (Android 6.0). |
+| On demand | A Jellyfin server you can reach. Sign-in is username and password. The token stays in the Android keystore. |
+| Live | TVHeadend, usually on port 9981. The usual login is HTTP Digest, which is what NetSky sends. Basic is accepted too. |
+| Both at once | The setup screen keeps Jellyfin and TVHeadend side by side. Sign in to either or both, then come in. |
+| Preview | No server required. The titles in preview are fiction, and the cards are type, not downloaded art. |
+
+On first boot, with nothing saved, NetSky listens for Jellyfin's `"who is JellyfinServer?"` hello and knocks on the local /24 for Jellyfin and TVHeadend. You can also type an address. A text field does not open the keyboard until you tap it. **Done, hide keyboard** puts it away.
+
+## What you can do
+
+**Home.** Continue Watching, Next Up, your libraries, and whatever season the calendar is in. A TV episode on Continue Watching or Next Up shows the **series poster**, with the episode name underneath (`S2 E4 · The Bell`). Films keep their own poster.
+
+**Shows and Movies.** Each has an A to Z rail down the side, and the genres for that kind of title live on the page. Open a letter, or a genre, and skim.
+
+**My List.** Favourites from Jellyfin, plus anything saved on the device.
+
+**Search.** Its own page. It is not a box sitting on Home.
+
+**A title.** Resume, play from the start, mark watched or unwatched, favourite, go to the series, and the episodes of a show. Download a copy of your own file for later, and cancel it if you change your mind. Settings can point downloads at a folder. Blank means the app's private storage.
+
+**Playback.** Tap the picture and a bar comes up: play, pause, skip back, skip on, audio, subtitles, speed. It leaves on its own. It does not sit on the film. Left and right, while the bar is hidden, skip ten seconds, and another press in the same moment jumps further. If Jellyfin has marked an intro, recap, or credits, a skip button appears for that stretch. Progress is reported back to Jellyfin.
+
+**Live.** A now-and-next guide. TVHeadend first for channels, programmes, and icons. A free XMLTV file you supply can fill gaps. A free logo folder you host is last. If the sign-in fails, the card says why: bad password, no API access, nothing listening, or the address could not be found.
+
+**Retro.** Made-up channels built from the Jellyfin libraries: a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. You surf them like a 90s cable box. Channel up, channel down, or three digits. Page 100 is the index.
+
+**Seasons.** From 15 October through 5 November the house is Halloween, and Bonfire Night burns across that same stretch, with an ember look on 1–5 November. Christmas starts the morning after Bonfire Night, 6 November, and stays through Twelfth Night, 6 January. Those shelves only hold the matching shows and films. A title you finish this year steps off the shelf until next year. Christmas, Halloween, and Bonfire Night stay on Home the rest of the year, and opening one still lists what you already watched.
+
+## Pictures
 
 Posters, backdrops, and title logos come from **your Jellyfin**. Channel icons and programme stills come from **TVHeadend**, then from a free XMLTV file you supply, then from a free logo folder you host. If none of those answer, you get the title and nothing else.
 
-NetSky does not call a poster catalogue, and it does not ship broadcaster logos. The full rules are in [docs/pictures.md](docs/pictures.md).
+NetSky does not call a poster catalogue, and it does not ship broadcaster logos. The [picons](https://github.com/picons/picons) collection is GPL-3 and is not included. Point the logo setting at a copy you are allowed to use.
 
-On first boot it listens for Jellyfin (the official "who is JellyfinServer?" hello) and knocks on the local /24 for TVHeadend and Jellyfin. You can also type an address. Passwords stay in the Android keystore on the television. They are not written into logs.
+The full rules are in [docs/pictures.md](docs/pictures.md).
 
-If you would rather walk the rooms before connecting anything, choose the preview. The titles in there are fiction. The cards are type, not downloaded art.
+## What stays on the device
 
-## The knobs
+Passwords and the Jellyfin token are stored in the Android keystore when you ask NetSky to remember them. They are not written into logs. `allowBackup` is off. Clearing the saved servers forgets them. A download is a file in the folder you chose, or in the app's private storage.
 
-Settings can hide a library, sort the guide by number or by name, prefer a direct file or a compatible stream, point at a logo folder, and point at an XMLTV file. Retro will group a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Page 100 is the index. Three digits and you have changed channel.
+## Build it yourself
 
-From 6 November through 6 January a Christmas shelf holds only Christmas shows and films, and a title you finish this year steps off it until next year. Christmas, Halloween, and Bonfire Night stay reachable the rest of the year. Home, Shows, Movies, and My List sit along the top. Search is its own page, so the keyboard stays out of the way until you ask for it. Movies and Shows have an A to Z rail and their genres live on that page. Next Up and Continue Watching use the series poster, with the episode name underneath. Playback controls, audio, subtitles, and speed appear when you tap and then leave. A download can be cancelled, and Settings can point it at a folder. If TVHeadend refuses the login, the sign-in card says why. Retro is a channel surf across made-up stations built from the Jellyfin libraries.
+JDK 21, the Android SDK, and the wrapper in this repo.
+
+```bash
+./gradlew :core:test :app:assembleRelease
+```
+
+The release APK is `app/build/outputs/apk/release/netsky.apk`. `compileSdk` is 37 (the installed platform is `android-37.2`). `targetSdk` is 36. Kotlin 2.4.
+
+GitHub Actions runs that on every push and pull request. Pushes to `main`, and tags named `v*`, also publish `netsky.apk`. Pull requests only upload an Actions artifact.
+
+## Versions
+
+| | |
+| --- | --- |
+| App | 1.3.0 (versionCode 4) |
+| Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
+| Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 
 ## Licence
 
-Code is [Apache-2.0](LICENSE). Third-party logo packs stay under their own licences. The [picons](https://github.com/picons/picons) collection is GPL-3 and is not included. Point NetSky at a copy you are allowed to use.
+Code is [Apache-2.0](LICENSE). Third-party logo packs stay under their own licences.
 
-Not affiliated with Netflix, Sky, Amazon, Jellyfin, or TVHeadend. Those names belong to their owners. NetSky just sits in the living room and talks to the servers you typed in.
+Not affiliated with Netflix, Sky, Amazon, Jellyfin, or TVHeadend.
