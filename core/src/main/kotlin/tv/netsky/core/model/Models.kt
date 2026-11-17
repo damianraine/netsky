@@ -38,6 +38,8 @@ data class MediaItem(
     val logoTag: String? = null,
     val seriesName: String? = null,
     val seriesId: String? = null,
+    /** Jellyfin SeriesPrimaryImageTag, so the show poster is not the episode still. */
+    val seriesPrimaryTag: String? = null,
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
     val parentId: String? = null,
@@ -260,6 +262,8 @@ data class PlaybackSettings(
     val subtitleScale: Float = 1.15f,
     /** Megabits per second asked of Jellyfin when it has to transcode. */
     val maxBitrateMbps: Int = 20,
+    /** Empty keeps downloads in the app's private folder. */
+    val downloadDirectory: String = "",
 )
 
 @Serializable

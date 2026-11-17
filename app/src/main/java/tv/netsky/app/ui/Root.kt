@@ -16,10 +16,11 @@ sealed interface Route {
     data class Home(val section: Section) : Route
     data class Detail(val itemId: String) : Route
     data class Collection(val name: String) : Route
+    data object Search : Route
     data object Player : Route
 }
 
-enum class Section { ON_DEMAND, LIVE, RETRO, SETTINGS }
+enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }
@@ -62,6 +63,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
         is Route.Home -> HomeScreen(container, navigator, route.section)
         is Route.Detail -> DetailScreen(container, navigator, route.itemId)
         is Route.Collection -> CollectionScreen(container, navigator, route.name)
+        Route.Search -> SearchScreen(container, navigator)
         Route.Player -> PlayerScreen(container, navigator)
     }
 }

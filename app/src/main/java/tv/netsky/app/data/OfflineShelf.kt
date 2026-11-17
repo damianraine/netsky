@@ -1,16 +1,44 @@
 package tv.netsky.app.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 
-/** A copy of one of your own Jellyfin titles, kept on the device for the train home. */
-class OfflineShelf(private val dir: File) {
+/** A copy of one of your own Jellyfin titles, kept on the device for later. */
+class OfflineShelf(private val fallback: File) {
     constructor(context: android.content.Context) : this(File(context.filesDir, "offline"))
+
+    @Volatile
+    private var dir: File = fallback
+    private val calls = ConcurrentHashMap<String, Call>()
+
+    fun folder(): String = dir.absolutePath
+
+    fun isDownloading(id: String): Boolean = calls.containsKey(id)
+
+    /** Empty path returns to the app's private folder. Returns an error sentence, or null when the folder is usable. */
+    fun tryDirectory(path: String): String? {
+        val next = path.trim().takeIf { it.isNotEmpty() }?.let { File(it) } ?: fallback
+        val created = next.exists() || next.mkdirs()
+        if (!created || !next.isDirectory) return "That folder could not be created."
+        if (!next.canWrite()) return "That folder is not writable by NetSky."
+        dir = next
+        return null
+    }
+
+    fun cancel(id: String) {
+        calls.remove(id)?.cancel()
+        File(dir, safe(id) + ".part").delete()
+    }
 
     fun has(id: String): Boolean = video(id).let { it.isFile && it.length() > 1024 }
 
@@ -39,31 +67,45 @@ class OfflineShelf(private val dir: File) {
         val partial = File(dir, safe(id) + ".part")
         val request = Request.Builder().url(url).get()
         headers.forEach { (name, value) -> request.header(name, value) }
-        client.newCall(request.build()).execute().use { response ->
-            if (!response.isSuccessful) throw FriendlyException("The download was refused.")
-            val total = response.body.contentLength()
-            response.body.byteStream().use { input ->
-                partial.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var readTotal = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        readTotal += count
-                        if (total > 0) onProgress(readTotal.toFloat() / total.toFloat())
+        val call = client.newCall(request.build())
+        calls[id] = call
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) throw FriendlyException("The download was refused.")
+                val total = response.body.contentLength()
+                response.body.byteStream().use { input ->
+                    partial.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var readTotal = 0L
+                        while (coroutineContext.isActive) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            readTotal += count
+                            if (total > 0) onProgress(readTotal.toFloat() / total.toFloat())
+                        }
                     }
                 }
             }
-        }
-        val target = video(id)
-        if (target.exists()) target.delete()
-        if (!partial.renameTo(target)) {
-            partial.copyTo(target, overwrite = true)
+            if (!coroutineContext.isActive || call.isCanceled()) {
+                partial.delete()
+                throw FriendlyException("Download cancelled.")
+            }
+            val target = video(id)
+            if (target.exists()) target.delete()
+            if (!partial.renameTo(target)) {
+                partial.copyTo(target, overwrite = true)
+                partial.delete()
+            }
+            File(dir, safe(id) + ".txt").writeText(title + "\n" + id)
+            onProgress(1f)
+        } catch (error: IOException) {
             partial.delete()
+            if (call.isCanceled()) throw FriendlyException("Download cancelled.")
+            throw FriendlyException("The download stopped. ${error.message?.take(120).orEmpty()}".trim())
+        } finally {
+            calls.remove(id)
         }
-        File(dir, safe(id) + ".txt").writeText(title + "\n" + id)
-        onProgress(1f)
     }
 
     private fun safe(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "title" }

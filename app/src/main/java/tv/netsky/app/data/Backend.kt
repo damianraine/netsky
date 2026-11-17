@@ -337,18 +337,30 @@ class Backend(
                 ?: throw FriendlyException("That address does not look usable.")
             auth.prepareTv(base, username, password)
             try {
-                val code = probeCode(TvHeadendUrls.serverInfo(base), emptyMap())
-                if (code == 401) throw FriendlyException("TVHeadend refused that name or password.")
-                if (code == 403) throw FriendlyException("This TVHeadend user is not allowed to use the API.")
-                if (code !in 200..299) throw FriendlyException("TVHeadend did not answer.")
+                val code = try {
+                    probeCode(TvHeadendUrls.serverInfo(base), emptyMap(), http)
+                } catch (error: Exception) {
+                    throw FriendlyException(tvhWhy(error, base))
+                }
+                if (code == 401 && username.isBlank()) {
+                    throw FriendlyException("TVHeadend at $base wants a username and password. Create one in the TVHeadend web page, then sign in here.")
+                }
+                if (code == 401) {
+                    throw FriendlyException("TVHeadend refused that name or password at $base. Digest sign-in was tried. Check the user, the password, and that the user may use the web interface.")
+                }
+                if (code == 403) {
+                    throw FriendlyException("Signed in, but this TVHeadend user is not allowed to use the API at $base. Enable web interface access for the user.")
+                }
+                if (code !in 200..299) throw FriendlyException("TVHeadend at $base answered HTTP $code.")
                 val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base)), "TVHeadend")
-                    ?: throw FriendlyException("TVHeadend answered, but not in a way NetSky understands.")
+                    ?: throw FriendlyException("TVHeadend at $base answered, but not in a way NetSky understands.")
                 val stored = StoredTvHeadend(base, info.name, username.ifBlank { null }, password.ifBlank { null }, remember)
                 session.update { it.copy(tvheadend = stored) }
                 stored
             } catch (error: Exception) {
                 session.update { it }
-                throw error
+                if (error is FriendlyException) throw error
+                throw FriendlyException(tvhWhy(error, base))
             }
         }
 
@@ -581,6 +593,30 @@ class Backend(
         ).items
     }
 
+    suspend fun shelf(kind: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        JellyfinParsing.parseItems(
+            get(JellyfinUrls.byType(stored.baseUrl, stored.userId, kind, 400), jellyfinHeaders(stored.accessToken)),
+        ).items
+    }
+
+    suspend fun favorites(): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        JellyfinParsing.parseItems(
+            get(JellyfinUrls.favorites(stored.baseUrl, stored.userId), jellyfinHeaders(stored.accessToken)),
+        ).items
+    }
+
+    suspend fun segments(itemId: String?): List<tv.netsky.core.jellyfin.SegmentMark> = withContext(Dispatchers.IO) {
+        if (itemId.isNullOrBlank()) return@withContext emptyList()
+        val stored = session.vault.value.jellyfin ?: return@withContext emptyList()
+        runCatching {
+            JellyfinParsing.parseSegments(
+                get(JellyfinUrls.segments(stored.baseUrl, itemId), jellyfinHeaders(stored.accessToken)),
+            )
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
         JellyfinParsing.parseItems(
@@ -701,6 +737,11 @@ class Backend(
     fun showPosterUrls(item: MediaItem): List<String> {
         val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
         return Pictures.showPoster(base, item)
+    }
+
+    fun showBackdropUrls(item: MediaItem): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        return Pictures.showBackdrop(base, item)
     }
 
     fun backdropUrls(item: MediaItem): List<String> {
@@ -845,6 +886,23 @@ class Backend(
         val builder = Request.Builder().url(url).get()
         headers.forEach { (name, value) -> builder.header(name, value) }
         client.newCall(builder.build()).execute().use { return it.code }
+    }
+
+    private fun tvhWhy(error: Exception, base: String): String {
+        val detail = error.message?.replace('\n', ' ')?.trim().orEmpty()
+        return when {
+            error is java.net.SocketTimeoutException || detail.contains("timeout", ignoreCase = true) ->
+                "TVHeadend at $base did not answer in time. Check the address and that port 9981 is open."
+            detail.contains("Failed to connect", ignoreCase = true) ||
+                detail.contains("Connection refused", ignoreCase = true) ||
+                detail.contains("ECONNREFUSED", ignoreCase = true) ->
+                "Nothing is accepting connections at $base. Is TVHeadend running, and is port 9981 open on the LAN?"
+            detail.contains("cleartext", ignoreCase = true) ->
+                "The device blocked plain http to $base."
+            detail.contains("Unable to resolve", ignoreCase = true) || detail.contains("UnknownHost", ignoreCase = true) ->
+                "That TVHeadend address could not be found: $base."
+            else -> "TVHeadend at $base did not connect. ${detail.take(160).ifBlank { "The device gave no further detail." }}"
+        }
     }
 
     private fun httpMessage(code: Int): String = when (code) {

@@ -40,6 +40,13 @@ class ArtworkSourceTest {
         val logos = Pictures.clearLogos("http://jellyfin.local:8096", episode)
         assertTrue(logos.first().contains("/Images/Logo") && logos.first().contains("tag=logo"))
         assertTrue(Pictures.posters("", episode).isEmpty())
+        val show = Pictures.showPoster(
+            "http://jellyfin.local:8096",
+            episode.copy(seriesPrimaryTag = "series-tag"),
+        )
+        assertTrue(show.first().contains("/Items/series-1/Images/Primary"))
+        assertTrue(show.first().contains("tag=series-tag"))
+        assertTrue(show.none { it.contains("/Items/ep-1/") })
     }
 
     @Test

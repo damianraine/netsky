@@ -77,6 +77,7 @@ data class JellyfinItemDto(
     @SerialName("BackdropImageTags") val backdropImageTags: List<String> = emptyList(),
     @SerialName("SeriesName") val seriesName: String? = null,
     @SerialName("SeriesId") val seriesId: String? = null,
+    @SerialName("SeriesPrimaryImageTag") val seriesPrimaryImageTag: String? = null,
     @SerialName("ParentIndexNumber") val parentIndexNumber: Int? = null,
     @SerialName("IndexNumber") val indexNumber: Int? = null,
     @SerialName("ParentId") val parentId: String? = null,
@@ -224,6 +225,22 @@ object JellyfinParsing {
         }.distinct()
     }
 
+    fun parseSegments(raw: String): List<SegmentMark> {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val array = (element as? JsonObject)?.get("Items") as? JsonArray ?: return emptyList()
+        return array.mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val type = (obj["Type"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val start = (obj["StartTicks"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+            val end = (obj["EndTicks"] as? JsonPrimitive)?.content?.toLongOrNull() ?: return@mapNotNull null
+            SegmentMark(type, start / 10_000, end / 10_000)
+        }
+    }
+
     fun parseItem(raw: String): MediaItem? {
         val dto = decode<JellyfinItemDto>(raw) ?: return null
         if (dto.id.isBlank()) return null
@@ -310,6 +327,7 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         logoTag = imageTags["Logo"],
         seriesName = seriesName?.ifBlank { null },
         seriesId = seriesId?.ifBlank { null },
+        seriesPrimaryTag = seriesPrimaryImageTag?.ifBlank { null },
         seasonNumber = parentIndexNumber,
         episodeNumber = indexNumber,
         parentId = parentId,
@@ -420,6 +438,14 @@ object JellyfinUrls {
 
     fun favorite(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/FavoriteItems/${FormEncoding.encode(itemId)}"
+
+    fun favorites(baseUrl: String, userId: String, limit: Int = 80): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Movie,Series,Episode" +
+            "&SortBy=SortName&Limit=$limit&Fields=${fields()}"
+
+    fun segments(baseUrl: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/MediaSegments/${FormEncoding.encode(itemId)}"
 
     fun playbackInfo(baseUrl: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/PlaybackInfo"

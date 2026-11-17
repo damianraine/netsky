@@ -1,6 +1,8 @@
 package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,8 +47,8 @@ fun BootScreen(container: AppContainer, navigator: Navigator) {
         val vault = container.session.vault.value
         delay(700)
         when {
-            vault.preview -> navigator.replace(Route.Home(Section.ON_DEMAND))
-            vault.jellyfin?.accessToken != null || vault.tvheadend != null -> navigator.replace(Route.Home(Section.ON_DEMAND))
+            vault.preview -> navigator.replace(Route.Home(Section.HOME))
+            vault.jellyfin?.accessToken != null || vault.tvheadend != null -> navigator.replace(Route.Home(Section.HOME))
             else -> navigator.replace(Route.Setup)
         }
     }
@@ -111,7 +113,7 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
             Text(status, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.weight(1f))
             if (jellyIn || tvhIn) {
                 Pill(if (jellyIn && tvhIn) "both signed in, come in" else "come in") {
-                    navigator.replace(Route.Home(Section.ON_DEMAND))
+                    navigator.replace(Route.Home(Section.HOME))
                 }
             }
         }
@@ -175,7 +177,7 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
         Spacer(Modifier.height(8.dp))
         Pill("just show me the interface") {
             container.session.update { it.copy(preview = true) }
-            navigator.replace(Route.Home(Section.ON_DEMAND))
+            navigator.replace(Route.Home(Section.HOME))
         }
     }
 }
@@ -233,7 +235,9 @@ private fun LoginPane(
         Pill(if (remember) "remember this password" else "forget it when I leave", onClick = onRemember)
         Spacer(Modifier.height(8.dp))
         Pill(if (busy) "signing in" else "sign in", onClick = { if (!busy) onSubmit() })
-        error?.let { Text(it, color = Coral, modifier = Modifier.padding(top = 8.dp)) }
+        error?.let {
+            Text(it, color = Coral, fontSize = 16.sp, modifier = Modifier.padding(top = 10.dp))
+        }
     }
 }
 
@@ -254,7 +258,37 @@ fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
 
 @Composable
 fun Field(label: String, value: String, secret: Boolean = false, onChange: (String) -> Unit) {
-    androidx.compose.foundation.layout.Box(Modifier.padding(bottom = 10.dp)) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.activity.compose.BackHandler(enabled = editing) {
+        editing = false
+        keyboard?.hide()
+        focus.clearFocus()
+    }
+    if (!editing) {
+        Column(
+            Modifier
+                .padding(bottom = 10.dp)
+                .fillMaxWidth()
+                .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .clickable { editing = true }
+                .padding(16.dp),
+        ) {
+            Text(label, color = Dim, fontSize = 12.sp)
+            Text(
+                when {
+                    value.isBlank() -> "tap to type"
+                    secret -> "••••••"
+                    else -> value
+                },
+                color = Mist,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 18.sp,
+            )
+        }
+    } else {
         androidx.compose.foundation.text.BasicTextField(
             value = value,
             onValueChange = onChange,
@@ -265,9 +299,11 @@ fun Field(label: String, value: String, secret: Boolean = false, onChange: (Stri
                 androidx.compose.ui.text.input.VisualTransformation.None
             },
             modifier = Modifier
+                .padding(bottom = 8.dp)
                 .fillMaxWidth()
                 .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                .padding(16.dp),
+                .padding(16.dp)
+                .focusRequester(requester),
             decorationBox = { inner ->
                 Column {
                     Text(label, color = Dim, fontSize = 12.sp)
@@ -275,5 +311,14 @@ fun Field(label: String, value: String, secret: Boolean = false, onChange: (Stri
                 }
             },
         )
+        LaunchedEffect(editing) {
+            requester.requestFocus()
+            keyboard?.show()
+        }
+        Pill("done, hide keyboard") {
+            editing = false
+            keyboard?.hide()
+            focus.clearFocus()
+        }
     }
 }

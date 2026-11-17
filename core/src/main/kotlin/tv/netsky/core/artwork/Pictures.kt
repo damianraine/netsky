@@ -39,15 +39,29 @@ object Pictures {
         return urls.distinct()
     }
 
-    /** Series poster first, for Next Up. Episode thumbs are a fallback, not the face of the card. */
+    /**
+     * The show's poster, never the episode still.
+     * Used for Next Up and Continue Watching. If the series art is missing, the card falls back to a type plate.
+     */
     fun showPoster(baseUrl: String, item: MediaItem, maxWidth: Int = 440): List<String> {
         if (!usableServer(baseUrl) || item.id.isBlank()) return emptyList()
-        val urls = mutableListOf<String>()
-        item.seriesId?.takeIf { it.isNotBlank() }?.let { seriesId ->
-            urls += still(baseUrl, seriesId, ImageKind.PRIMARY, null, maxWidth)
-        }
-        urls += posters(baseUrl, item, maxWidth)
-        return urls.distinct()
+        val seriesId = item.seriesId?.takeIf { it.isNotBlank() } ?: return posters(baseUrl, item, maxWidth)
+        return listOf(
+            still(baseUrl, seriesId, ImageKind.PRIMARY, item.seriesPrimaryTag, maxWidth),
+            still(baseUrl, seriesId, ImageKind.THUMB, null, maxWidth),
+            still(baseUrl, seriesId, ImageKind.BACKDROP, null, maxWidth),
+        ).distinct()
+    }
+
+    /** Series backdrop first for an episode, so a resume card is not a frame from the episode. */
+    fun showBackdrop(baseUrl: String, item: MediaItem, maxWidth: Int = 1920): List<String> {
+        if (!usableServer(baseUrl) || item.id.isBlank()) return emptyList()
+        val seriesId = item.seriesId?.takeIf { it.isNotBlank() }
+        if (seriesId == null) return backdrops(baseUrl, item, maxWidth)
+        return listOf(
+            still(baseUrl, seriesId, ImageKind.BACKDROP, null, maxWidth),
+            still(baseUrl, seriesId, ImageKind.PRIMARY, item.seriesPrimaryTag, maxWidth),
+        ).distinct()
     }
 
     fun backdrops(baseUrl: String, item: MediaItem, maxWidth: Int = 1920): List<String> {

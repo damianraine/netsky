@@ -13,6 +13,12 @@ data class RemoteSubtitle(
     val index: Int = -1,
 )
 
+data class SegmentMark(
+    val type: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
 data class AudioChoice(
     val index: Int,
     val label: String,
