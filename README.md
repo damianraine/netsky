@@ -22,7 +22,7 @@ That address stays put. Every push to `main` rebuilds the file and replaces it o
 
 The APK is signed with the public CI debug key so a television can install it without a private keystore. It is not an Amazon Appstore signature. Install the next file over the top to update. If the link answers 404, the workflow is still running, or the repository is not visible to you yet.
 
-Sideload:
+Sideload it if you want. There is no warranty, and nobody has checked it on your television. It might not connect, it might look wrong, and a later build might behave differently. See [No warranty](#no-warranty).
 
 ```bash
 adb connect <fire-tv>
@@ -92,6 +92,16 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 | App | 1.3.0 (versionCode 4) |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
+
+## No warranty
+
+NetSky is offered as it is. There is no warranty of any kind, express or implied, including any warranty that it works, that it will keep working, that it is fit for a particular television, or that it will not lose your place in a film.
+
+It is a side project that talks to Jellyfin and TVHeadend on a network the author does not control. Your servers, your passwords, your files, your remote. If it fails to sign in, plays the wrong thing, or does something surprising, that is on the software, and the remedy is to uninstall it.
+
+The continuous APK is whatever `main` last built. It is not a finished product, it is not tested on every Fire TV, and it is signed with a CI debug key rather than a shop signature. Do not install it if you need something you can rely on.
+
+The legal wording is the warranty disclaimer in the [Apache-2.0 licence](LICENSE).
 
 ## Licence
 
