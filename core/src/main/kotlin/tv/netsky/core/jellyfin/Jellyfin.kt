@@ -12,6 +12,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.json.NetSkyJson
 import tv.netsky.core.model.CollectionKind
+import tv.netsky.core.model.Credit
 import tv.netsky.core.model.DiscoveredServer
 import tv.netsky.core.model.Library
 import tv.netsky.core.model.LibraryPage
@@ -58,8 +59,27 @@ data class JellyfinUserDataDto(
 )
 
 @Serializable
+data class JellyfinStreamDto(
+    @SerialName("Type") val type: String = "",
+    @SerialName("Codec") val codec: String? = null,
+    @SerialName("Language") val language: String? = null,
+    @SerialName("DisplayTitle") val displayTitle: String? = null,
+    @SerialName("Height") val height: Int? = null,
+)
+
+@Serializable
+data class JellyfinPersonDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Role") val role: String? = null,
+    @SerialName("Type") val type: String? = null,
+    @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
+)
+
+@Serializable
 data class JellyfinMediaSourceDto(
     @SerialName("Id") val id: String? = null,
+    @SerialName("MediaStreams") val mediaStreams: List<JellyfinStreamDto> = emptyList(),
 )
 
 @Serializable
@@ -86,6 +106,7 @@ data class JellyfinItemDto(
     @SerialName("CollectionType") val collectionType: String? = null,
     @SerialName("MediaSources") val mediaSources: List<JellyfinMediaSourceDto> = emptyList(),
     @SerialName("PremiereDate") val premiereDate: String? = null,
+    @SerialName("People") val people: List<JellyfinPersonDto> = emptyList(),
 )
 
 data class JellyfinServerInfo(
@@ -312,6 +333,7 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         "collectionfolder" -> MediaType.LIBRARY
         else -> MediaType.OTHER
     }
+    val facts = pictureFacts(mediaSources.firstOrNull()?.mediaStreams.orEmpty())
     return MediaItem(
         id = id,
         title = name.ifBlank { "Untitled" },
@@ -341,6 +363,50 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         favorite = userData?.isFavorite == true,
         lastPlayedYear = userData?.lastPlayedDate?.take(4)?.toIntOrNull(),
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
+        people = castOf(people),
+        resolution = facts.resolution,
+        videoCodec = facts.video,
+        audioLabel = facts.audio,
+        subtitleLabel = facts.subtitles,
+        subtitleExtra = facts.extra,
+    )
+}
+
+private fun castOf(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
+    val personName = person.name.trim()
+    if (personName.isEmpty()) return@mapNotNull null
+    val kind = person.type?.lowercase()
+    if (kind != null && kind != "actor" && kind != "gueststar" && kind != "director") return@mapNotNull null
+    Credit(person.id, personName, person.role?.trim()?.ifBlank { null }, person.primaryImageTag?.ifBlank { null })
+}.take(20)
+
+private data class PictureFacts(
+    val resolution: String?,
+    val video: String?,
+    val audio: String?,
+    val subtitles: String?,
+    val extra: Int,
+)
+
+private fun pictureFacts(streams: List<JellyfinStreamDto>): PictureFacts {
+    if (streams.isEmpty()) return PictureFacts(null, null, null, null, 0)
+    val video = streams.firstOrNull { it.type.equals("Video", ignoreCase = true) }
+    val audio = streams.firstOrNull { it.type.equals("Audio", ignoreCase = true) }
+    val subs = streams.filter { it.type.equals("Subtitle", ignoreCase = true) }
+    val height = video?.height
+    val resolution = when {
+        height == null || height <= 0 -> null
+        height >= 2000 -> "4K"
+        height >= 1000 -> "1080p"
+        height >= 700 -> "720p"
+        else -> "${height}p"
+    }
+    return PictureFacts(
+        resolution = resolution,
+        video = video?.codec?.uppercase()?.ifBlank { null },
+        audio = audio?.displayTitle?.ifBlank { null } ?: audio?.language?.ifBlank { null },
+        subtitles = subs.firstOrNull()?.displayTitle?.ifBlank { null } ?: "None",
+        extra = (subs.size - 1).coerceAtLeast(0),
     )
 }
 
@@ -413,11 +479,11 @@ object JellyfinUrls {
 
     fun episodes(baseUrl: String, userId: String, seriesId: String): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
-            "?UserId=${FormEncoding.encode(userId)}&Fields=${fields()}"
+            "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"
 
     fun seasons(baseUrl: String, userId: String, seriesId: String): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Seasons" +
-            "?UserId=${FormEncoding.encode(userId)}&Fields=${fields()}"
+            "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"
 
     fun byGenre(baseUrl: String, userId: String, genre: String, limit: Int): String =
         byGenre(baseUrl, userId, genre, "Movie,Series,Episode", limit)
@@ -437,7 +503,7 @@ object JellyfinUrls {
             "&Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}&SortBy=SortName&Limit=40"
 
     fun item(baseUrl: String, userId: String, itemId: String): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}"
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}?Fields=${detailFields()}"
 
     fun played(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/PlayedItems/${FormEncoding.encode(itemId)}"
@@ -467,6 +533,10 @@ object JellyfinUrls {
 
     private fun fields(): String = FormEncoding.encode(
         "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags",
+    )
+
+    private fun detailFields(): String = FormEncoding.encode(
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources",
     )
 }
 

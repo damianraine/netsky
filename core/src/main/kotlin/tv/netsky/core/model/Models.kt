@@ -57,6 +57,21 @@ data class MediaItem(
     val lastPlayedYear: Int? = null,
     /** PremiereDate, yyyy-MM-dd, when the server sent one. */
     val premiere: String? = null,
+    val people: List<Credit> = emptyList(),
+    /** Short picture facts for the detail page. Empty on shelf rows. */
+    val resolution: String? = null,
+    val videoCodec: String? = null,
+    val audioLabel: String? = null,
+    val subtitleLabel: String? = null,
+    val subtitleExtra: Int = 0,
+)
+
+@Serializable
+data class Credit(
+    val id: String = "",
+    val name: String,
+    val role: String? = null,
+    val imageTag: String? = null,
 )
 
 @Serializable

@@ -137,6 +137,41 @@ class CoreLogicTest {
     }
 
     @Test
+    fun parsesCastAndPictureFacts() {
+        val raw = """
+            {
+              "Items": [{
+                "Id": "ep1",
+                "Name": "Chapter One",
+                "Type": "Episode",
+                "People": [
+                  {"Id": "p1", "Name": "Millie", "Role": "Eleven", "Type": "Actor", "PrimaryImageTag": "face"},
+                  {"Id": "p2", "Name": "Composer", "Type": "Composer"}
+                ],
+                "MediaSources": [{
+                  "Id": "src",
+                  "MediaStreams": [
+                    {"Type": "Video", "Codec": "h264", "Height": 404},
+                    {"Type": "Audio", "DisplayTitle": "English AAC stereo"},
+                    {"Type": "Subtitle", "DisplayTitle": "English"},
+                    {"Type": "Subtitle", "DisplayTitle": "Spanish"}
+                  ]
+                }]
+              }]
+            }
+        """.trimIndent()
+        val item = JellyfinParsing.parseItems(raw).items.first()
+        assertEquals(1, item.people.size)
+        assertEquals("Millie", item.people.first().name)
+        assertEquals("Eleven", item.people.first().role)
+        assertEquals("404p", item.resolution)
+        assertEquals("H264", item.videoCodec)
+        assertEquals("English AAC stereo", item.audioLabel)
+        assertEquals("English", item.subtitleLabel)
+        assertEquals(1, item.subtitleExtra)
+    }
+
+    @Test
     fun parsesLibrariesByCollectionType() {
         val raw = """
             {"Items":[

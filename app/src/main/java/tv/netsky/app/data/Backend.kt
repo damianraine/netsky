@@ -860,6 +860,14 @@ class Backend(
         )
     }
 
+    fun personUrls(person: tv.netsky.core.model.Credit): List<String> {
+        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
+        if (person.id.isBlank()) return emptyList()
+        return listOf(
+            tv.netsky.core.jellyfin.JellyfinUrls.image(base, person.id, tv.netsky.core.jellyfin.ImageKind.PRIMARY, person.imageTag, 240),
+        )
+    }
+
     fun logoUrls(item: MediaItem): List<String> {
         val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
         val tag = item.logoTag?.takeIf { it.isNotBlank() } ?: return emptyList()

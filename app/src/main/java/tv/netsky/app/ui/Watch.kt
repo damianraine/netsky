@@ -42,7 +42,12 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -80,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -656,9 +662,10 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     var current by remember(series.id) { mutableStateOf(series) }
     LaunchedEffect(series.id, preview) {
         if (preview) return@LaunchedEffect
+        runCatching { container.backend.fetchItem(series.id) }.getOrNull()?.let { current = it }
         seasons = runCatching { container.backend.seasons(series.id) }.getOrDefault(emptyList())
         episodes = runCatching { container.backend.episodes(series.id) }.getOrDefault(emptyList())
-        container.cache.remember(seasons + episodes)
+        container.cache.remember(listOf(current) + seasons + episodes)
     }
     BackHandler(enabled = seasonNumber != null) { seasonNumber = null }
     val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
@@ -670,38 +677,60 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val logos = if (preview) emptyList() else container.backend.logoUrls(current)
     Box(Modifier.fillMaxSize().background(Ink)) {
         ServerImage(backdrop, current.artworkSeed, current.title, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.94f), Ink.copy(alpha = 0.55f)))))
-        Column(Modifier.fillMaxSize().padding(start = 36.dp, top = 24.dp, end = 36.dp, bottom = 16.dp)) {
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 36.dp, top = 22.dp, end = 36.dp, bottom = 28.dp),
+        ) {
             if (openSeason == null) {
-                if (logos.isNotEmpty()) {
-                    ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(80.dp))
-                } else {
-                    Text(current.title, color = Mist, fontSize = 40.sp, fontWeight = FontWeight.Black, maxLines = 1)
-                }
-                val genres = current.genres.take(5).joinToString(", ")
-                if (genres.isNotBlank()) Text(genres, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-                Text(current.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.62f))
-                Spacer(Modifier.height(12.dp))
-                val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 } ?: episodes.firstOrNull { !it.played } ?: episodes.firstOrNull()
+                SeriesHeading(logos, current)
+                val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
+                    ?: episodes.firstOrNull { !it.played }
+                    ?: episodes.firstOrNull()
                 if (next != null && !preview) {
                     val at = next.resumePositionMs ?: 0L
-                    ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
-                        scope.openAndPlay(container, navigator) {
-                            container.backend.openItem(next, if (at > 15_000) at else 0L)
+                    Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DetailDisc(Icons.Filled.PlayArrow, if (at > 15_000) "Resume" else "Play") {
+                            scope.openAndPlay(container, navigator) {
+                                container.backend.openItem(next, if (at > 15_000) at else 0L)
+                            }
+                        }
+                        DetailDisc(Icons.Filled.Shuffle, "Shuffle") {
+                            val pool = episodes.filter { !it.played }.ifEmpty { episodes }
+                            val pick = pool.randomOrNull() ?: return@DetailDisc
+                            scope.openAndPlay(container, navigator) { container.backend.openItem(pick, 0) }
+                        }
+                        DetailDisc(Icons.Filled.Visibility, if (current.played) "Mark unplayed" else "Mark watched") {
+                            scope.launch {
+                                runCatching { container.backend.setPlayed(current, !current.played) }.onSuccess { current = it }
+                            }
+                        }
+                        DetailDisc(if (current.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (current.favorite) "Remove favorite" else "Favorite") {
+                            scope.launch {
+                                runCatching { container.backend.setFavorite(current, !current.favorite) }.onSuccess { current = it }
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                Text("Seasons (${numbers.size.coerceAtLeast(seasons.size)})", color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 10.dp)) {
+                Text(
+                    "Seasons (${numbers.size.coerceAtLeast(seasons.size)})",
+                    color = Mist,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.height(280.dp)) {
                     items(numbers, key = { it }) { number ->
                         val season = seasons.firstOrNull { it.seasonNumber == number }
                         val count = season?.childCount ?: episodes.count { it.seasonNumber == number }
+                        val year = season?.year ?: current.year
                         Column(Modifier.width(148.dp)) {
                             FocusCard(onClick = { seasonNumber = number }, modifier = Modifier.fillMaxWidth().height(222.dp), shape = RoundedCornerShape(10.dp)) {
                                 Box(Modifier.fillMaxSize()) {
                                     if (season != null && !preview) {
-                                        ServerImage(container.backend.posterUrls(season), season.artworkSeed, season.title, Modifier.fillMaxSize())
+                                        ServerImage(container.backend.showPosterUrls(season).ifEmpty { container.backend.posterUrls(season) }, season.artworkSeed, current.title, Modifier.fillMaxSize())
                                     } else {
                                         TitlePlate(current.title, number, Modifier.fillMaxSize())
                                     }
@@ -709,103 +738,221 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                         count.toString(),
                                         color = Ink,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
                                     )
                                 }
                             }
-                            Text(season?.title ?: current.title, color = Mist, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                            Text((season?.year ?: current.year)?.toString().orEmpty(), color = Dim, fontSize = 12.sp)
+                            Text(current.title, color = Mist, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                            Text(year?.toString().orEmpty(), color = Dim, fontSize = 12.sp)
                         }
                     }
                 }
+                PeopleRow("People", current.people, container, preview)
             } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(numbers, key = { "tab-$it" }) { number ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+                ) {
+                    numbers.forEach { number ->
                         val season = seasons.firstOrNull { it.seasonNumber == number }
                         val label = season?.title ?: "Season $number"
+                        val selected = number == openSeason
                         Text(
                             label,
-                            color = if (number == openSeason) Mist else Dim,
+                            color = if (selected) Mist else Dim,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            modifier = Modifier.clickable { seasonNumber = number }.padding(bottom = 6.dp),
+                            modifier = Modifier
+                                .clickable { seasonNumber = number }
+                                .padding(bottom = 8.dp)
+                                .drawBehind {
+                                    if (selected) {
+                                        drawRect(Color.White, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                                    }
+                                },
                         )
                     }
                 }
-                if (logos.isNotEmpty()) {
-                    ServerImage(logos, current.artworkSeed, current.title, Modifier.padding(top = 8.dp).width(260.dp).height(72.dp))
-                }
+                SeriesMark(logos, current)
                 val episode = focused
                 if (episode != null) {
-                    Text(episode.title, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black, maxLines = 1, modifier = Modifier.padding(top = 8.dp))
-                    val at = episode.resumePositionMs ?: 0L
-                    val meta = listOfNotNull(
-                        "S${episode.seasonNumber ?: openSeason} E${episode.episodeNumber ?: 1}",
-                        airedLabel(episode.premiere),
-                        episode.runtimeMs?.let { Durations.format(it) },
-                        if (at > 15_000) "${Durations.format((episode.runtimeMs ?: at) - at)} left" else null,
-                        Ratings.format(episode.communityRating),
-                    ).joinToString("  ·  ")
-                    Text(meta, color = Dim, fontSize = 14.sp)
-                    Text(episode.overview.orEmpty(), color = Mist, fontSize = 15.sp, maxLines = 3, modifier = Modifier.padding(top = 6.dp).fillMaxWidth(0.7f))
+                    Text(episode.title, color = Mist, fontSize = 30.sp, fontWeight = FontWeight.Black, maxLines = 2, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.72f))
+                    Text(episodeMeta(episode, openSeason), color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                    FactChips(episode)
+                    Text(episode.overview.orEmpty(), color = Mist, fontSize = 15.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.7f))
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
                     items(inSeason, key = { it.id }) { episode ->
                         val selected = episode.id == focused?.id
                         FocusCard(
-                            onClick = { focusedId = episode.id },
-                            modifier = Modifier.width(220.dp).height(124.dp),
-                            shape = RoundedCornerShape(8.dp),
+                            onClick = {
+                                focusedId = episode.id
+                                if (!preview) {
+                                    val at = episode.resumePositionMs ?: 0L
+                                    scope.openAndPlay(container, navigator) {
+                                        container.backend.openItem(episode, if (at > 15_000) at else 0L)
+                                    }
+                                }
+                            },
+                            onFocus = { focusedId = episode.id },
+                            modifier = Modifier.width(236.dp).height(132.dp),
+                            shape = RoundedCornerShape(10.dp),
                         ) {
-                            Box(Modifier.fillMaxSize().border(if (selected) 3.dp else 0.dp, Color(0xFFB388FF), RoundedCornerShape(8.dp))) {
+                            Box(Modifier.fillMaxSize().border(if (selected) 3.dp else 0.dp, Color(0xFFB388FF), RoundedCornerShape(10.dp))) {
                                 if (!preview) {
                                     ServerImage(container.backend.posterUrls(episode), episode.artworkSeed, episode.title, Modifier.fillMaxSize())
                                 } else {
                                     TitlePlate(episode.title, episode.episodeNumber ?: 0, Modifier.fillMaxSize())
+                                }
+                                if (episode.played) {
+                                    Box(
+                                        Modifier.align(Alignment.TopStart).padding(8.dp).size(22.dp).clip(CircleShape).background(Color(0xFFB388FF)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                                 Text(
                                     "E${episode.episodeNumber ?: ""}",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
-                                if (episode.played) {
-                                    Text("✓", color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
-                                }
                             }
                         }
                     }
                 }
                 if (episode != null && !preview) {
                     val at = episode.resumePositionMs ?: 0L
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
-                        ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        DetailDisc(Icons.Filled.PlayArrow, if (at > 15_000) "Resume" else "Play") {
                             scope.openAndPlay(container, navigator) {
                                 container.backend.openItem(episode, if (at > 15_000) at else 0L)
                             }
                         }
-                        ActionButton("From start") {
+                        DetailDisc(Icons.Filled.Replay, "From start") {
                             scope.openAndPlay(container, navigator) { container.backend.openItem(episode, 0) }
                         }
-                        ActionButton(if (episode.played) "Unplayed" else "Watched") {
+                        DetailDisc(Icons.Filled.Visibility, if (episode.played) "Mark unplayed" else "Mark watched") {
                             scope.launch {
                                 runCatching { container.backend.setPlayed(episode, !episode.played) }.onSuccess { updated ->
                                     episodes = episodes.map { if (it.id == updated.id) updated else it }
                                 }
                             }
                         }
-                        ActionButton(if (current.favorite) "Unfavorite" else "Favorite") {
+                        DetailDisc(if (episode.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (episode.favorite) "Remove favorite" else "Favorite") {
                             scope.launch {
-                                runCatching { container.backend.setFavorite(current, !current.favorite) }.onSuccess { current = it }
+                                runCatching { container.backend.setFavorite(episode, !episode.favorite) }.onSuccess { updated ->
+                                    episodes = episodes.map { if (it.id == updated.id) updated else it }
+                                }
                             }
                         }
                     }
                 }
+                PeopleRow("Cast & Crew", episode?.people?.ifEmpty { current.people } ?: current.people, container, preview)
             }
         }
     }
+}
+
+@Composable
+private fun SeriesHeading(logos: List<String>, current: MediaItem) {
+    SeriesMark(logos, current)
+    val genres = genreLine(current.genres)
+    if (genres.isNotBlank()) Text(genres, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+    if (!current.overview.isNullOrBlank()) {
+        Text(current.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.62f))
+    }
+}
+
+@Composable
+private fun SeriesMark(logos: List<String>, current: MediaItem) {
+    if (logos.isNotEmpty()) {
+        ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(84.dp))
+    } else {
+        Text(current.title, color = Mist, fontSize = 40.sp, fontWeight = FontWeight.Black, maxLines = 2)
+    }
+}
+
+@Composable
+private fun DetailDisc(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .padding(end = 12.dp)
+            .size(54.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
+            .border(if (focused) 3.dp else 1.5.dp, if (focused) Color(0xFFB388FF) else Color.White.copy(alpha = 0.75f), CircleShape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = label, tint = if (focused) Ink else Color.White, modifier = Modifier.size(26.dp))
+    }
+}
+
+@Composable
+private fun FactChips(item: MediaItem) {
+    val chips = listOfNotNull(
+        item.resolution,
+        item.videoCodec,
+        item.audioLabel,
+        item.subtitleLabel?.let { label -> if (item.subtitleExtra > 0) "$label (+${item.subtitleExtra})" else label },
+    )
+    if (chips.isEmpty()) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        chips.forEach { chip ->
+            Text(
+                chip,
+                color = Mist,
+                fontSize = 13.sp,
+                modifier = Modifier.background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PeopleRow(title: String, people: List<tv.netsky.core.model.Credit>, container: AppContainer, preview: Boolean) {
+    if (people.isEmpty()) return
+    Text(title, color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.height(156.dp)) {
+        items(people, key = { "${it.id}:${it.name}:${it.role}" }) { person ->
+            Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val face = if (preview) emptyList() else container.backend.personUrls(person)
+                ServerImage(face, person.name.hashCode(), person.name, Modifier.size(78.dp).clip(CircleShape))
+                Text(person.name, color = Mist, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                person.role?.let {
+                    Text(it, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+private fun genreLine(genres: List<String>): String {
+    if (genres.isEmpty()) return ""
+    val shown = genres.take(4)
+    val extra = genres.size - shown.size
+    return shown.joinToString(", ") + if (extra > 0) ", +$extra" else ""
+}
+
+private fun episodeMeta(episode: MediaItem, seasonFallback: Int?): String {
+    val at = episode.resumePositionMs ?: 0L
+    val runtime = episode.runtimeMs
+    val left = runtime?.takeIf { it > at }?.minus(at)
+    val ends = left?.let { guideTime.format(java.util.Date(System.currentTimeMillis() + it)) }
+    return listOfNotNull(
+        "S${episode.seasonNumber ?: seasonFallback ?: 1} E${episode.episodeNumber ?: 1}",
+        airedLabel(episode.premiere),
+        runtime?.let { Durations.format(it) }?.takeIf { it.isNotEmpty() },
+        left?.takeIf { at > 15_000 }?.let { "${Durations.format(it)} left" },
+        Ratings.format(episode.communityRating)?.let { "$it★" },
+        ends?.let { "Ends at $it" },
+    ).joinToString("  ·  ")
 }
 
 private fun airedLabel(iso: String?): String? {
@@ -853,205 +1000,152 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
         mutableStateOf(container.cache.get(itemId) ?: if (vault.preview) ShowcaseCatalog.item(itemId) else null)
     }
     LaunchedEffect(itemId, vault.preview) {
-        if (current == null && !vault.preview) {
-            current = runCatching { container.backend.fetchItem(itemId) }.getOrNull()
-            current?.let { container.cache.remember(listOf(it)) }
-        }
+        if (vault.preview) return@LaunchedEffect
+        val fresh = runCatching { container.backend.fetchItem(itemId) }.getOrNull() ?: return@LaunchedEffect
+        current = fresh
+        container.cache.remember(listOf(fresh))
     }
     val item = current
     if (item == null) {
         StatusLine("that title wandered off")
         return
     }
-    var episodes by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var download by remember { mutableStateOf<String?>(null) }
     var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val saved = container.offline.has(item.id)
-    LaunchedEffect(item.id) {
-        if (item.type == MediaType.SERIES) {
-            episodes = runCatching {
-                if (vault.preview) ShowcaseCatalog.episodesOf(item.id) else container.backend.episodes(item.id)
-            }.getOrDefault(emptyList())
-            container.cache.remember(episodes)
-        }
-    }
-    val urls = if (vault.preview) emptyList() else container.backend.backdropUrls(item)
-    val resume = item.resumePositionMs ?: 0L
     if (item.type == MediaType.SERIES) {
         SeriesPage(container, navigator, item, vault.preview)
         return
     }
+    MoviePage(
+        container = container,
+        navigator = navigator,
+        item = item,
+        preview = vault.preview,
+        saved = saved,
+        download = download,
+        downloading = downloadJob != null,
+        onPlayed = { played ->
+            scope.launch {
+                runCatching { container.backend.setPlayed(item, played) }.onSuccess { updated ->
+                    container.cache.remember(listOf(updated))
+                    current = updated
+                }
+            }
+        },
+        onFavorite = { favorite ->
+            scope.launch {
+                runCatching { container.backend.setFavorite(item, favorite) }.onSuccess { updated ->
+                    container.cache.remember(listOf(updated))
+                    current = updated
+                }
+            }
+        },
+        onDownload = {
+            container.offline.tryDirectory(container.settings.settings.value.playback.downloadDirectory)
+            downloadJob = scope.launch {
+                val (url, headers) = container.backend.downloadRequest(item)
+                runCatching {
+                    container.offline.download(item.id, item.title, url, headers, container.http, item.type) { fraction ->
+                        download = "Saving ${(fraction * 100).toInt()}%"
+                    }
+                }.onSuccess { download = null }
+                    .onFailure { if (it !is kotlinx.coroutines.CancellationException) download = explain(it) }
+                downloadJob = null
+            }
+        },
+        onCancelDownload = {
+            container.offline.cancel(item.id)
+            downloadJob?.cancel()
+            downloadJob = null
+            download = null
+        },
+    )
+}
+
+@Composable
+private fun MoviePage(
+    container: AppContainer,
+    navigator: Navigator,
+    item: MediaItem,
+    preview: Boolean,
+    saved: Boolean,
+    download: String?,
+    downloading: Boolean,
+    onPlayed: (Boolean) -> Unit,
+    onFavorite: (Boolean) -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val urls = if (preview) emptyList() else container.backend.backdropUrls(item)
+    val logos = if (preview) emptyList() else container.backend.logoUrls(item)
+    val resume = item.resumePositionMs ?: 0L
     Box(Modifier.fillMaxSize().background(Ink)) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
-        Box(
-            Modifier.fillMaxSize().background(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.92f), Ink.copy(alpha = 0.35f))),
-            ),
-        )
-        Column(Modifier.padding(48.dp).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
-            if (vault.preview) Text("PREVIEW  ·  art is a plate, not a poster", color = Gold, fontFamily = FontFamily.Monospace)
-            item.genres.take(3).joinToString("  ·  ").takeIf { it.isNotBlank() }?.let {
-                Text(it, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-            }
-            Text(item.title, color = Mist, fontSize = 52.sp, fontWeight = FontWeight.Black)
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 36.dp, top = 28.dp, end = 36.dp, bottom = 28.dp),
+        ) {
+            if (preview) Text("PREVIEW  ·  art is a plate, not a poster", color = Gold, fontFamily = FontFamily.Monospace)
+            SeriesMark(logos, item)
+            val genres = genreLine(item.genres)
+            if (genres.isNotBlank()) Text(genres, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
             val meta = listOfNotNull(
                 item.year?.toString(),
                 item.runtimeMs?.let { Durations.format(it) }?.takeIf { it.isNotEmpty() },
-                Ratings.format(item.communityRating),
+                Ratings.format(item.communityRating)?.let { "$it★" },
                 item.officialRating,
-            ).joinToString("   ")
-            if (meta.isNotBlank()) Text(meta, color = Dim, fontFamily = FontFamily.Monospace)
-            Text(item.overview.orEmpty(), color = Mist, modifier = Modifier.padding(top = 12.dp, bottom = 18.dp).fillMaxWidth(0.62f))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (item.type == MediaType.SERIES && episodes.isNotEmpty() && !vault.preview) {
-                    val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
-                        ?: episodes.firstOrNull { !it.played }
-                        ?: episodes.first()
-                    val resumeNext = next.resumePositionMs ?: 0L
-                    ActionButton(
-                        if (resumeNext > 15_000) "Resume S${next.seasonNumber ?: 1} E${next.episodeNumber ?: 1}" else "Play",
-                        primary = true,
-                    ) {
-                        scope.openAndPlay(container, navigator) {
-                            container.backend.openItem(next, if (resumeNext > 15_000) resumeNext else 0L)
-                        }
+            ).joinToString("  ·  ")
+            if (meta.isNotBlank()) Text(meta, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+            FactChips(item)
+            if (!item.overview.isNullOrBlank()) {
+                Text(item.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 4, modifier = Modifier.padding(top = 10.dp).fillMaxWidth(0.62f))
+            }
+            if (!preview) {
+                Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DetailDisc(Icons.Filled.PlayArrow, if (resume > 15_000) "Resume" else "Play") {
+                        scope.openAndPlay(container, navigator) { container.backend.openItem(item, if (resume > 15_000) resume else 0L) }
                     }
-                }
-                if (item.type != MediaType.SERIES && !vault.preview) {
                     if (resume > 15_000) {
-                        ActionButton("Resume ${Durations.format(resume)}", primary = true) {
-                            scope.openAndPlay(container, navigator) { container.backend.openItem(item, resume) }
-                        }
-                        ActionButton("Play from start") {
-                            scope.openAndPlay(container, navigator) { container.backend.openItem(item, 0) }
-                        }
-                    } else {
-                        ActionButton("Play", primary = true) {
+                        DetailDisc(Icons.Filled.Replay, "From start") {
                             scope.openAndPlay(container, navigator) { container.backend.openItem(item, 0) }
                         }
                     }
+                    DetailDisc(Icons.Filled.Visibility, if (item.played) "Mark unplayed" else "Mark watched") {
+                        onPlayed(!item.played)
+                    }
+                    DetailDisc(if (item.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (item.favorite) "Remove favorite" else "Favorite") {
+                        onFavorite(!item.favorite)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp)) {
                     if (saved) {
-                        ActionButton("Play offline") {
-                            val file = container.offline.video(item.id)
-                            playAndOpen(
-                                container,
-                                navigator,
-                                tv.netsky.app.data.PlaybackSpec(
-                                    title = item.title,
-                                    subtitle = "On this device",
-                                    url = file.toURI().toString(),
-                                    headers = emptyMap(),
-                                    startMs = 0,
-                                    kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
-                                    localFile = file.absolutePath,
-                                ),
-                            )
-                        }
-                    } else if (downloadJob != null) {
+                        ActionButton("Play offline") { playSaved(container, navigator, item) }
+                    } else if (downloading) {
+                        ActionButton("Cancel") { onCancelDownload() }
                         Text(download ?: "Saving", color = Dim, modifier = Modifier.padding(top = 10.dp))
-                        ActionButton("Cancel") {
-                            container.offline.cancel(item.id)
-                            downloadJob?.cancel()
-                            downloadJob = null
-                            download = null
-                        }
                     } else {
-                        ActionButton(download ?: "Download") {
-                            container.offline.tryDirectory(container.settings.settings.value.playback.downloadDirectory)
-                            downloadJob = scope.launch {
-                                val (url, headers) = container.backend.downloadRequest(item)
-                                runCatching {
-                                    container.offline.download(item.id, item.title, url, headers, container.http, item.type) { fraction ->
-                                        download = "Saving ${(fraction * 100).toInt()}%"
-                                    }
-                                }.onSuccess { download = null }
-                                    .onFailure { if (it !is kotlinx.coroutines.CancellationException) download = explain(it) }
-                                downloadJob = null
-                            }
-                        }
+                        ActionButton(download ?: "Download") { onDownload() }
                     }
-                }
-                if (!vault.preview) {
-                    ActionButton(if (item.played) "Mark unplayed" else "Mark watched") {
-                        scope.launch {
-                            runCatching { container.backend.setPlayed(item, !item.played) }.onSuccess { updated ->
-                                container.cache.remember(listOf(updated))
-                                current = updated
-                            }
-                        }
-                    }
-                    ActionButton(if (item.favorite) "Remove favorite" else "Favorite") {
-                        scope.launch {
-                            runCatching { container.backend.setFavorite(item, !item.favorite) }.onSuccess { updated ->
-                                container.cache.remember(listOf(updated))
-                                current = updated
-                            }
-                        }
-                    }
-                }
-                val seriesId = item.seriesId
-                if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank() && !vault.preview) {
-                    ActionButton("Series") {
-                        scope.launch {
-                            val series = runCatching { container.backend.fetchItem(seriesId) }.getOrNull()
-                            if (series != null) {
-                                container.cache.remember(listOf(series))
-                                navigator.push(Route.Detail(series.id))
-                            }
-                        }
-                    }
-                }
-                ActionButton("Back") { navigator.back() }
-            }
-            if (episodes.isNotEmpty()) {
-                Spacer(Modifier.height(18.dp))
-                val seasons = episodes.mapNotNull { it.seasonNumber }.distinct().sorted()
-                var season by remember(item.id) { mutableStateOf(seasons.firstOrNull()) }
-                if (seasons.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(seasons) { number ->
-                            NavChip("Season $number", selected = number == season) { season = number }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                val inSeason = episodes.filter { season == null || it.seasonNumber == season }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(inSeason, key = { it.id }) { episode ->
-                        val watched = episode.played
-                        val resumeAt = episode.resumePositionMs ?: 0L
-                        FocusCard(
-                            onClick = {
-                                if (vault.preview) {
-                                    navigator.push(Route.Detail(episode.id))
-                                } else {
-                                    scope.openAndPlay(container, navigator) {
-                                        container.backend.openItem(episode, if (resumeAt > 15_000) resumeAt else 0L)
-                                    }
+                    val seriesId = item.seriesId
+                    if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                        ActionButton("Series") {
+                            scope.launch {
+                                val series = runCatching { container.backend.fetchItem(seriesId) }.getOrNull()
+                                if (series != null) {
+                                    container.cache.remember(listOf(series))
+                                    navigator.push(Route.Detail(series.id))
                                 }
-                            },
-                            modifier = Modifier.width(320.dp).height(96.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.Center) {
-                                Text(
-                                    "S${episode.seasonNumber ?: 1} E${episode.episodeNumber ?: 1}" + if (watched) "  ·  watched" else "",
-                                    color = if (watched) Dim else Sky,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                )
-                                Text(episode.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Text(
-                                    if (resumeAt > 15_000) "Resume ${Durations.format(resumeAt)}" else episode.overview.orEmpty(),
-                                    color = Dim,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                )
                             }
                         }
                     }
                 }
             }
+            PeopleRow("Cast & Crew", item.people, container, preview)
         }
     }
 }
@@ -1426,13 +1520,19 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             Pill(if (updating) "Updating" else "Update NetSky") {
                 if (!updating) {
                     updating = true
+                    updateNote = "Checking for a newer build"
                     scope.launch {
-                        tv.netsky.app.data.AppUpdate(context, container.http).installLatest { updateNote = it }
-                        updating = false
+                        try {
+                            tv.netsky.app.data.AppUpdate(context, container.http).installLatest { updateNote = it }
+                        } catch (_: Exception) {
+                            updateNote = "The update did not start."
+                        } finally {
+                            updating = false
+                        }
                     }
                 }
             }
-            Text(updateNote, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(updateNote, color = Mist, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.8f))
         }
         item { Field("free logo folder", logo) { logo = it } }
         item { Field("xmltv address", xmltv) { xmltv = it } }
