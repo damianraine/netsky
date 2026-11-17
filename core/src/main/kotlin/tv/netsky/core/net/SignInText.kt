@@ -5,11 +5,15 @@ package tv.netsky.core.net
  * That extra mark makes TVHeadend accept the form and then refuse the channel list.
  */
 object SignInText {
-    fun clean(value: String): String = value
-        .replace("\u200B", "")
-        .replace("\uFEFF", "")
-        .replace("\u00A0", " ")
-        .replace("\r", "")
-        .replace("\n", "")
-        .trim()
+    fun clean(value: String): String = buildString {
+        value.forEach { character ->
+            when {
+                character == '\u00A0' -> append(' ')
+                character.code < 32 || character.code == 127 -> Unit
+                character == '\uFEFF' || character == '\u2060' || character == '\u00AD' -> Unit
+                character in '\u200B'..'\u200F' -> Unit
+                else -> append(character)
+            }
+        }
+    }.trim()
 }

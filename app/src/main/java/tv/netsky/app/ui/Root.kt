@@ -1,14 +1,45 @@
 package tv.netsky.app.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.PlaybackSpec
+import tv.netsky.app.data.explain
 
 sealed interface Route {
     data object Boot : Route
@@ -56,19 +87,123 @@ class Navigator : ViewModel() {
 
 @Composable
 fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
-    BackHandler(enabled = navigator.canBack) { navigator.back() }
-    when (val route = navigator.route) {
-        Route.Boot -> BootScreen(container, navigator)
-        Route.Setup -> SetupScreen(container, navigator)
-        is Route.Home -> HomeScreen(container, navigator, route.section)
-        is Route.Detail -> DetailScreen(container, navigator, route.itemId)
-        is Route.Collection -> CollectionScreen(container, navigator, route.name)
-        Route.Search -> SearchScreen(container, navigator)
-        Route.Player -> PlayerScreen(container, navigator)
+    val opening by container.playStatus.opening.collectAsStateWithLifecycle()
+    val failure by container.playStatus.error.collectAsStateWithLifecycle()
+    var confirmExit by remember { mutableStateOf(false) }
+    val activity = LocalContext.current as? Activity
+    BackHandler(enabled = true) {
+        when {
+            opening -> Unit
+            failure != null -> container.playStatus.dismiss()
+            confirmExit -> confirmExit = false
+            navigator.canBack -> navigator.back()
+            else -> confirmExit = true
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        when (val route = navigator.route) {
+            Route.Boot -> BootScreen(container, navigator)
+            Route.Setup -> SetupScreen(container, navigator)
+            is Route.Home -> HomeScreen(container, navigator, route.section)
+            is Route.Detail -> DetailScreen(container, navigator, route.itemId)
+            is Route.Collection -> CollectionScreen(container, navigator, route.name)
+            Route.Search -> SearchScreen(container, navigator)
+            Route.Player -> PlayerScreen(container, navigator)
+        }
+        if (opening) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Mist, strokeWidth = 6.dp, modifier = Modifier.size(72.dp))
+                    Text("Loading", color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+                }
+            }
+        }
+        failure?.let { message ->
+            Notice(
+                title = "Could not start playback",
+                body = message,
+                confirm = "OK",
+                dismiss = null,
+                onConfirm = { container.playStatus.dismiss() },
+                onDismiss = { container.playStatus.dismiss() },
+            )
+        }
+        if (confirmExit) {
+            Notice(
+                title = "Are you sure you want to exit?",
+                body = "NetSky will close.",
+                confirm = "Exit",
+                dismiss = "Stay",
+                onConfirm = { activity?.finish() },
+                onDismiss = { confirmExit = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Notice(
+    title: String,
+    body: String,
+    confirm: String,
+    dismiss: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val stay = remember { FocusRequester() }
+    LaunchedEffect(title) { runCatching { stay.requestFocus() } }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 640.dp)
+                .background(Panel, RoundedCornerShape(16.dp))
+                .padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(title, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black)
+            Text(body, color = Dim, fontSize = 18.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (dismiss != null) {
+                    ActionButton(dismiss, primary = true, modifier = Modifier.focusRequester(stay), onClick = onDismiss)
+                    ActionButton(confirm, onClick = onConfirm)
+                } else {
+                    ActionButton(confirm, primary = true, modifier = Modifier.focusRequester(stay), onClick = onConfirm)
+                }
+            }
+        }
     }
 }
 
 fun playAndOpen(container: AppContainer, navigator: Navigator, spec: PlaybackSpec) {
     container.playback.play(spec)
     navigator.push(Route.Player)
+}
+
+fun CoroutineScope.openAndPlay(container: AppContainer, navigator: Navigator, load: suspend () -> PlaybackSpec) {
+    if (container.playStatus.opening.value) return
+    launch {
+        container.playStatus.begin()
+        try {
+            val spec = load()
+            playAndOpen(container, navigator, spec)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            container.playStatus.fail(explain(error))
+        } finally {
+            container.playStatus.finish()
+        }
+    }
 }

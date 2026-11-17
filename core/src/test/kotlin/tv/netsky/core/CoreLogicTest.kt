@@ -577,6 +577,19 @@ class CoreLogicTest {
         assertEquals("Opening", sharp.chapters.single().name)
         assertEquals("secret", SignInText.clean(" secret\n"))
         assertEquals("secret", SignInText.clean("secret\u200B"))
+        assertEquals("damo", SignInText.clean("damo\n\u0000"))
+        val playlist = TvHeadendParsing.parsePlaylist(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-chno="1" tvg-logo="http://logo",BBC One
+            http://tv.local:9981/stream/channel/bbc
+            """.trimIndent(),
+        )
+        assertEquals("bbc", playlist.single().id)
+        assertEquals("BBC One", playlist.single().name)
+        val listed = TvHeadendParsing.parseChannels("""{"entries":[{"key":"abc","val":"ITV"}]}""")
+        assertEquals("abc", listed.single().id)
+        assertEquals("ITV", listed.single().name)
     }
 
     private fun movie(

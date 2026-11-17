@@ -2,7 +2,7 @@
 
 the living room, rewired.
 
-[![version 1.6.0](https://img.shields.io/badge/version-1.6.0-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![version 1.6.1](https://img.shields.io/badge/version-1.6.1-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![download netsky.apk](https://img.shields.io/badge/download-netsky.apk-F2C14E?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F6F3EA?style=flat-square)](LICENSE)
 [![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-7DFFB3?style=flat-square)](#requirements)
@@ -18,7 +18,7 @@ The installable build is published by GitHub Actions. It is not stored in git.
 
 **[Download netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)**
 
-That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.6.0` also publishes a numbered release, marked latest, with the same asset name.
+That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.6.1` also publishes a numbered release, marked latest, with the same asset name.
 
 The APK is signed with the public CI debug key so a television can install it without a private keystore. It is not an Amazon Appstore signature. Install the next file over the top to update. If the link answers 404, the workflow is still running, or the repository is not visible to you yet.
 
@@ -89,7 +89,7 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 
 | | |
 | --- | --- |
-| App | 1.6.0 (versionCode 7) |
+| App | 1.6.1 (versionCode 8) |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 

@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +88,7 @@ import coil3.compose.AsyncImage
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -504,9 +508,9 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(if (resume > 15_000) "Resume" else "Play", primary = true) {
-                    scope.launch {
-                        if (preview) navigator.push(Route.Detail(item.id))
-                        else playAndOpen(container, navigator, container.backend.openItem(item, if (resume > 15_000) resume else 0L))
+                    if (preview) navigator.push(Route.Detail(item.id))
+                    else scope.openAndPlay(container, navigator) {
+                        container.backend.openItem(item, if (resume > 15_000) resume else 0L)
                     }
                 }
                 ActionButton("More") { navigator.push(Route.Detail(item.id)) }
@@ -639,7 +643,9 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 if (next != null && !preview) {
                     val at = next.resumePositionMs ?: 0L
                     ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
-                        scope.launch { playAndOpen(container, navigator, container.backend.openItem(next, if (at > 15_000) at else 0L)) }
+                        scope.openAndPlay(container, navigator) {
+                            container.backend.openItem(next, if (at > 15_000) at else 0L)
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -733,10 +739,12 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     val at = episode.resumePositionMs ?: 0L
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
                         ActionButton(if (at > 15_000) "Resume" else "Play", primary = true) {
-                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(episode, if (at > 15_000) at else 0L)) }
+                            scope.openAndPlay(container, navigator) {
+                                container.backend.openItem(episode, if (at > 15_000) at else 0L)
+                            }
                         }
                         ActionButton("From start") {
-                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(episode, 0)) }
+                            scope.openAndPlay(container, navigator) { container.backend.openItem(episode, 0) }
                         }
                         ActionButton(if (episode.played) "Unplayed" else "Watched") {
                             scope.launch {
@@ -844,22 +852,22 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
                         if (resumeNext > 15_000) "Resume S${next.seasonNumber ?: 1} E${next.episodeNumber ?: 1}" else "Play",
                         primary = true,
                     ) {
-                        scope.launch {
-                            playAndOpen(container, navigator, container.backend.openItem(next, if (resumeNext > 15_000) resumeNext else 0L))
+                        scope.openAndPlay(container, navigator) {
+                            container.backend.openItem(next, if (resumeNext > 15_000) resumeNext else 0L)
                         }
                     }
                 }
                 if (item.type != MediaType.SERIES && !vault.preview) {
                     if (resume > 15_000) {
                         ActionButton("Resume ${Durations.format(resume)}", primary = true) {
-                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, resume)) }
+                            scope.openAndPlay(container, navigator) { container.backend.openItem(item, resume) }
                         }
                         ActionButton("Play from start") {
-                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, 0)) }
+                            scope.openAndPlay(container, navigator) { container.backend.openItem(item, 0) }
                         }
                     } else {
                         ActionButton("Play", primary = true) {
-                            scope.launch { playAndOpen(container, navigator, container.backend.openItem(item, 0)) }
+                            scope.openAndPlay(container, navigator) { container.backend.openItem(item, 0) }
                         }
                     }
                     if (saved) {
@@ -957,12 +965,8 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
                                 if (vault.preview) {
                                     navigator.push(Route.Detail(episode.id))
                                 } else {
-                                    scope.launch {
-                                        playAndOpen(
-                                            container,
-                                            navigator,
-                                            container.backend.openItem(episode, if (resumeAt > 15_000) resumeAt else 0L),
-                                        )
+                                    scope.openAndPlay(container, navigator) {
+                                        container.backend.openItem(episode, if (resumeAt > 15_000) resumeAt else 0L)
                                     }
                                 }
                             },
@@ -1203,8 +1207,8 @@ private fun RetroScreen(
                 FocusCard(modifier = Modifier.padding(bottom = 8.dp).fillMaxWidth(), onClick = {
                     val onAir = slot ?: return@FocusCard
                     if (preview) return@FocusCard
-                    scope.launch {
-                        playAndOpen(container, navigator, container.backend.openItem(onAir.item, onAir.offsetMs))
+                    scope.openAndPlay(container, navigator) {
+                        container.backend.openItem(onAir.item, onAir.offsetMs)
                     }
                 }) {
                     Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1412,6 +1416,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var speed by remember(spec.url) { mutableStateOf(1f) }
     var chrome by remember(spec.url) { mutableStateOf(false) }
     var chromeTick by remember(spec.url) { mutableStateOf(0) }
+    var playbackError by remember(spec.url) { mutableStateOf<String?>(null) }
+    val pauseFocus = remember { FocusRequester() }
     var whoosh by remember { mutableStateOf<String?>(null) }
     var nextHold by remember(spec.url) { mutableStateOf(false) }
     var ended by remember(spec.url) { mutableStateOf(false) }
@@ -1450,19 +1456,25 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val next = spec.upNext
         if (next == null) return@LaunchedEffect
         val at = next.resumePositionMs ?: 0L
-        playAndOpen(container, navigator, container.backend.openItem(next, if (at > 15_000) at else 0L))
+        scope.openAndPlay(container, navigator) { container.backend.openItem(next, if (at > 15_000) at else 0L) }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ended = state == Player.STATE_ENDED
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playbackError = playbackDenial(error)
+                player.pause()
+            }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    BackHandler(enabled = chrome || picking || showNext) {
+    BackHandler(enabled = chrome || picking || showNext || playbackError != null) {
         when {
+            playbackError != null -> navigator.back()
             picking -> closePickers()
             showNext -> nextHold = true
             else -> chrome = false
@@ -1490,6 +1502,61 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             whoosh = null
         }
     }
+    LaunchedEffect(spec.url) { poke() }
+    LaunchedEffect(chrome) {
+        if (chrome && playbackError == null) {
+            delay(60)
+            runCatching { pauseFocus.requestFocus() }
+        }
+    }
+    val keys = rememberUpdatedState { event: android.view.KeyEvent ->
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || playbackError != null) return@rememberUpdatedState false
+        val showing = chrome || picking
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_UP,
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+            android.view.KeyEvent.KEYCODE_MENU,
+            android.view.KeyEvent.KEYCODE_INFO,
+            -> {
+                if (!showing) {
+                    poke()
+                    true
+                } else {
+                    false
+                }
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+            android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
+            -> if (showing) false else {
+                seekBy(-10_000)
+                true
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            -> if (showing) false else {
+                seekBy(30_000)
+                true
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+            android.view.KeyEvent.KEYCODE_ENTER,
+            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
+            -> {
+                if (showing || event.repeatCount > 0) false else {
+                    if (player.isPlaying) player.pause() else player.play()
+                    poke()
+                    true
+                }
+            }
+            else -> false
+        }
+    }
+    DisposableEffect(Unit) {
+        container.playerKeys.onKey = { keys.value(it) }
+        onDispose { container.playerKeys.onKey = null }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -1498,9 +1565,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.Menu, Key.DirectionUp -> {
-                        poke()
-                        true
+                    Key.Menu, Key.DirectionUp, Key.DirectionDown -> {
+                        if (chrome || picking) false else {
+                            poke()
+                            true
+                        }
                     }
                     Key.DirectionLeft -> {
                         if (chrome || picking) false else {
@@ -1531,6 +1600,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 PlayerView(viewContext).apply {
                     this.player = player
                     useController = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    setOnKeyListener { _, _, _ -> false }
                     resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1564,9 +1637,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Play", primary = true) {
                         nextHold = true
-                        scope.launch {
-                            val at = coming.resumePositionMs ?: 0L
-                            playAndOpen(container, navigator, container.backend.openItem(coming, if (at > 15_000) at else 0L))
+                        val at = coming.resumePositionMs ?: 0L
+                        scope.openAndPlay(container, navigator) {
+                            container.backend.openItem(coming, if (at > 15_000) at else 0L)
                         }
                     }
                     ActionButton("Cancel") { nextHold = true }
@@ -1617,7 +1690,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                     }
                     PlayerDisc(Icons.Filled.FastRewind, "Back 10 seconds") { seekBy(-10_000); poke() }
-                    PlayerDisc(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Pause", large = true) {
+                    PlayerDisc(
+                        if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        "Pause",
+                        large = true,
+                        modifier = Modifier.focusRequester(pauseFocus),
+                    ) {
                         if (player.isPlaying) player.pause() else player.play()
                         poke()
                     }
@@ -1712,6 +1790,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.45f)).padding(24.dp),
             )
         }
+        playbackError?.let { message ->
+            Column(
+                Modifier.align(Alignment.Center).padding(32.dp).background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("Could not play this", color = Coral, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+                ActionButton("Back", primary = true) { navigator.back() }
+            }
+        }
     }
 }
 
@@ -1757,10 +1845,11 @@ private fun PlayerDisc(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     large: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val disc = if (large) 64.dp else 46.dp
-    FocusCard(onClick = onClick, modifier = Modifier.padding(horizontal = 5.dp).size(disc), shape = CircleShape) {
+    FocusCard(onClick = onClick, modifier = modifier.padding(horizontal = 5.dp).size(disc), shape = CircleShape) {
         Box(
             Modifier.fillMaxSize().background(if (large) Color(0xFF7C4DFF) else Color.White.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
@@ -1768,6 +1857,18 @@ private fun PlayerDisc(
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(if (large) 32.dp else 22.dp))
         }
     }
+}
+
+private fun playbackDenial(error: PlaybackException): String = when (error.errorCode) {
+    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused the stream."
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+    -> "The stream did not connect."
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    -> "This television cannot decode that file."
+    else -> "Playback was denied. ${error.errorCodeName}"
 }
 
 private fun spokenTime(ms: Long): String {

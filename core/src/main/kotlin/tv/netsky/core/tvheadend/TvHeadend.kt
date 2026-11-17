@@ -72,22 +72,57 @@ object TvHeadendParsing {
 
     fun parseChannels(raw: String): List<LiveChannel> {
         return entries(raw).mapNotNull { node ->
+            val obj = node as? JsonObject
             val dto = try {
                 NetSkyJson.json.decodeFromJsonElement(TvhChannelDto.serializer(), node)
             } catch (_: Exception) {
-                return@mapNotNull null
+                null
             }
-            val id = dto.uuid?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (!dto.enabled) return@mapNotNull null
-            val (label, sort) = channelNumber(dto.number)
+            val id = dto?.uuid?.takeIf { it.isNotBlank() }
+                ?: primitiveText(obj?.get("key"))?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            if (dto != null && !dto.enabled) return@mapNotNull null
+            val (label, sort) = channelNumber(dto?.number)
+            val name = dto?.name?.takeIf { it.isNotBlank() }
+                ?: primitiveText(obj?.get("val"))?.takeIf { it.isNotBlank() }
+                ?: "Channel"
             LiveChannel(
                 id = id,
                 numberLabel = label,
                 sortNumber = sort,
-                name = dto.name?.takeIf { it.isNotBlank() } ?: "Channel",
-                logoPath = usableChannelIcon(dto.icon_public_url, dto.icon),
+                name = name,
+                logoPath = usableChannelIcon(dto?.icon_public_url, dto?.icon),
             )
         }
+    }
+
+    /** TVHeadend's M3U export. Many servers answer this when the JSON grid returns HTTP 400. */
+    fun parsePlaylist(raw: String): List<LiveChannel> {
+        if (!raw.contains("#EXTINF", ignoreCase = true)) return emptyList()
+        val channels = mutableListOf<LiveChannel>()
+        var info: String? = null
+        raw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("#EXTINF", ignoreCase = true) -> info = trimmed
+                info != null && trimmed.isNotEmpty() && !trimmed.startsWith("#") -> {
+                    val title = info.substringAfterLast(",", "Channel").trim().ifBlank { "Channel" }
+                    val number = Regex("""tvg-chno="([^"]+)"""").find(info)?.groupValues?.getOrNull(1)
+                    val logo = Regex("""tvg-logo="([^"]+)"""").find(info)?.groupValues?.getOrNull(1)
+                    val id = trimmed.substringBefore("?").trimEnd('/').substringAfterLast('/').ifBlank { "ch${channels.size}" }
+                    val sort = number?.toDoubleOrNull() ?: (channels.size + 1).toDouble()
+                    channels += LiveChannel(
+                        id = id,
+                        numberLabel = number ?: (channels.size + 1).toString(),
+                        sortNumber = sort,
+                        name = title,
+                        logoPath = logo,
+                    )
+                    info = null
+                }
+            }
+        }
+        return channels
     }
 
     fun parseEvents(raw: String): List<Airing> {

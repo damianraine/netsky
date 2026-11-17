@@ -11,6 +11,9 @@ import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -60,6 +63,8 @@ class AppContainer(context: android.content.Context) {
     val shelves = ShelfStore(context)
     val offline = OfflineShelf(context)
     val playback = PlaybackPad()
+    val playStatus = PlayStatus()
+    val playerKeys = PlayerKeys()
     val backend = Backend(context, session, settings, auth, http)
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(http)) }
@@ -69,25 +74,32 @@ class AppContainer(context: android.content.Context) {
 
 private class TvHeadendAuthenticator(private val auth: AuthHolder) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
-        if (earlierResponses(response) >= 2) return null
+        val attempt = earlierResponses(response)
+        if (attempt >= 4) return null
         val user = auth.tvhUser ?: return null
         if (response.request.url.host != auth.tvhHost) return null
-        val challenge = response.headers("WWW-Authenticate").firstOrNull { it.isNotBlank() } ?: return null
-        val uri = response.request.url.let { url ->
-            val query = url.encodedQuery
-            if (query.isNullOrEmpty()) url.encodedPath else "${url.encodedPath}?$query"
-        }
-        val header = when {
-            challenge.startsWith("Digest", ignoreCase = true) -> HttpDigest.authorization(
+        val digest = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Digest", ignoreCase = true) }
+        val basic = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Basic", ignoreCase = true) }
+        val path = response.request.url.encodedPath.ifBlank { "/" }
+        val query = response.request.url.encodedQuery
+        val full = if (query.isNullOrEmpty()) path else "$path?$query"
+        val digestHeader = if (attempt <= 2 && digest != null) {
+            HttpDigest.authorization(
                 username = user,
                 password = auth.tvhPassword.orEmpty(),
                 method = response.request.method,
-                uri = uri,
-                wwwAuthenticate = challenge,
+                uri = if (attempt == 1) full else path,
+                wwwAuthenticate = digest,
                 cnonce = java.lang.Long.toHexString(System.nanoTime()),
+                nc = "0000000$attempt",
             )
-            challenge.startsWith("Basic", ignoreCase = true) -> BasicAuth.header(user, auth.tvhPassword.orEmpty())
-            else -> null
+        } else {
+            null
+        }
+        val header = digestHeader ?: if (basic != null || digest != null || attempt >= 3) {
+            BasicAuth.header(user, auth.tvhPassword.orEmpty())
+        } else {
+            null
         } ?: return null
         return response.request.newBuilder().header("Authorization", header).build()
     }
@@ -120,7 +132,41 @@ private class AuthInterceptor(private val auth: AuthHolder) : Interceptor {
     }
 }
 
+class PlayStatus {
+    private val busy = MutableStateFlow(false)
+    private val failure = MutableStateFlow<String?>(null)
+    val opening: StateFlow<Boolean> = busy.asStateFlow()
+    val error: StateFlow<String?> = failure.asStateFlow()
+
+    fun begin() {
+        busy.value = true
+        failure.value = null
+    }
+
+    fun finish() {
+        busy.value = false
+    }
+
+    fun fail(message: String) {
+        failure.value = message
+    }
+
+    fun dismiss() {
+        failure.value = null
+    }
+}
+
+class PlayerKeys {
+    @Volatile var onKey: ((android.view.KeyEvent) -> Boolean)? = null
+}
+
 class MainActivity : ComponentActivity() {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val sink = (application as NetSkyApp).container.playerKeys.onKey
+        if (sink?.invoke(event) == true) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = (application as NetSkyApp).container
