@@ -1,6 +1,7 @@
 package tv.netsky.core.catalog
 
 import tv.netsky.core.model.Airing
+import tv.netsky.core.model.BroadcastSlot
 import tv.netsky.core.model.ChannelSort
 import tv.netsky.core.model.GuideChannel
 import tv.netsky.core.model.GuideSnapshot
@@ -272,6 +273,60 @@ object VirtualBroadcast {
         val index = items.indexOfFirst { it.id == slot.item.id }
         if (index < 0) return items.first()
         return items[floorMod(index + 1, items.size)]
+    }
+}
+
+/**
+ * A 12-hour Surf schedule. Each block shuffles the channel, lays the titles end to end,
+ * and the next block shuffles again. A film that starts before the boundary plays out.
+ */
+object SurfSchedule {
+    const val BLOCK_MS = 12L * 60L * 60L * 1000L
+    private const val FALLBACK_RUNTIME_MS = 45 * 60_000L
+
+    fun blockStart(nowEpochMs: Long): Long = nowEpochMs - floorMod(nowEpochMs, BLOCK_MS)
+
+    fun lineup(items: List<MediaItem>, blockStartMs: Long, channelNumber: Int): List<MediaItem> {
+        if (items.size <= 1) return items
+        val seed = blockStart(blockStartMs) xor (channelNumber.toLong() * 0x5DEECE66DL)
+        return items.shuffled(Random(seed))
+    }
+
+    fun guide(items: List<MediaItem>, channelNumber: Int, nowEpochMs: Long): List<BroadcastSlot> {
+        if (items.isEmpty()) return emptyList()
+        return block(items, channelNumber, blockStart(nowEpochMs))
+    }
+
+    fun onAir(slots: List<BroadcastSlot>, nowEpochMs: Long): BroadcastSlot? {
+        val slot = slots.firstOrNull { nowEpochMs >= it.startEpochMs && nowEpochMs < it.endEpochMs } ?: return null
+        return slot.copy(offsetMs = (nowEpochMs - slot.startEpochMs).coerceAtLeast(0L))
+    }
+
+    fun following(items: List<MediaItem>, channelNumber: Int, slotStartMs: Long): BroadcastSlot? {
+        if (items.isEmpty()) return null
+        val block = blockStart(slotStartMs)
+        val mine = block(items, channelNumber, block)
+        val index = mine.indexOfFirst { it.startEpochMs == slotStartMs }
+        if (index in 0 until mine.lastIndex) return mine[index + 1]
+        return block(items, channelNumber, block + BLOCK_MS).firstOrNull()
+    }
+
+    private fun block(items: List<MediaItem>, channelNumber: Int, blockStartMs: Long): List<BroadcastSlot> {
+        val ordered = lineup(items, blockStartMs, channelNumber)
+        if (ordered.isEmpty()) return emptyList()
+        val blockEnd = blockStartMs + BLOCK_MS
+        val found = ArrayList<BroadcastSlot>()
+        var cursor = blockStartMs
+        var index = 0
+        val limit = ordered.size * 64
+        while (cursor < blockEnd && index < limit) {
+            val item = ordered[index % ordered.size]
+            val duration = (item.runtimeMs ?: FALLBACK_RUNTIME_MS).coerceAtLeast(60_000L)
+            found += BroadcastSlot(item, cursor, cursor + duration, 0L)
+            cursor += duration
+            index++
+        }
+        return found
     }
 }
 

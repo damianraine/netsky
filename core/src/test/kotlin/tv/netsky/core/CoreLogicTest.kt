@@ -13,6 +13,7 @@ import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.TeletextBuffer
 import tv.netsky.core.catalog.TeletextPages
 import tv.netsky.core.catalog.VirtualBroadcast
@@ -397,6 +398,45 @@ class CoreLogicTest {
         val negative = VirtualBroadcast.onAir(items, nowEpochMs = -5 * 60_000L, originEpochMs = 0)
         assertNotNull(negative)
         assertTrue(negative.offsetMs >= 0)
+    }
+
+    @Test
+    fun surfGuideCoversTwelveHoursThenShufflesAgain() {
+        val items = listOf(
+            movie("a", minutes = 50),
+            movie("b", minutes = 80),
+            movie("c", minutes = 40),
+            movie("d", minutes = 70),
+            movie("e", minutes = 55),
+            movie("f", minutes = 65),
+        )
+        val now = 1_700_000_000_000L
+        val block = SurfSchedule.blockStart(now)
+        val guide = SurfSchedule.guide(items, 4, now)
+        assertTrue(guide.isNotEmpty())
+        assertEquals(block, guide.first().startEpochMs)
+        assertTrue(guide.last().endEpochMs >= block + SurfSchedule.BLOCK_MS)
+        guide.zipWithNext { left, right -> assertEquals(left.endEpochMs, right.startEpochMs) }
+        val air = assertNotNull(SurfSchedule.onAir(guide, now))
+        assertEquals(now - air.startEpochMs, air.offsetMs)
+        val next = assertNotNull(SurfSchedule.following(items, 4, air.startEpochMs))
+        val place = guide.indexOfFirst { it.startEpochMs == air.startEpochMs }
+        if (place < guide.lastIndex) {
+            assertEquals(air.endEpochMs, next.startEpochMs)
+        } else {
+            assertEquals(block + SurfSchedule.BLOCK_MS, next.startEpochMs)
+        }
+        assertEquals(
+            SurfSchedule.lineup(items, block, 4).map { it.id },
+            SurfSchedule.lineup(items, block + 5_000, 4).map { it.id },
+        )
+        val differed = (1..12).any { channel ->
+            SurfSchedule.lineup(items, block, channel).map { it.id } !=
+                SurfSchedule.lineup(items, block + SurfSchedule.BLOCK_MS, channel).map { it.id }
+        }
+        assertTrue(differed)
+        assertTrue(SurfSchedule.guide(emptyList(), 1, now).isEmpty())
+        assertNull(SurfSchedule.onAir(emptyList(), now))
     }
 
     @Test

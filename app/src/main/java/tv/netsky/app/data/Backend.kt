@@ -283,6 +283,9 @@ data class PlaybackSpec(
     /** Live programme window, so the seek ball can sit on the guide times. */
     val liveStartSec: Long? = null,
     val liveEndSec: Long? = null,
+    /** Set while a Surf channel is playing, so the next listing starts on its own. */
+    val surfChannel: Int? = null,
+    val surfSlotStartMs: Long? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -298,6 +301,7 @@ class PlaybackPad {
     var guideEpochSec: Long? = null
     var guideBouquet: String? = null
     var liveGuide: tv.netsky.core.model.GuideSnapshot? = null
+    var surfChannels: List<RetroChannel> = emptyList()
     fun play(spec: PlaybackSpec) {
         state.value = spec
     }

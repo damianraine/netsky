@@ -100,6 +100,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.C
@@ -125,12 +126,11 @@ import tv.netsky.app.data.explain
 import tv.netsky.app.data.previewGuide
 import tv.netsky.app.data.previewHome
 import tv.netsky.app.data.previewRetro
-import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.artwork.Pictures
 import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.TeletextBuffer
 import tv.netsky.core.catalog.TeletextPages
-import tv.netsky.core.catalog.VirtualBroadcast
 import tv.netsky.core.model.ChannelSort
 import tv.netsky.core.model.GuideSnapshot
 import tv.netsky.core.model.MediaItem
@@ -296,13 +296,6 @@ private fun DemandScreen(
                             localFile = file.absolutePath,
                         ),
                     )
-                }
-            }
-        }
-        item {
-            Row(Modifier.padding(start = 28.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Christmas", "Halloween", "Bonfire Night").forEach { name ->
-                    NavChip(name, selected = false) { navigator.push(Route.Collection(name)) }
                 }
             }
         }
@@ -675,21 +668,22 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
     val openSeason = seasonNumber
     val inSeason = episodes.filter { openSeason == null || it.seasonNumber == openSeason }
-    var focusedId by remember(openSeason) {
-        mutableStateOf(
-            inSeason.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }?.id
-                ?: inSeason.firstOrNull { !it.played }?.id
-                ?: inSeason.firstOrNull()?.id,
-        )
-    }
-    var opened by remember(series.id) { mutableStateOf(false) }
-    LaunchedEffect(episodes, opened) {
-        if (opened || episodes.isEmpty()) return@LaunchedEffect
+    var focusedId by remember(openSeason) { mutableStateOf<String?>(null) }
+    LaunchedEffect(episodes) {
+        if (episodes.isEmpty() || seasonNumber != null) return@LaunchedEffect
         val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
             ?: episodes.firstOrNull { !it.played }
             ?: episodes.firstOrNull()
         next?.seasonNumber?.let { seasonNumber = it }
-        opened = true
+    }
+    LaunchedEffect(openSeason, episodes) {
+        val season = openSeason ?: return@LaunchedEffect
+        val pool = episodes.filter { it.seasonNumber == season }
+        if (pool.isEmpty()) return@LaunchedEffect
+        if (focusedId != null && pool.any { it.id == focusedId }) return@LaunchedEffect
+        focusedId = pool.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }?.id
+            ?: pool.firstOrNull { !it.played }?.id
+            ?: pool.first().id
     }
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
     val backdrop = if (preview) emptyList() else container.backend.backdropUrls(current)
@@ -1514,6 +1508,7 @@ private fun RetroScreen(
         if (offline) return@LaunchedEffect
         if (preview) {
             channels = previewRetro(settings)
+            container.playback.surfChannels = channels
             return@LaunchedEffect
         }
         while (isActive) {
@@ -1522,6 +1517,7 @@ private fun RetroScreen(
                     error = null
                     if (it != channels) {
                         channels = it
+                        container.playback.surfChannels = it
                         container.shelves.saveRetro(it)
                     }
                 }
@@ -1541,52 +1537,108 @@ private fun RetroScreen(
         StatusLine(error ?: "Updating the channels")
         return
     }
-    val now = System.currentTimeMillis()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(1_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val blockStart = SurfSchedule.blockStart(now)
+    val blockEnd = blockStart + SurfSchedule.BLOCK_MS
+    val hourWidth = 150.dp
+    val timelineWidth = hourWidth * 12
+    val channelWidth = 168.dp
+    val scroll = rememberScrollState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var alignedBlock by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(blockStart) {
+        if (alignedBlock == blockStart) return@LaunchedEffect
+        val hourPx = with(density) { hourWidth.toPx() }
+        val lead = with(density) { 28.dp.toPx() }
+        val target = ((now - blockStart).toFloat() / 3_600_000f * hourPx - lead).toInt().coerceAtLeast(0)
+        scroll.scrollTo(target)
+        alignedBlock = blockStart
+    }
+    fun playSlot(channel: RetroChannel, slot: tv.netsky.core.model.BroadcastSlot) {
+        if (preview) return
+        container.playback.surfChannels = channels
+        val offset = if (now in slot.startEpochMs until slot.endEpochMs) (now - slot.startEpochMs).coerceAtLeast(0L) else 0L
+        scope.openAndPlay(container, navigator) {
+            container.backend.openItem(slot.item, offset).copy(
+                kind = tv.netsky.core.model.PlayKind.RETRO,
+                subtitle = channel.name,
+                upNext = null,
+                surfChannel = channel.number,
+                surfSlotStartMs = slot.startEpochMs,
+            )
+        }
+    }
     Column(Modifier.fillMaxSize().background(Ink)) {
         Text(
-            "SURF  ·  NOW AND NEXT",
+            "SURF  ·  12 HOURS",
             color = Gold,
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
             modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 6.dp),
         )
-        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp)) {
+            Spacer(Modifier.width(channelWidth))
+            Box(Modifier.weight(1f).horizontalScroll(scroll)) {
+                GuideRuler(blockStart / 1000, blockEnd / 1000, timelineWidth, hourWidth, now / 1000)
+            }
+        }
+        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             items(channels, key = { it.number }) { channel ->
-                val slot = VirtualBroadcast.onAir(channel.items, now, NetSkyInfo.BROADCAST_ORIGIN_MS)
-                val next = VirtualBroadcast.upNext(channel.items, now, NetSkyInfo.BROADCAST_ORIGIN_MS)
-                val span = ((slot?.endEpochMs ?: 0L) - (slot?.startEpochMs ?: 0L)).coerceAtLeast(1L)
-                val progress = ((now - (slot?.startEpochMs ?: now)).toFloat() / span).coerceIn(0f, 1f)
+                val listings = SurfSchedule.guide(channel.items, channel.number, now)
+                val onAir = SurfSchedule.onAir(listings, now)
                 val color = teletext(channel.color)
-                FocusCard(modifier = Modifier.padding(bottom = 8.dp).fillMaxWidth(), onClick = {
-                    val onAir = slot ?: return@FocusCard
-                    if (preview) return@FocusCard
-                    scope.openAndPlay(container, navigator) {
-                        container.backend.openItem(onAir.item, onAir.offsetMs)
+                Row(Modifier.fillMaxWidth().height(78.dp).padding(bottom = 4.dp)) {
+                    FocusCard(
+                        onClick = { onAir?.let { playSlot(channel, it) } },
+                        modifier = Modifier.width(channelWidth).fillMaxHeight(),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
+                            Text(
+                                channel.number.toString().padStart(2, '0'),
+                                color = color,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 16.sp,
+                            )
+                            Text(channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1, fontSize = 14.sp)
+                        }
                     }
-                }) {
-                    Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            channel.number.toString().padStart(2, '0'),
-                            color = color,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 22.sp,
-                            modifier = Modifier.width(56.dp).padding(start = 10.dp),
-                        )
-                        Column(Modifier.width(180.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                            Text(channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(channel.tagline, color = Dim, fontSize = 12.sp, maxLines = 1)
-                        }
-                        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
-                            Text("NOW", color = color, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                            Text(slot?.item?.title ?: "Off air", color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Box(Modifier.fillMaxWidth().height(3.dp).background(Line)) {
-                                Box(Modifier.fillMaxWidth(progress).height(3.dp).background(color))
+                    Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll)) {
+                        Box(Modifier.width(timelineWidth).fillMaxHeight()) {
+                            listings.forEach { slot ->
+                                val leftMs = (slot.startEpochMs - blockStart).coerceAtLeast(0L)
+                                val rightMs = (slot.endEpochMs - blockStart).coerceAtMost(SurfSchedule.BLOCK_MS)
+                                if (rightMs <= leftMs) return@forEach
+                                val left = timelineWidth * (leftMs.toFloat() / SurfSchedule.BLOCK_MS.toFloat())
+                                val width = (timelineWidth * ((rightMs - leftMs).toFloat() / SurfSchedule.BLOCK_MS.toFloat())).coerceAtLeast(88.dp)
+                                val current = now in slot.startEpochMs until slot.endEpochMs
+                                val title = slot.item.seriesName?.takeIf { slot.item.type == MediaType.EPISODE } ?: slot.item.title
+                                FocusCard(
+                                    onClick = { playSlot(channel, slot) },
+                                    modifier = Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
+                                        Text(
+                                            guideTime.format(java.util.Date(slot.startEpochMs)),
+                                            color = if (current) color else Dim,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                        )
+                                        Text(title, color = if (slot.endEpochMs <= now) Dim else Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
+                                    }
+                                }
                             }
-                        }
-                        Column(Modifier.weight(1f).fillMaxHeight().padding(end = 14.dp), verticalArrangement = Arrangement.Center) {
-                            Text("NEXT", color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                            Text(next?.title ?: "—", color = Dim, maxLines = 1)
+                            val nowFrac = ((now - blockStart).toFloat() / SurfSchedule.BLOCK_MS.toFloat()).coerceIn(0f, 1f)
+                            Box(Modifier.offset(x = timelineWidth * nowFrac).width(2.dp).fillMaxHeight().background(Gold))
                         }
                     }
                 }
@@ -1849,6 +1901,28 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         if (next == null) return@LaunchedEffect
         val at = next.resumePositionMs ?: 0L
         scope.openAndPlay(container, navigator) { container.backend.openItem(next, if (at > 15_000) at else 0L) }
+    }
+    LaunchedEffect(ended, spec.url) {
+        val number = spec.surfChannel ?: return@LaunchedEffect
+        val started = spec.surfSlotStartMs ?: return@LaunchedEffect
+        if (!ended) return@LaunchedEffect
+        val channel = container.playback.surfChannels.firstOrNull { it.number == number }
+            ?: container.shelves.retro().firstOrNull { it.number == number }
+            ?: return@LaunchedEffect
+        val next = SurfSchedule.following(channel.items, number, started) ?: return@LaunchedEffect
+        try {
+            val follow = container.backend.openItem(next.item, 0L).copy(
+                kind = tv.netsky.core.model.PlayKind.RETRO,
+                subtitle = channel.name,
+                upNext = null,
+                surfChannel = number,
+                surfSlotStartMs = next.startEpochMs,
+            )
+            container.playback.play(follow)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+        }
     }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
