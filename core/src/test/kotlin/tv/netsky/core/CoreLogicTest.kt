@@ -505,6 +505,10 @@ class CoreLogicTest {
         )
         assertTrue(authorization!!.contains("response=\"6629fae49393a05397450978507c4ef1\""))
         assertNull(HttpDigest.authorization("a", "b", "GET", "/", "Basic realm=\"x\""))
+        val sha = "Digest realm=\"tvheadend\", qop=auth, algorithm=SHA-256, nonce=\"abc\""
+        val md5 = "Digest realm=\"tvheadend\", qop=\"auth\", nonce=\"abc\""
+        assertEquals(md5, HttpDigest.md5Challenge(listOf(sha, md5)))
+        assertTrue(HttpDigest.authorization("damo", "damo", "GET", "/api/serverinfo", md5)!!.startsWith("Digest "))
 
         assertTrue(Christmas.inSeason(12, 25))
         assertTrue(Christmas.inSeason(11, 6))

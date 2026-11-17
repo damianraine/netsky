@@ -106,8 +106,10 @@ class FriendlyException(message: String) : Exception(message)
 
 class AuthHolder {
     @Volatile var jellyfinHost: String? = null
+    @Volatile var jellyfinPort: Int = -1
     @Volatile var jellyfinHeader: String? = null
     @Volatile var tvhHost: String? = null
+    @Volatile var tvhPort: Int = -1
     @Volatile var tvhHeader: String? = null
     @Volatile var tvhUser: String? = null
     @Volatile var tvhPassword: String? = null
@@ -116,6 +118,7 @@ class AuthHolder {
         val user = SignInText.clean(username)
         val secret = SignInText.clean(password)
         tvhHost = hostOf(baseUrl)
+        tvhPort = portOf(baseUrl, 9981)
         tvhUser = user.ifBlank { null }
         tvhPassword = secret
         // TVHeadend's usual login is Digest. A Basic header sent up front is often answered with HTTP 400.
@@ -234,6 +237,7 @@ class Session(private val vaultStore: VaultStore, private val auth: AuthHolder) 
 
     private fun push(vault: ServerVault) {
         auth.jellyfinHost = vault.jellyfin?.baseUrl?.let(::hostOf)
+        auth.jellyfinPort = vault.jellyfin?.baseUrl?.let { portOf(it, 8096) } ?: -1
         auth.jellyfinHeader = vault.jellyfin?.accessToken?.let { token ->
             JellyfinAuthHeader.build(vault.deviceId, token = token)
         }
@@ -242,6 +246,7 @@ class Session(private val vaultStore: VaultStore, private val auth: AuthHolder) 
             auth.prepareTv(tv.baseUrl, tv.username.orEmpty(), tv.password.orEmpty())
         } else {
             auth.tvhHost = null
+            auth.tvhPort = -1
             auth.tvhHeader = null
             auth.tvhUser = null
             auth.tvhPassword = null
@@ -1010,27 +1015,36 @@ class Backend(
         }.getOrDefault(emptyList()).distinctBy { it.id }
     }
 
-    /** Walks a TVHeadend grid until totalCount is in hand. The first bare page is only a slice. */
+    /**
+     * The GET that used to return channels. TVHeadend's own default page is about 50 rows,
+     * so this walks start/limit instead of posting a form the server answers with HTTP 400.
+     */
     private fun pageEntries(base: String, path: String, extra: String = ""): List<JsonElement> {
-        val pageSize = 200
+        val pageSize = 50
         val all = mutableListOf<JsonElement>()
         var start = 0
         var guard = 0
-        while (guard < 80) {
+        while (guard < 200) {
             guard++
-            val form = buildString {
+            val query = buildString {
                 append("start=$start&limit=$pageSize")
                 if (extra.isNotBlank()) append('&').append(extra)
             }
             val body = try {
-                tvhForm(base, path, form)
+                tvhGet(base, "$path?$query")
             } catch (error: FriendlyException) {
-                if (all.isEmpty()) throw error
-                break
+                if (all.isNotEmpty() || extra.isNotBlank()) {
+                    if (all.isEmpty()) throw error
+                    break
+                }
+                val bare = runCatching { tvhGet(base, path) }.getOrNull() ?: throw error
+                return TvHeadendParsing.parseGrid(bare).entries
             }
             val page = TvHeadendParsing.parseGrid(body)
             if (page.entries.isEmpty()) break
-            all += page.entries
+            val fresh = page.entries.filter { it !in all }
+            if (fresh.isEmpty()) break
+            all += fresh
             if (page.total in 1..all.size) break
             if (page.entries.size < pageSize) break
             start += page.entries.size
@@ -1038,21 +1052,9 @@ class Backend(
         return all
     }
 
-    private fun tvhForm(base: String, path: String, form: String): String {
+    private fun tvhGet(base: String, pathAndQuery: String): String {
         val root = base.trimEnd('/')
-        val tries = listOf(
-            Request.Builder().url("$root$path").post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType())),
-            Request.Builder().url("$root$path?$form").get(),
-        )
-        val failures = mutableListOf<String>()
-        for (seed in tries) {
-            try {
-                return tvhRead(seed)
-            } catch (error: FriendlyException) {
-                failures += error.message.orEmpty()
-            }
-        }
-        throw FriendlyException(failures.distinct().joinToString("; ").ifBlank { "TVHeadend rejected $path." })
+        return tvhRead(Request.Builder().url("$root$pathAndQuery").get())
     }
 
     private fun tvhRead(seed: Request.Builder): String {
@@ -1062,7 +1064,9 @@ class Backend(
         val first = tvhCall(request)
         if (tvhUsable(first)) return first.body
         val user = auth.tvhUser
-        if (!user.isNullOrBlank() && first.code in setOf(400, 401, 403)) {
+        // A 400 is the server rejecting the request. Sending Basic on top of that is the
+        // digest-only failure, so only a 401 with no header yet may try Basic.
+        if (!user.isNullOrBlank() && first.code == 401 && request.header("Authorization") == null) {
             val basic = request.newBuilder()
                 .header("Authorization", BasicAuth.header(user, auth.tvhPassword.orEmpty()))
                 .build()
@@ -1171,6 +1175,12 @@ class Backend(
 }
 
 fun hostOf(url: String): String? = runCatching { URI(url).host }.getOrNull()
+
+fun portOf(url: String, fallback: Int): Int {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return fallback
+    if (uri.port in 1..65535) return uri.port
+    return if (uri.scheme.equals("https", ignoreCase = true)) 443 else fallback
+}
 
 private fun jsonString(value: String): String = buildString {
     append('"')

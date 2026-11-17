@@ -78,12 +78,14 @@ private class TvHeadendAuthenticator(private val auth: AuthHolder) : Authenticat
         if (attempt >= 4) return null
         val user = auth.tvhUser ?: return null
         if (response.request.url.host != auth.tvhHost) return null
-        val digest = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Digest", ignoreCase = true) }
-        val basic = response.headers("WWW-Authenticate").firstOrNull { it.startsWith("Basic", ignoreCase = true) }
+        if (auth.tvhPort > 0 && response.request.url.port != auth.tvhPort) return null
+        val challenges = response.headers("WWW-Authenticate")
+        val digest = HttpDigest.md5Challenge(challenges)
+        val basic = challenges.firstOrNull { it.startsWith("Basic", ignoreCase = true) }
         val path = response.request.url.encodedPath.ifBlank { "/" }
         val query = response.request.url.encodedQuery
         val full = if (query.isNullOrEmpty()) path else "$path?$query"
-        val digestHeader = if (attempt <= 2 && digest != null) {
+        val digestHeader = if (digest != null) {
             HttpDigest.authorization(
                 username = user,
                 password = auth.tvhPassword.orEmpty(),
@@ -96,7 +98,8 @@ private class TvHeadendAuthenticator(private val auth: AuthHolder) : Authenticat
         } else {
             null
         }
-        val header = digestHeader ?: if (basic != null || digest != null || attempt >= 3) {
+        // Basic is only sent when the server asked for it. A Digest server answers Basic with HTTP 400.
+        val header = digestHeader ?: if (basic != null && digest == null) {
             BasicAuth.header(user, auth.tvhPassword.orEmpty())
         } else {
             null
@@ -118,9 +121,11 @@ private class TvHeadendAuthenticator(private val auth: AuthHolder) : Authenticat
 private class AuthInterceptor(private val auth: AuthHolder) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val header = when (request.url.host) {
-            auth.jellyfinHost -> auth.jellyfinHeader
-            auth.tvhHost -> auth.tvhHeader
+        val host = request.url.host
+        val port = request.url.port
+        val header = when {
+            auth.tvhHost.equals(host, ignoreCase = true) && auth.tvhPort == port -> auth.tvhHeader
+            auth.jellyfinHost.equals(host, ignoreCase = true) && auth.jellyfinPort == port -> auth.jellyfinHeader
             else -> null
         }
         val next = if (header != null && request.header("Authorization") == null) {

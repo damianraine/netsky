@@ -51,6 +51,23 @@ object HttpDigest {
         return "Digest ${parts.joinToString(", ")}"
     }
 
+    /**
+     * TVHeadend 4.3 sends SHA-256 first and MD5 second. Answering the SHA-256
+     * challenge with Basic is what the server calls HTTP 400.
+     */
+    fun md5Challenge(challenges: List<String>): String? =
+        challenges.firstOrNull { header ->
+            val trimmed = header.trim()
+            trimmed.startsWith("Digest", ignoreCase = true) &&
+                algorithm(trimmed).let { it == null || it.equals("MD5", ignoreCase = true) }
+        }
+
+    fun algorithm(header: String): String? {
+        val trimmed = header.trim()
+        if (!trimmed.startsWith("Digest", ignoreCase = true)) return null
+        return parseParams(trimmed.substring(6))["algorithm"]
+    }
+
     internal fun parseParams(body: String): Map<String, String> {
         val values = linkedMapOf<String, String>()
         val text = body.trim()
