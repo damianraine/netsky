@@ -38,7 +38,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import tv.netsky.app.AppContainer
-import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.app.data.PlaybackSpec
 import tv.netsky.app.data.explain
 
@@ -112,10 +111,6 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
             is Route.Collection -> CollectionScreen(container, navigator, route.name)
             Route.Search -> SearchScreen(container, navigator)
             Route.Player -> PlayerScreen(container, navigator)
-        }
-        if (navigator.route !is Route.Player && navigator.route !is Route.Boot) {
-            val clock = java.util.Calendar.getInstance()
-            SeasonCorners(HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH)))
         }
         if (opening) {
             Box(

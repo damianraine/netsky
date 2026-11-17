@@ -1758,14 +1758,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         .build(),
                     true,
                 )
-                built.trackSelectionParameters = built.trackSelectionParameters.buildUpon()
-                    .setPreferredAudioMimeTypes(
-                        MimeTypes.AUDIO_AAC,
-                        MimeTypes.AUDIO_MPEG,
-                        MimeTypes.AUDIO_AC3,
-                        MimeTypes.AUDIO_E_AC3,
-                    )
-                    .build()
             }
     }
     DisposableEffect(player, spec.url) {
@@ -1804,8 +1796,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var loadedSubtitles by remember(spec.url) { mutableStateOf<List<LoadedSubtitle>>(emptyList()) }
     var subsReady by remember(spec.url) { mutableStateOf(false) }
     val tunedAtMs = remember(spec.url) { System.currentTimeMillis() }
-    val directUrl = remember(spec.channelId ?: spec.url) { spec.url }
-    var triedAudio by remember(spec.channelId ?: spec.url) { mutableStateOf(false) }
     var audioOpen by remember(spec.url) { mutableStateOf(false) }
     var subsOpen by remember(spec.url) { mutableStateOf(false) }
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
@@ -1860,15 +1850,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val at = next.resumePositionMs ?: 0L
         scope.openAndPlay(container, navigator) { container.backend.openItem(next, if (at > 15_000) at else 0L) }
     }
-    fun rescueSilentChannel(tracks: Tracks) {
-        if (triedAudio || spec.url.contains("profile=webtv-h264-aac")) return
-        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
-        if (audio.isEmpty()) return
-        val playable = audio.any { group -> (0 until group.length).any { group.isTrackSupported(it) } }
-        if (playable) return
-        triedAudio = true
-        container.playback.play(spec.copy(url = directUrl.substringBefore('?') + "?profile=webtv-h264-aac-mpegts"))
-    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -1882,16 +1863,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             override fun onTracksChanged(tracks: Tracks) {
                 loadedSubtitles = loadedSubtitles(player)
                 if (tracks.groups.isNotEmpty()) subsReady = true
-                choosePlayableAudio(player)
-                if (spec.kind == tv.netsky.core.model.PlayKind.LIVE) rescueSilentChannel(tracks)
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (spec.kind == tv.netsky.core.model.PlayKind.LIVE && spec.url != directUrl) {
-                    triedAudio = true
-                    container.playback.play(spec.copy(url = directUrl))
-                    return
-                }
                 playbackError = playbackDenial(error)
                 player.pause()
             }
@@ -2559,38 +2533,6 @@ private data class LoadedSubtitle(
     val index: Int,
 )
 
-private fun choosePlayableAudio(player: Player) {
-    val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
-    var bestGroup: androidx.media3.common.TrackGroup? = null
-    var bestIndex = -1
-    var bestScore = -1
-    groups.forEach { group ->
-        for (index in 0 until group.length) {
-            if (!group.isTrackSupported(index)) continue
-            val mime = group.getTrackFormat(index).sampleMimeType.orEmpty()
-            val score = when {
-                mime.contains("aac", ignoreCase = true) || mime.contains("mp4a", ignoreCase = true) -> 40
-                mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> 30
-                else -> 10
-            }
-            if (score > bestScore) {
-                bestScore = score
-                bestGroup = group.mediaTrackGroup
-                bestIndex = index
-            }
-        }
-    }
-    val group = bestGroup ?: return
-    val already = groups.any { candidate ->
-        (0 until candidate.length).any { candidate.isTrackSelected(it) && candidate.mediaTrackGroup == group && it == bestIndex }
-    }
-    if (already) return
-    player.trackSelectionParameters = player.trackSelectionParameters
-        .buildUpon()
-        .setOverrideForType(TrackSelectionOverride(group, bestIndex))
-        .build()
-}
-
 private fun loadedSubtitles(player: Player): List<LoadedSubtitle> {
     val found = mutableListOf<LoadedSubtitle>()
     player.currentTracks.groups.forEach { group ->
@@ -2614,50 +2556,6 @@ private fun spokenTime(ms: Long): String {
     return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m ${seconds}s"
 }
 
-@Composable
-fun SeasonCorners(look: HouseLook) {
-    if (look == HouseLook.ORDINARY) return
-    Box(Modifier.fillMaxSize()) {
-        if (look == HouseLook.CHRISTMAS) {
-            Image(
-                painterResource(tv.netsky.app.R.drawable.festive_garland),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(40.dp),
-            )
-            Image(
-                painterResource(tv.netsky.app.R.drawable.festive_holly),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 22.dp).size(92.dp).clip(CircleShape),
-            )
-            Image(
-                painterResource(tv.netsky.app.R.drawable.festive_bauble),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 30.dp).size(64.dp).clip(CircleShape),
-            )
-            Image(
-                painterResource(tv.netsky.app.R.drawable.festive_snowflake),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(42.dp).clip(CircleShape),
-            )
-            Image(
-                painterResource(tv.netsky.app.R.drawable.festive_holly),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(48.dp).clip(CircleShape),
-            )
-        } else {
-            Box(Modifier.fillMaxSize().drawBehind {
-                dress(look)
-                dressDown(look)
-            })
-        }
-    }
-}
-
 private fun DrawScope.dress(look: HouseLook) {
     when (look) {
         HouseLook.CHRISTMAS -> Unit
@@ -2673,28 +2571,6 @@ private fun DrawScope.dress(look: HouseLook) {
             }
         }
         HouseLook.ORDINARY -> Unit
-    }
-}
-
-private fun DrawScope.dressDown(look: HouseLook) {
-    when (look) {
-        HouseLook.HALLOWEEN -> {
-            var y = 90f
-            while (y < size.height - 30f) {
-                bat(Offset(6f, y))
-                bat(Offset(size.width - 72f, y + 36f))
-                y += 150f
-            }
-        }
-        HouseLook.BONFIRE -> {
-            var y = 36f
-            while (y < size.height) {
-                drawCircle(Color(0xFFFF6A2A), radius = 4f, center = Offset(14f, y))
-                drawCircle(Color(0xFFF2C14E), radius = 2.5f, center = Offset(size.width - 16f, y + 18f))
-                y += 52f
-            }
-        }
-        else -> Unit
     }
 }
 
