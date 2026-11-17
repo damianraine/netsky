@@ -3,6 +3,7 @@ package tv.netsky.app.ui
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -225,6 +226,26 @@ private fun DemandScreen(
 private val SEASONAL_ROWS = setOf("christmas", "halloween", "bonfire")
 
 @Composable
+private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Text(
+        mark,
+        color = if (selected || focused) Ink else Dim,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .padding(vertical = 2.dp)
+            .clip(shape)
+            .border(if (focused) 3.dp else 1.dp, if (focused) Sky else Color.White.copy(alpha = 0.25f), shape)
+            .background(if (selected || focused) Color.White else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
 private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val lit = selected || focused
@@ -237,6 +258,7 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .padding(start = 6.dp)
             .clip(RoundedCornerShape(20.dp))
+            .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
             .background(if (lit) Color.White else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
@@ -285,19 +307,7 @@ private fun BrowseScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             tv.netsky.core.catalog.ShelfIndex.letters.forEach { mark ->
-                val on = mark == letter
-                Text(
-                    mark,
-                    color = if (on) Ink else Dim,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .padding(vertical = 2.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (on) Color.White else Color.Transparent)
-                        .clickable { letter = mark }
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
+                LetterKey(mark, mark == letter) { letter = mark }
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -841,9 +851,7 @@ private fun RetroScreen(
 ) {
     var channels by remember { mutableStateOf<List<RetroChannel>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
-    var index by remember { mutableStateOf(0) }
-    val buffer = remember { TeletextBuffer() }
-    var typed by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(preview) {
         runCatching { if (preview) previewRetro(settings) else container.backend.retro() }
             .onSuccess { channels = it }
@@ -853,78 +861,52 @@ private fun RetroScreen(
         StatusLine(error ?: "building the channels")
         return
     }
-    val channel = channels[index.coerceIn(channels.indices)]
-    val slot = VirtualBroadcast.onAir(channel.items, System.currentTimeMillis(), NetSkyInfo.BROADCAST_ORIGIN_MS)
-    val color = teletext(channel.color)
-    Column(Modifier.fillMaxSize().background(Color.Black).padding(28.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(channel.number.toString().padStart(2, '0'), color = color, fontFamily = FontFamily.Monospace, fontSize = 64.sp, fontWeight = FontWeight.Black)
-            Column(horizontalAlignment = Alignment.End) {
-                Text("CHANNEL", color = Color(0xFFFFFF55), fontFamily = FontFamily.Monospace, fontSize = 14.sp)
-                Text(if (typed.isEmpty()) "type a page" else typed.padEnd(3, '-'), color = color, fontFamily = FontFamily.Monospace, fontSize = 22.sp)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(channel.name.uppercase(), color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-        Text(channel.tagline, color = color, fontFamily = FontFamily.Monospace)
-        Spacer(Modifier.height(20.dp))
-        Text(slot?.item?.title ?: "HOLDING SLIDE", color = Color(0xFF55FF55), fontFamily = FontFamily.Monospace, fontSize = 32.sp)
-        Text(slot?.item?.overview.orEmpty().take(220), color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
-        Spacer(Modifier.weight(1f))
-        val scope = rememberCoroutineScope()
-        var burst by remember { mutableStateOf<WhooshBurst?>(null) }
-        var whoosh by remember { mutableStateOf<String?>(null) }
-        if (whoosh != null) {
-            Text(whoosh.orEmpty(), color = Color(0xFFFFFF55), fontFamily = FontFamily.Monospace, fontSize = 22.sp)
-            Spacer(Modifier.height(8.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("channel −") {
-                val nextBurst = Whoosh.burst(burst, -1, System.currentTimeMillis())
-                burst = nextBurst
-                whoosh = "◀  whoosh  ${nextBurst.steps}"
-                var number = channel.number
-                var landed = channel
-                repeat(nextBurst.steps) {
-                    val step = RetroPlanner.zap(channels, number, -1) ?: return@repeat
-                    landed = step
-                    number = step.number
-                }
-                index = channels.indexOf(landed).coerceAtLeast(0)
-            }
-            Pill("channel +") {
-                val nextBurst = Whoosh.burst(burst, 1, System.currentTimeMillis())
-                burst = nextBurst
-                whoosh = "▶  whoosh  ${nextBurst.steps}"
-                var number = channel.number
-                var landed = channel
-                repeat(nextBurst.steps) {
-                    val step = RetroPlanner.zap(channels, number, 1) ?: return@repeat
-                    landed = step
-                    number = step.number
-                }
-                index = channels.indexOf(landed).coerceAtLeast(0)
-            }
-            if (!preview && slot != null) {
-                Pill("watch") {
-                    val onAir = slot
+    val now = System.currentTimeMillis()
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        Text(
+            "RETRO  ·  NOW AND NEXT",
+            color = Gold,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 6.dp),
+        )
+        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
+            items(channels, key = { it.number }) { channel ->
+                val slot = VirtualBroadcast.onAir(channel.items, now, NetSkyInfo.BROADCAST_ORIGIN_MS)
+                val next = VirtualBroadcast.upNext(channel.items, now, NetSkyInfo.BROADCAST_ORIGIN_MS)
+                val span = ((slot?.endEpochMs ?: 0L) - (slot?.startEpochMs ?: 0L)).coerceAtLeast(1L)
+                val progress = ((now - (slot?.startEpochMs ?: now)).toFloat() / span).coerceIn(0f, 1f)
+                val color = teletext(channel.color)
+                FocusCard(modifier = Modifier.padding(bottom = 8.dp).fillMaxWidth(), onClick = {
+                    val onAir = slot ?: return@FocusCard
+                    if (preview) return@FocusCard
                     scope.launch {
                         playAndOpen(container, navigator, container.backend.openItem(onAir.item, onAir.offsetMs))
                     }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        listOf(listOf(1, 2, 3, 4, 5), listOf(6, 7, 8, 9, 0)).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                row.forEach { digit ->
-                    Pill(digit.toString()) {
-                        val page = buffer.push(digit)
-                        typed = buffer.partial().ifEmpty { page?.toString().orEmpty() }
-                        if (page != null && TeletextPages.isValid(page)) {
-                            val found = RetroPlanner.byPage(channels, page)
-                            if (found != null) index = channels.indexOf(found)
-                            typed = ""
+                }) {
+                    Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            channel.number.toString().padStart(2, '0'),
+                            color = color,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 22.sp,
+                            modifier = Modifier.width(56.dp).padding(start = 10.dp),
+                        )
+                        Column(Modifier.width(180.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                            Text(channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(channel.tagline, color = Dim, fontSize = 12.sp, maxLines = 1)
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+                            Text("NOW", color = color, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text(slot?.item?.title ?: "Off air", color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Box(Modifier.fillMaxWidth().height(3.dp).background(Line)) {
+                                Box(Modifier.fillMaxWidth(progress).height(3.dp).background(color))
+                            }
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight().padding(end = 14.dp), verticalArrangement = Arrangement.Center) {
+                            Text("NEXT", color = Dim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text(next?.title ?: "—", color = Dim, maxLines = 1)
                         }
                     }
                 }
@@ -1034,7 +1016,20 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     val scope = rememberCoroutineScope()
     val player = remember(spec.url, spec.localFile) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
+        val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
+        val load = if (live) {
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(8_000, 30_000, 1_500, 3_000)
+                .build()
+        } else {
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
+                .setTargetBufferBytes(48 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        }
         ExoPlayer.Builder(context)
+            .setLoadControl(load)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
     }
@@ -1075,7 +1070,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var speed by remember(spec.url) { mutableStateOf(1f) }
     var chrome by remember(spec.url) { mutableStateOf(false) }
     var chromeTick by remember(spec.url) { mutableStateOf(0) }
-    var burst by remember { mutableStateOf<WhooshBurst?>(null) }
     var whoosh by remember { mutableStateOf<String?>(null) }
     var segments by remember(spec.itemId) { mutableStateOf<List<tv.netsky.core.jellyfin.SegmentMark>>(emptyList()) }
     var position by remember { mutableStateOf(0L) }
@@ -1103,22 +1097,21 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             else -> chrome = false
         }
     }
-    fun whoosh(direction: Int) {
+    fun seekBy(deltaMs: Long) {
         val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
         val stops = container.playback.liveStops
         if (live && stops.size > 1) {
             val index = stops.indexOfFirst { it.id == spec.channelId }.let { if (it < 0) 0 else it }
-            val nextStop = stops[Whoosh.neighbor(index, stops.size, direction)]
-            whoosh = if (direction < 0) "◀  ${nextStop.name}" else "▶  ${nextStop.name}"
+            val nextStop = stops[Whoosh.neighbor(index, stops.size, if (deltaMs < 0) -1 else 1)]
+            whoosh = if (deltaMs < 0) "◀  ${nextStop.name}" else "▶  ${nextStop.name}"
             container.playback.play(container.backend.livePlay(nextStop.id, nextStop.name, nextStop.programme))
             return
         }
-        val next = Whoosh.burst(burst, direction, System.currentTimeMillis())
-        burst = next
         val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 } ?: Long.MAX_VALUE
-        val position = runCatching { player.currentPosition }.getOrDefault(0L)
-        player.seekTo((position + next.skipMs).coerceIn(0L, duration))
-        whoosh = Whoosh.label(next)
+        val at = runCatching { player.currentPosition }.getOrDefault(0L)
+        player.seekTo((at + deltaMs).coerceIn(0L, duration))
+        val seconds = kotlin.math.abs(deltaMs / 1000)
+        whoosh = if (deltaMs < 0) "◀  ${seconds}s" else "▶  ${seconds}s"
     }
     LaunchedEffect(whoosh) {
         if (whoosh != null) {
@@ -1134,21 +1127,28 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
+                    Key.Menu -> {
+                        chrome = !chrome
+                        if (chrome) chromeTick += 1
+                        true
+                    }
                     Key.DirectionLeft -> {
                         if (chrome) false else {
-                            whoosh(-1)
+                            seekBy(-10_000)
                             true
                         }
                     }
                     Key.DirectionRight -> {
                         if (chrome) false else {
-                            whoosh(1)
+                            seekBy(30_000)
                             true
                         }
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (chrome) false else {
-                            poke()
+                        if (chrome) {
+                            false
+                        } else {
+                            if (player.isPlaying) player.pause() else player.play()
                             true
                         }
                     }
@@ -1169,6 +1169,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             },
             modifier = Modifier.fillMaxSize(),
         )
+        ActionButton("≡", modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) { poke() }
         if (skip != null) {
             ActionButton("Skip ${skip.type.lowercase()}", modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp)) {
                 player.seekTo(skip.endMs)
@@ -1186,9 +1187,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         if (player.isPlaying) player.pause() else player.play()
                         poke()
                     }
-                    ActionButton("−10s") { whoosh(-1); poke() }
-                    ActionButton("+10s") { whoosh(1); poke() }
+                    ActionButton("Back 10s") { seekBy(-10_000); poke() }
+                    ActionButton("Forward 30s") { seekBy(30_000); poke() }
                     ActionButton(if (tracksOpen) "Hide audio" else "Audio") { tracksOpen = !tracksOpen; speedOpen = false; poke() }
+                    ActionButton("Subs") { tracksOpen = true; speedOpen = false; poke() }
                     ActionButton(if (speed == 1f) "Speed" else "${speed}×") { speedOpen = !speedOpen; tracksOpen = false; poke() }
                 }
                 if (tracksOpen) {

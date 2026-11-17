@@ -1,6 +1,7 @@
 package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,7 +79,7 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
     var jellyError by remember { mutableStateOf<String?>(null) }
     var tvhUrl by remember { mutableStateOf(vault.tvheadend?.baseUrl.orEmpty()) }
     var tvhUser by remember { mutableStateOf(vault.tvheadend?.username.orEmpty()) }
-    var tvhPassword by remember { mutableStateOf("") }
+    var tvhPassword by remember { mutableStateOf(vault.tvheadend?.password.orEmpty()) }
     var tvhRemember by remember { mutableStateOf(true) }
     var tvhBusy by remember { mutableStateOf(false) }
     var tvhError by remember { mutableStateOf<String?>(null) }
@@ -84,10 +87,15 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
     val tvhIn = vault.tvheadend != null
 
     LaunchedEffect(Unit) {
+        val remembered = container.backend.remembered()
+        if (remembered.isNotEmpty()) {
+            servers = remembered
+            status = "servers from last time are listed. looking again."
+        }
         runCatching { container.backend.discover { status = it } }
             .onSuccess { found ->
-                servers = found
-                status = if (found.isEmpty()) "nobody answered. type both addresses." else "found ${found.size}. sign in to both."
+                servers = (remembered + found).distinctBy { it.kind to it.baseUrl }
+                status = if (servers.isEmpty()) "nobody answered. type both addresses." else "found ${servers.size}. sign in, then you are in."
                 if (jellyUrl.isBlank()) {
                     found.firstOrNull { it.kind == ServerKind.JELLYFIN }?.let { jellyUrl = it.baseUrl }
                 }
@@ -139,7 +147,7 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
                     scope.launch {
                         jellyBusy = true
                         jellyError = null
-                        runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, jellyRemember) }
+                        runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }
                             .onFailure { jellyError = explain(it) }
                         jellyBusy = false
                     }
@@ -166,7 +174,7 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
                     scope.launch {
                         tvhBusy = true
                         tvhError = null
-                        runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, tvhRemember) }
+                        runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }
                             .onFailure { tvhError = explain(it) }
                         tvhBusy = false
                     }
@@ -220,7 +228,7 @@ private fun LoginPane(
             Pill("sign in again") { editing = true }
             return@Column
         }
-        if (choices.size > 1) {
+        if (choices.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 choices.forEach { server ->
@@ -232,7 +240,7 @@ private fun LoginPane(
         Field("address", address, onChange = onAddress)
         Field("name", user, onChange = onUser)
         Field("password", password, secret = true, onChange = onPassword)
-        Pill(if (remember) "remember this password" else "forget it when I leave", onClick = onRemember)
+        Text("kept on this device", color = Dim, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
         Pill(if (busy) "signing in" else "sign in", onClick = { if (!busy) onSubmit() })
         error?.let {
@@ -268,11 +276,16 @@ fun Field(label: String, value: String, secret: Boolean = false, onChange: (Stri
         focus.clearFocus()
     }
     if (!editing) {
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+        var focused by remember { mutableStateOf(false) }
         Column(
             Modifier
                 .padding(bottom = 10.dp)
                 .fillMaxWidth()
-                .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .clip(shape)
+                .border(if (focused) 4.dp else 2.dp, if (focused) Sky else Line, shape)
+                .background(Panel)
+                .onFocusChanged { focused = it.isFocused }
                 .clickable { editing = true }
                 .padding(16.dp),
         ) {

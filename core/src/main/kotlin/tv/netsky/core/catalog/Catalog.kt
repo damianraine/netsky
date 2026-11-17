@@ -129,6 +129,11 @@ object RetroPlanner {
             )
         }
 
+        val pool = input.itemsByLibrary.values.flatten()
+        add("Christmas", "Christmas shows and films", RetroChannelKind.GENRE, TeletextColor.GREEN, pool.filter { Christmas.matches(it) }, false)
+        add("Halloween", "Halloween", RetroChannelKind.GENRE, TeletextColor.MAGENTA, pool.filter { Halloween.matches(it) }, false)
+        add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, false)
+
         if (options.groupByLibrary) {
             input.libraries.filter { it.kind.isVideo }.forEach { library ->
                 add(
@@ -142,7 +147,6 @@ object RetroPlanner {
             }
         }
 
-        val pool = input.itemsByLibrary.values.flatten()
         if (options.groupByGenre) {
             val byGenre = linkedMapOf<String, MutableList<MediaItem>>()
             pool.forEach { item ->

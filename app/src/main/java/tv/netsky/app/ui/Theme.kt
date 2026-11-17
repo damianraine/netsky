@@ -79,7 +79,8 @@ fun ActionButton(
         modifier
             .scale(scale)
             .clip(shape)
-            .background(if (primary) Mist else Color.White.copy(alpha = if (focused) 0.28f else 0.16f))
+            .border(if (focused) 4.dp else 2.dp, if (focused) Sky else Color.White.copy(alpha = 0.35f), shape)
+            .background(if (focused) Color.White else if (primary) Mist else Color.White.copy(alpha = 0.16f))
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -88,7 +89,7 @@ fun ActionButton(
             )
             .padding(horizontal = 20.dp, vertical = 10.dp),
     ) {
-        Text(label, color = if (primary) Ink else Mist, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(label, color = if (focused || primary) Ink else Mist, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -106,12 +107,12 @@ fun FocusCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "focus")
     Box(
         modifier
             .scale(scale)
             .clip(shape)
-            .border(if (focused) 3.dp else 1.dp, if (focused) Sky else Line, shape)
+            .border(if (focused) 4.dp else 2.dp, if (focused) Color.White else Line, shape)
             .background(Panel)
             .onFocusChanged {
                 focused = it.isFocused

@@ -225,7 +225,8 @@ data class LiveSettings(
     val showLogos: Boolean = true,
     val showChannelNumbers: Boolean = true,
     val sort: ChannelSort = ChannelSort.NUMBER,
-    val streamProfile: String = "pass",
+    /** Empty uses TVHeadend's own default profile. "pass" is rejected with HTTP 400 when that profile does not exist. */
+    val streamProfile: String = "",
     /**
      * Folder of a free logo pack (for example a picon dump you host on the LAN).
      * Empty means channel icons come only from TVHeadend or the free guide file.

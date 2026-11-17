@@ -148,10 +148,13 @@ object TvHeadendParsing {
 object TvHeadendUrls {
     fun serverInfo(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/serverinfo"
 
-    fun channels(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/channel/grid?start=0&limit=500"
+    fun channels(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/channel/grid?limit=500"
 
     fun events(baseUrl: String, limit: Int): String =
-        "${baseUrl.trimEnd('/')}/api/epg/events/grid?start=0&limit=$limit"
+        "${baseUrl.trimEnd('/')}/api/epg/events/grid?limit=$limit"
+
+    /** TVHeadend's own XMLTV export. Used when the JSON guide call is rejected. */
+    fun xmltv(baseUrl: String): String = "${baseUrl.trimEnd('/')}/xmltv"
 
     fun icon(baseUrl: String, logoPath: String?): String? {
         val raw = logoPath?.takeIf { it.isNotBlank() } ?: return null

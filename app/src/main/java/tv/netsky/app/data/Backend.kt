@@ -111,29 +111,43 @@ class AuthHolder {
         tvhHost = hostOf(baseUrl)
         tvhUser = username.ifBlank { null }
         tvhPassword = password
-        tvhHeader = if (username.isNotBlank()) BasicAuth.header(username, password) else null
+        // TVHeadend's usual login is Digest. A Basic header sent up front is often answered with HTTP 400.
+        tvhHeader = null
     }
 }
 
 class VaultStore(context: Context) {
     private val file = File(context.noBackupFilesDir, "vault.bin")
+    private val copy = File(context.noBackupFilesDir, "vault.copy")
 
     fun read(): ServerVault {
-        if (!file.exists() || file.length() < 16) return ServerVault()
+        if (file.exists() && file.length() >= 16) {
+            try {
+                return VaultCodec.decode(decrypt(file.readBytes()).decodeToString())
+            } catch (_: Exception) {
+                // The keystore key can change. Fall through to the copy.
+            }
+        }
+        if (!copy.exists()) return ServerVault()
         return try {
-            VaultCodec.decode(decrypt(file.readBytes()).decodeToString())
+            VaultCodec.decode(copy.readText())
         } catch (_: Exception) {
             ServerVault()
         }
     }
 
     fun write(vault: ServerVault) {
+        val plain = VaultCodec.encode(vault).encodeToByteArray()
+        file.parentFile?.mkdirs()
         try {
-            val plain = VaultCodec.encode(vault).encodeToByteArray()
-            file.parentFile?.mkdirs()
             file.writeBytes(encrypt(plain))
         } catch (_: Exception) {
-            // A television without a working keystore keeps the session in memory only.
+            // Some televisions have no working keystore. The copy keeps the sign-in.
+        }
+        try {
+            copy.writeBytes(plain)
+        } catch (_: Exception) {
+            // The session still lives in memory for this launch.
         }
     }
 
@@ -276,15 +290,30 @@ class Backend(
 ) {
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
     private val probe = http.newBuilder()
-        .connectTimeout(400, TimeUnit.MILLISECONDS)
-        .readTimeout(400, TimeUnit.MILLISECONDS)
-        .callTimeout(800, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_200, TimeUnit.MILLISECONDS)
+        .readTimeout(1_200, TimeUnit.MILLISECONDS)
+        .callTimeout(2_500, TimeUnit.MILLISECONDS)
         .build()
+
+    fun remembered(): List<DiscoveredServer> {
+        val vault = session.vault.value
+        val saved = mutableListOf<DiscoveredServer>()
+        vault.jellyfin?.let { server ->
+            saved += DiscoveredServer(ServerKind.JELLYFIN, server.serverId.ifBlank { server.baseUrl }, server.serverName, server.baseUrl, null, false)
+        }
+        vault.tvheadend?.let { server ->
+            saved += DiscoveredServer(ServerKind.TVHEADEND, "tvh:${server.baseUrl}", server.serverName, server.baseUrl, null, true)
+        }
+        return saved
+    }
 
     suspend fun discover(onProgress: (String) -> Unit): List<DiscoveredServer> = withContext(Dispatchers.IO) {
         val found = linkedMapOf<String, DiscoveredServer>()
-        onProgress("asking who is JellyfinServer")
-        discoverJellyfin().forEach { found[it.id] = it }
+        remembered().forEach { found[it.id] = it }
+        onProgress(if (found.isEmpty()) "asking who is JellyfinServer" else "checking the servers from last time")
+        session.vault.value.jellyfin?.baseUrl?.let { base -> probeJellyfin(base, http)?.let { found[it.id] = it } }
+        session.vault.value.tvheadend?.baseUrl?.let { base -> probeTvHeadend(base, http)?.let { found[it.id] = it } }
+        discoverJellyfin().forEach { found.putIfAbsent(it.id, it) }
         val config = settings.settings.value.discovery
         if (config.probeTvHeadend || config.probeJellyfinHttp) {
             val hosts = localHosts()
@@ -626,9 +655,23 @@ class Backend(
 
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
-        val headers = tvhHeaders(stored.username, stored.password)
-        val channels = TvHeadendParsing.parseChannels(get(TvHeadendUrls.channels(stored.baseUrl), headers))
-        val events = TvHeadendParsing.parseEvents(get(TvHeadendUrls.events(stored.baseUrl, 2000), headers))
+        val channelRaw = tryGet(TvHeadendUrls.channels(stored.baseUrl))
+        val eventRaw = tryGet(TvHeadendUrls.events(stored.baseUrl, 500))
+            ?: tryGet(TvHeadendUrls.events(stored.baseUrl, 100))
+        val exported = if (channelRaw == null || eventRaw == null) tryGet(TvHeadendUrls.xmltv(stored.baseUrl)) else null
+        val exportedGuide = exported?.takeIf { it.trimStart().startsWith("<") }?.let { runCatching { Xmltv.parse(it) }.getOrNull() }
+        val channels = when {
+            channelRaw != null -> TvHeadendParsing.parseChannels(channelRaw)
+            exportedGuide != null -> exportedGuide.channels
+            else -> throw FriendlyException(
+                "TVHeadend answered HTTP 400 for the channel list. The user may not be allowed to view channels, or this server rejected /api/channel/grid.",
+            )
+        }
+        val events = when {
+            eventRaw != null -> TvHeadendParsing.parseEvents(eventRaw)
+            exportedGuide != null -> exportedGuide.airings
+            else -> emptyList()
+        }
         val xml = loadXmltv()
         val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
         val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xml?.airings.orEmpty())
@@ -717,12 +760,14 @@ class Backend(
 
     fun livePlay(channelId: String, name: String, programme: String?): PlaybackSpec {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
-        val url = TvHeadendUrls.stream(stored.baseUrl, channelId, settings.settings.value.live.streamProfile)
+        val profile = settings.settings.value.live.streamProfile.trim()
+            .takeUnless { it.isEmpty() || it.equals("pass", ignoreCase = true) }
+        val url = TvHeadendUrls.stream(stored.baseUrl, channelId, profile)
         return PlaybackSpec(
             title = name,
             subtitle = programme,
             url = url,
-            headers = tvhHeaders(stored.username, stored.password),
+            headers = emptyMap(),
             startMs = 0,
             kind = PlayKind.LIVE,
             channelId = channelId,
@@ -818,27 +863,34 @@ class Backend(
         return hosts.toList()
     }
 
-    private fun probeJellyfin(base: String): DiscoveredServer? {
+    private fun probeJellyfin(base: String, client: OkHttpClient = probe): DiscoveredServer? {
         return try {
-            val info = JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base), client = probe)) ?: return null
+            val info = JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base), client = client)) ?: return null
             DiscoveredServer(ServerKind.JELLYFIN, info.id.ifBlank { base }, info.name, base, info.version, true)
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun probeTvHeadend(base: String): DiscoveredServer? {
+    private fun probeTvHeadend(base: String, client: OkHttpClient = probe): DiscoveredServer? {
         return try {
-            val code = probeCode(TvHeadendUrls.serverInfo(base), emptyMap(), probe)
-            if (code == 401) {
+            val code = probeCode(TvHeadendUrls.serverInfo(base), emptyMap(), client)
+            if (code == 401 || code == 400) {
                 return DiscoveredServer(ServerKind.TVHEADEND, "tvh:$base", "TVHeadend", base, null, true)
             }
             if (code !in 200..299) return null
-            val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base), client = probe), base) ?: return null
+            val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base), client = client), base) ?: return null
             TvHeadendParsing.discovered(info, base, false)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun tryGet(url: String): String? = try {
+        get(url)
+    } catch (error: FriendlyException) {
+        val message = error.message.orEmpty()
+        if (message.contains("400") || message.contains("404") || message.contains("403")) null else throw error
     }
 
     private fun jellyfinHeaders(token: String?): Map<String, String> =
@@ -870,7 +922,7 @@ class Backend(
             client.newCall(seed.build()).execute().use { response ->
                 val body = response.body.string()
                 Log.i("NetSky", LogRedactor.redact("${response.request.method} ${response.request.url} -> ${response.code}"))
-                if (!response.isSuccessful) throw FriendlyException(httpMessage(response.code))
+                if (!response.isSuccessful) throw FriendlyException(httpMessage(response.code, response.request.url.encodedPath))
                 return body
             }
         } catch (error: FriendlyException) {
@@ -905,10 +957,14 @@ class Backend(
         }
     }
 
-    private fun httpMessage(code: Int): String = when (code) {
-        401 -> "The username or password was not accepted."
-        403 -> "This account is not allowed to see that."
-        else -> "The server answered HTTP $code."
+    private fun httpMessage(code: Int, path: String = ""): String {
+        val where = path.takeIf { it.isNotBlank() }?.let { " for $it" }.orEmpty()
+        return when (code) {
+            400 -> "The server answered HTTP 400$where. It rejected the request. On TVHeadend that is usually a guide call or a stream profile the server does not have."
+            401 -> "The username or password was not accepted$where."
+            403 -> "This account is not allowed to see that$where."
+            else -> "The server answered HTTP $code$where."
+        }
     }
 }
 

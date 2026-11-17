@@ -322,6 +322,23 @@ class CoreLogicTest {
             includeSurprise = false,
         )))
         assertTrue(quiet.isEmpty())
+        val festive = RetroPlanner.build(
+            input.copy(
+                itemsByLibrary = mapOf(
+                    "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),
+                ),
+                options = RetroOptions(
+                    groupByLibrary = false,
+                    groupByGenre = false,
+                    groupByDecade = false,
+                    seriesMarathons = false,
+                    includeShorts = false,
+                    includeEpics = false,
+                    includeSurprise = false,
+                ),
+            ),
+        )
+        assertEquals(listOf("CHRISTMAS"), festive.map { it.name })
     }
 
     @Test
