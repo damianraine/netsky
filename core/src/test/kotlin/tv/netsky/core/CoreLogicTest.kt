@@ -254,7 +254,7 @@ class CoreLogicTest {
         val channels = TvHeadendParsing.parseChannels(
             """
             {"entries":[
-              {"uuid":"c1","name":"Harbor One","number":1,"enabled":true,"icon_public_url":"imagecache/1"},
+              {"uuid":"c1","name":"Harbor One","number":1,"enabled":true,"icon_public_url":"imagecache/1","tags":["ent","sport"]},
               {"uuid":"c2","name":"City","number":"12.1","enabled":true},
               {"uuid":"c3","name":"Off","number":3,"enabled":false}
             ]}
@@ -264,6 +264,9 @@ class CoreLogicTest {
         assertEquals("1", channels[0].numberLabel)
         assertEquals(1.0, channels[0].sortNumber)
         assertEquals("12.1", channels[1].numberLabel)
+        assertEquals(listOf("ent", "sport"), channels[0].bouquets)
+        val named = TvHeadendParsing.applyBouquetNames(channels, mapOf("ent" to "Entertainment"))
+        assertEquals(listOf("Entertainment", "sport"), named[0].bouquets)
         val events = TvHeadendParsing.parseEvents(
             """
             {"entries":[

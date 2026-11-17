@@ -38,7 +38,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
@@ -97,7 +99,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -451,7 +455,7 @@ private fun BrowseScreen(
                             Text(
                                 item.title,
                                 color = Mist,
-                                fontSize = 13.sp,
+                                fontSize = 11.sp,
                                 maxLines = 2,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                             )
@@ -593,7 +597,7 @@ private fun PosterRow(
         Text(
             if (title == "Christmas") "Christmas  ·  shows and films" else title,
             color = tone,
-            fontSize = 20.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clickable { onTitle() },
         )
@@ -643,7 +647,7 @@ private fun PosterRow(
                     Text(
                         caption,
                         color = Mist,
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                         maxLines = 2,
                     )
@@ -1271,19 +1275,86 @@ private fun LiveScreen(
         return
     }
     val now = System.currentTimeMillis() / 1000
+    val bouquets = snapshot.channels.flatMap { it.channel.bouquets }.distinct().sorted()
+    var bouquet by remember { mutableStateOf(container.playback.guideBouquet?.takeIf { it in bouquets }) }
+    val lanes = if (bouquet.isNullOrBlank()) snapshot.channels else snapshot.channels.filter { bouquet in it.channel.bouquets }
     val scroll = rememberScrollState()
+    val listState = rememberLazyListState()
     val span = (snapshot.windowEndEpochSec - snapshot.windowStartEpochSec).coerceAtLeast(1L)
     val hourWidth = 240.dp
     val timelineWidth = hourWidth * (span / 3600f)
-    val channelWidth = 156.dp
-    LaunchedEffect(snapshot.windowStartEpochSec, scroll.maxValue) {
-        if (scroll.maxValue <= 0) return@LaunchedEffect
-        val frac = ((now - snapshot.windowStartEpochSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-        val target = (scroll.maxValue * frac).toInt() - (scroll.viewportSize / 5)
+    val channelWidth = 168.dp
+    var jump by remember { mutableIntStateOf(0) }
+    var placed by remember(snapshot.windowStartEpochSec, jump) { mutableStateOf(false) }
+    LaunchedEffect(snapshot) { container.playback.liveGuide = snapshot }
+    LaunchedEffect(snapshot.windowStartEpochSec, jump) {
+        while (isActive && scroll.maxValue <= 0) delay(16)
+        if (!isActive || scroll.maxValue <= 0) return@LaunchedEffect
+        val saved = container.playback.guideEpochSec
+        val focus = saved ?: now
+        val frac = ((focus - snapshot.windowStartEpochSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val lead = if (saved == null) scroll.viewportSize / 5 else 0
+        val target = (scroll.maxValue * frac).toInt() - lead
         scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
+        placed = true
+    }
+    LaunchedEffect(scroll, snapshot.windowStartEpochSec) {
+        snapshotFlow { placed to (scroll.value to scroll.maxValue) }.collect { (ready, pair) ->
+            val (value, max) = pair
+            if (!ready || max <= 0) return@collect
+            val frac = value.toFloat() / max.toFloat()
+            container.playback.guideEpochSec = snapshot.windowStartEpochSec + (span * frac).toLong()
+        }
+    }
+    var lined by remember { mutableStateOf(false) }
+    LaunchedEffect(lanes) {
+        if (lined) return@LaunchedEffect
+        val id = container.playback.guideChannelId
+        val index = if (id == null) -1 else lanes.indexOfFirst { it.channel.id == id }
+        if (index > 0) listState.scrollToItem(index)
+        lined = true
+    }
+    fun tune(lane: tv.netsky.core.model.GuideChannel, airing: tv.netsky.core.model.Airing?) {
+        if (preview) return
+        container.playback.guideChannelId = lane.channel.id
+        container.playback.guideBouquet = bouquet
+        container.playback.liveGuide = snapshot
+        container.playback.liveStops = lanes.map { entry ->
+            ZapStop(entry.channel.id, entry.channel.name, entry.nowAndNext(now).now?.title)
+        }
+        playAndOpen(
+            container,
+            navigator,
+            container.backend.livePlay(
+                lane.channel.id,
+                lane.channel.name,
+                airing?.title,
+                airing?.startEpochSec,
+                airing?.endEpochSec,
+            ),
+        )
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NavChip("All", selected = bouquet == null) {
+                bouquet = null
+                container.playback.guideBouquet = null
+            }
+            bouquets.forEach { name ->
+                NavChip(name, selected = name == bouquet) {
+                    bouquet = name
+                    container.playback.guideBouquet = name
+                }
+            }
+            NavChip("Now", selected = false) {
+                container.playback.guideEpochSec = now
+                jump += 1
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.width(channelWidth).padding(start = 8.dp)) {
                 Text(snapshot.serverName, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1)
                 if (snapshot.preview) Text("sample", color = Gold, fontSize = 11.sp)
@@ -1292,18 +1363,25 @@ private fun LiveScreen(
                 GuideRuler(snapshot.windowStartEpochSec, snapshot.windowEndEpochSec, timelineWidth, hourWidth, now)
             }
         }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(snapshot.channels, key = { it.channel.id }) { lane ->
+        if (lanes.isEmpty()) {
+            StatusLine("No channels in this bouquet")
+        }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(lanes, key = { it.channel.id }) { lane ->
                 val onNow = lane.nowAndNext(now).now
                 Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        Modifier.width(channelWidth).fillMaxHeight().background(Color(0xFF0A1626), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp),
-                        verticalArrangement = Arrangement.Center,
+                    FocusCard(
+                        onClick = { tune(lane, onNow) },
+                        onFocus = { container.playback.guideChannelId = lane.channel.id },
+                        modifier = Modifier.width(channelWidth).fillMaxHeight(),
+                        shape = RoundedCornerShape(8.dp),
                     ) {
-                        if (settings.live.showChannelNumbers) {
-                            Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
+                            if (settings.live.showChannelNumbers && lane.channel.numberLabel.isNotBlank()) {
+                                Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            }
+                            Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2, fontSize = 14.sp)
                         }
-                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2, fontSize = 14.sp)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(scroll)) {
                         Box(Modifier.width(timelineWidth).fillMaxHeight()) {
@@ -1315,24 +1393,8 @@ private fun LiveScreen(
                                 val width = (timelineWidth * ((rightSec - leftSec).toFloat() / span.toFloat())).coerceAtLeast(72.dp)
                                 val current = now in airing.startEpochSec until airing.endEpochSec
                                 FocusCard(
-                                    onClick = {
-                                        if (preview) return@FocusCard
-                                        container.playback.liveStops = snapshot.channels.map { entry ->
-                                            val showing = entry.nowAndNext(now).now
-                                            ZapStop(entry.channel.id, entry.channel.name, showing?.title)
-                                        }
-                                        playAndOpen(
-                                            container,
-                                            navigator,
-                                            container.backend.livePlay(
-                                                lane.channel.id,
-                                                lane.channel.name,
-                                                airing.title,
-                                                airing.startEpochSec,
-                                                airing.endEpochSec,
-                                            ),
-                                        )
-                                    },
+                                    onClick = { tune(lane, airing) },
+                                    onFocus = { container.playback.guideChannelId = lane.channel.id },
                                     modifier = Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
@@ -1349,7 +1411,19 @@ private fun LiveScreen(
                                 }
                             }
                             if (lane.airings.isEmpty()) {
-                                Text(onNow?.title ?: "No guide", color = Dim, modifier = Modifier.padding(12.dp), maxLines = 1)
+                                val leftSec = (now - snapshot.windowStartEpochSec).coerceIn(0L, span)
+                                val left = timelineWidth * (leftSec.toFloat() / span.toFloat())
+                                FocusCard(
+                                    onClick = { tune(lane, null) },
+                                    onFocus = { container.playback.guideChannelId = lane.channel.id },
+                                    modifier = Modifier.offset(x = left).width(220.dp).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
+                                        Text("No guide", color = Dim, fontSize = 11.sp)
+                                        Text(lane.channel.name, color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
+                                    }
+                                }
                             }
                             val nowFrac = ((now - snapshot.windowStartEpochSec).toFloat() / span.toFloat()).coerceIn(0f, 1f)
                             Box(
@@ -1677,6 +1751,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var subsOpen by remember(spec.url) { mutableStateOf(false) }
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
     var chaptersOpen by remember(spec.url) { mutableStateOf(false) }
+    var infoOpen by remember(spec.url) { mutableStateOf(false) }
+    var guideOpen by remember(spec.url) { mutableStateOf(false) }
+    var infoAiringId by remember(spec.url) { mutableStateOf<String?>(null) }
     var speed by remember(spec.url) { mutableStateOf(1f) }
     var chrome by remember(spec.url) { mutableStateOf(false) }
     var chromeTick by remember(spec.url) { mutableStateOf(0) }
@@ -1695,7 +1772,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val skip = segments.firstOrNull { position in it.startMs until it.endMs }
-    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen
+    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen
     val credits = skip?.type?.contains("credit", ignoreCase = true) == true || skip?.type?.contains("outro", ignoreCase = true) == true
     val nearEnd = spec.upNext != null && (spec.runtimeMs ?: 0L) > 0L && position >= (spec.runtimeMs ?: 0L) - 20_000
     val showNext = spec.upNext != null && !nextHold && (ended || credits || nearEnd)
@@ -1704,6 +1781,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         subsOpen = false
         speedOpen = false
         chaptersOpen = false
+        infoOpen = false
+        guideOpen = false
     }
     fun poke() {
         chrome = true
@@ -1799,10 +1878,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         if (event.action != android.view.KeyEvent.ACTION_DOWN || playbackError != null) return@rememberUpdatedState false
         val showing = chrome || picking
         when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_INFO -> {
+                closePickers()
+                infoOpen = true
+                poke()
+                true
+            }
             android.view.KeyEvent.KEYCODE_DPAD_UP,
             android.view.KeyEvent.KEYCODE_DPAD_DOWN,
             android.view.KeyEvent.KEYCODE_MENU,
-            android.view.KeyEvent.KEYCODE_INFO,
             -> {
                 if (!showing) {
                     poke()
@@ -2030,7 +2114,40 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                if (infoOpen) {
+                    ProgrammeInfo(container, spec, infoAiringId) { infoAiringId = it }
+                }
+                if (guideOpen && spec.kind == tv.netsky.core.model.PlayKind.LIVE) {
+                    MiniGuide(container, spec.channelId) { lane, airing ->
+                        container.playback.guideChannelId = lane.channel.id
+                        container.playback.play(
+                            container.backend.livePlay(
+                                lane.channel.id,
+                                lane.channel.name,
+                                airing?.title,
+                                airing?.startEpochSec,
+                                airing?.endEpochSec,
+                            ),
+                        )
+                        guideOpen = false
+                        poke()
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PlayerDisc(Icons.Filled.Info, "Info") {
+                        val open = !infoOpen
+                        closePickers()
+                        infoOpen = open
+                        poke()
+                    }
+                    if (spec.kind == tv.netsky.core.model.PlayKind.LIVE) {
+                        PlayerDisc(Icons.Filled.CalendarMonth, "Guide") {
+                            val open = !guideOpen
+                            closePickers()
+                            guideOpen = open
+                            poke()
+                        }
+                    }
                     PlayerDisc(Icons.Filled.Settings, "Options") {
                         val open = !speedOpen
                         closePickers(); speedOpen = open; poke()
@@ -2202,8 +2319,8 @@ fun TitlePlate(title: String, seed: Int, modifier: Modifier) {
             title,
             color = Mist,
             fontWeight = FontWeight.Black,
-            fontSize = 18.sp,
-            modifier = Modifier.padding(10.dp),
+            fontSize = 14.sp,
+            modifier = Modifier.padding(8.dp),
             maxLines = 3,
         )
     }
@@ -2213,6 +2330,107 @@ fun TitlePlate(title: String, seed: Int, modifier: Modifier) {
 private fun StatusLine(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(text, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
+    }
+}
+
+@Composable
+private fun ProgrammeInfo(
+    container: AppContainer,
+    spec: tv.netsky.app.data.PlaybackSpec,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+) {
+    val guide = container.playback.liveGuide
+    val lane = guide?.channels?.firstOrNull { it.channel.id == spec.channelId }
+    val airings = lane?.airings.orEmpty()
+    val now = System.currentTimeMillis() / 1000
+    val selected = airings.firstOrNull { it.id == selectedId }
+        ?: airings.firstOrNull { now in it.startEpochSec until it.endEpochSec }
+        ?: airings.firstOrNull { it.startEpochSec == spec.liveStartSec }
+        ?: airings.firstOrNull()
+    val index = if (selected == null) -1 else airings.indexOf(selected)
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp).background(Color(0xCC06101C), RoundedCornerShape(12.dp)).padding(14.dp),
+    ) {
+        Text(lane?.channel?.name ?: spec.title, color = Sky, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text(selected?.title ?: spec.subtitle ?: "No guide", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 2)
+        selected?.let { Text(guideSpan(it.startEpochSec, it.endEpochSec), color = Gold, fontSize = 13.sp, fontFamily = FontFamily.Monospace) }
+        selected?.subtitle?.let { Text(it, color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp, maxLines = 1) }
+        val body = selected?.description?.takeIf { it.isNotBlank() }
+            ?: if (spec.kind == tv.netsky.core.model.PlayKind.LIVE && selected == null) "No listing for this channel." else null
+        if (!body.isNullOrBlank()) Text(body, color = Mist, fontSize = 14.sp, maxLines = 4, modifier = Modifier.padding(top = 4.dp))
+        selected?.genre?.let { Text(it, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)) }
+        if (index >= 0 && airings.size > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                if (index > 0) ActionButton("Earlier") { onSelect(airings[index - 1].id) }
+                if (index < airings.lastIndex) ActionButton("Later") { onSelect(airings[index + 1].id) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniGuide(
+    container: AppContainer,
+    currentChannelId: String?,
+    onTune: (tv.netsky.core.model.GuideChannel, tv.netsky.core.model.Airing?) -> Unit,
+) {
+    val guide = container.playback.liveGuide
+    if (guide == null) {
+        Text("The guide has not loaded yet.", color = Mist, modifier = Modifier.padding(bottom = 8.dp))
+        return
+    }
+    val bouquet = container.playback.guideBouquet
+    val lanes = if (bouquet.isNullOrBlank()) guide.channels else guide.channels.filter { bouquet in it.channel.bouquets }
+    val now = System.currentTimeMillis() / 1000
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentChannelId, lanes.size) {
+        val index = lanes.indexOfFirst { it.channel.id == currentChannelId }
+        if (index > 0) listState.scrollToItem((index - 1).coerceAtLeast(0))
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().height(250.dp).padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(lanes, key = { it.channel.id }) { lane ->
+            val pair = lane.nowAndNext(now)
+            val here = lane.channel.id == currentChannelId
+            FocusCard(
+                onClick = { onTune(lane, pair.now) },
+                modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        lane.channel.name,
+                        color = if (here) Gold else Mist,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 2,
+                        modifier = Modifier.width(150.dp),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        val current = pair.now
+                        Text(
+                            if (current == null) "No guide" else "${guideTime.format(java.util.Date(current.startEpochSec * 1000))}  ${current.title}",
+                            color = Mist,
+                            maxLines = 1,
+                            fontSize = 13.sp,
+                        )
+                        val following = pair.next
+                        if (following != null) {
+                            Text(
+                                "${guideTime.format(java.util.Date(following.startEpochSec * 1000))}  ${following.title}",
+                                color = Dim,
+                                maxLines = 1,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

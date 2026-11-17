@@ -99,6 +99,7 @@ object TvHeadendParsing {
                 sortNumber = sort,
                 name = name,
                 logoPath = usableChannelIcon(dto?.icon_public_url, dto?.icon),
+                bouquets = tagIds(obj),
             )
         }
     }
@@ -131,6 +132,7 @@ object TvHeadendParsing {
                     val title = info.substringAfterLast(",", "Channel").trim().ifBlank { "Channel" }
                     val number = Regex("""tvg-chno="([^"]+)"""").find(info)?.groupValues?.getOrNull(1)
                     val logo = Regex("""tvg-logo="([^"]+)"""").find(info)?.groupValues?.getOrNull(1)
+                    val group = Regex("""group-title="([^"]+)"""").find(info)?.groupValues?.getOrNull(1)
                     val id = trimmed.substringBefore("?").trimEnd('/').substringAfterLast('/').ifBlank { "ch${channels.size}" }
                     val sort = number?.toDoubleOrNull() ?: (channels.size + 1).toDouble()
                     channels += LiveChannel(
@@ -139,6 +141,7 @@ object TvHeadendParsing {
                         sortNumber = sort,
                         name = title,
                         logoPath = logo,
+                        bouquets = listOfNotNull(group?.takeIf { it.isNotBlank() }),
                     )
                     info = null
                 }
@@ -148,6 +151,29 @@ object TvHeadendParsing {
     }
 
     fun parseEvents(raw: String): List<Airing> = eventsFrom(entries(raw))
+
+    fun tagNames(nodes: List<JsonElement>): Map<String, String> {
+        return nodes.mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val id = primitiveText(obj["uuid"]) ?: primitiveText(obj["key"]) ?: return@mapNotNull null
+            val name = primitiveText(obj["name"]) ?: primitiveText(obj["val"]) ?: return@mapNotNull null
+            if (name.isBlank()) return@mapNotNull null
+            val enabled = primitiveText(obj["enabled"])
+            if (enabled.equals("false", ignoreCase = true)) return@mapNotNull null
+            id to name.trim()
+        }.toMap()
+    }
+
+    fun applyBouquetNames(channels: List<LiveChannel>, names: Map<String, String>): List<LiveChannel> {
+        if (names.isEmpty()) return channels
+        return channels.map { channel ->
+            channel.copy(
+                bouquets = channel.bouquets.mapNotNull { token ->
+                    names[token] ?: token.takeUnless { it.length >= 32 && !it.contains(' ') }
+                }.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            )
+        }
+    }
 
     fun eventsFrom(nodes: List<JsonElement>): List<Airing> {
         return nodes.mapNotNull { node ->
@@ -232,6 +258,11 @@ object TvHeadendUrls {
         }.orEmpty()
         return "$root/stream/channel/$id$profileQuery"
     }
+}
+
+internal fun tagIds(obj: JsonObject?): List<String> {
+    val tags = obj?.get("tags") as? JsonArray ?: return emptyList()
+    return tags.mapNotNull { primitiveText(it)?.takeIf { id -> id.isNotBlank() } }.distinct()
 }
 
 internal fun usableChannelIcon(iconPublic: String?, icon: String?): String? {

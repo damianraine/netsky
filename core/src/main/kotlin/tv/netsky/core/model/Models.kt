@@ -112,6 +112,8 @@ data class LiveChannel(
     val sortNumber: Double,
     val name: String,
     val logoPath: String? = null,
+    /** Bouquet names from TVHeadend channel tags. */
+    val bouquets: List<String> = emptyList(),
 )
 
 @Serializable

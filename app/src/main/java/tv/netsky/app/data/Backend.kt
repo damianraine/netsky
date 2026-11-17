@@ -293,6 +293,11 @@ class PlaybackPad {
     private val state = MutableStateFlow<PlaybackSpec?>(null)
     val current: StateFlow<PlaybackSpec?> = state.asStateFlow()
     var liveStops: List<ZapStop> = emptyList()
+    /** Guide position to restore after leaving a channel. */
+    var guideChannelId: String? = null
+    var guideEpochSec: Long? = null
+    var guideBouquet: String? = null
+    var liveGuide: tv.netsky.core.model.GuideSnapshot? = null
     fun play(spec: PlaybackSpec) {
         state.value = spec
     }
@@ -305,6 +310,10 @@ class Backend(
     val auth: AuthHolder,
     val http: OkHttpClient,
 ) {
+    private companion object {
+        const val GUIDE_PAST_SEC = 24 * 3600L
+        const val GUIDE_AHEAD_SEC = 36 * 3600L
+    }
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
     private val probe = http.newBuilder()
         .connectTimeout(1_200, TimeUnit.MILLISECONDS)
@@ -749,7 +758,7 @@ class Backend(
 
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
-        val channels = loadTvhChannels(stored.baseUrl)
+        val channels = TvHeadendParsing.applyBouquetNames(loadTvhChannels(stored.baseUrl), loadTvhTags(stored.baseUrl))
         val events = loadTvhEvents(stored.baseUrl)
         val xml = loadXmltv()
         val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
@@ -760,8 +769,8 @@ class Backend(
             channels = mergedChannels,
             airings = mergedEvents,
             sort = settings.settings.value.live.sort,
-            windowStartSec = now - 3 * 3600,
-            windowEndSec = now + 36 * 3600,
+            windowStartSec = now - GUIDE_PAST_SEC,
+            windowEndSec = now + GUIDE_AHEAD_SEC,
             preview = false,
         )
     }
@@ -986,6 +995,10 @@ class Backend(
         }
     }
 
+    private fun loadTvhTags(base: String): Map<String, String> = runCatching {
+        TvHeadendParsing.tagNames(pageEntries(base, "/api/channeltag/grid"))
+    }.getOrDefault(emptyMap())
+
     private fun loadTvhChannels(base: String): List<LiveChannel> {
         val root = base.trimEnd('/')
         val failures = mutableListOf<String>()
@@ -1019,8 +1032,8 @@ class Backend(
 
     private fun loadTvhEvents(base: String): List<Airing> {
         val now = System.currentTimeMillis() / 1000
-        val from = now - 3 * 3600
-        val until = now + 36 * 3600
+        val from = now - GUIDE_PAST_SEC
+        val until = now + GUIDE_AHEAD_SEC
         val filter = tv.netsky.core.net.FormEncoding.encode(
             """[{"field":"stop","type":"numeric","value":"$from","comparison":"gt"},{"field":"start","type":"numeric","value":"$until","comparison":"lt"}]""",
         )
