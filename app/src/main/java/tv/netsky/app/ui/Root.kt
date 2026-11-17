@@ -43,6 +43,7 @@ import tv.netsky.app.data.explain
 
 sealed interface Route {
     data object Boot : Route
+    data object Arrival : Route
     data object Setup : Route
     data class Home(val section: Section) : Route
     data class Detail(val itemId: String) : Route
@@ -103,6 +104,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
     Box(Modifier.fillMaxSize()) {
         when (val route = navigator.route) {
             Route.Boot -> BootScreen(container, navigator)
+            Route.Arrival -> ArrivalScreen(container, navigator)
             Route.Setup -> SetupScreen(container, navigator)
             is Route.Home -> HomeScreen(container, navigator, route.section)
             is Route.Detail -> DetailScreen(container, navigator, route.itemId)

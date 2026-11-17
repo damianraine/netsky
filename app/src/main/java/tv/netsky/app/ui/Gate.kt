@@ -7,6 +7,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,9 +51,9 @@ fun BootScreen(container: AppContainer, navigator: Navigator) {
         val vault = container.session.vault.value
         delay(700)
         when {
-            vault.preview -> navigator.replace(Route.Home(Section.HOME))
             vault.jellyfin?.accessToken != null || vault.tvheadend != null -> navigator.replace(Route.Home(Section.HOME))
-            else -> navigator.replace(Route.Setup)
+            vault.offline || vault.preview -> navigator.replace(Route.Home(Section.HOME))
+            else -> navigator.replace(Route.Arrival)
         }
     }
     Column(
@@ -62,6 +63,37 @@ fun BootScreen(container: AppContainer, navigator: Navigator) {
         Wordmark()
         Spacer(Modifier.height(18.dp))
         Text(line, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
+    }
+}
+
+@Composable
+fun ArrivalScreen(container: AppContainer, navigator: Navigator) {
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Ink)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(if (wide) 72.dp else 24.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Wordmark(if (wide) 64.sp else 42.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Online uses Jellyfin and TVHeadend. Offline plays what is already saved on this device.",
+            color = Dim,
+            fontSize = if (wide) 18.sp else 16.sp,
+            modifier = Modifier.fillMaxWidth(if (wide) 0.6f else 1f),
+        )
+        Spacer(Modifier.height(28.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Pill("Online") { navigator.replace(Route.Setup) }
+            Pill("Offline") {
+                container.session.update { it.copy(offline = true, preview = false) }
+                navigator.replace(Route.Home(Section.HOME))
+            }
+        }
     }
 }
 
@@ -126,68 +158,160 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LoginPane(
-                title = "Jellyfin",
-                detail = servers.firstOrNull { it.kind == ServerKind.JELLYFIN }?.name ?: "films and series",
-                signedIn = jellyIn,
-                signedInAs = vault.jellyfin?.let { "${it.username} at ${it.serverName}" },
-                choices = servers.filter { it.kind == ServerKind.JELLYFIN },
-                address = jellyUrl,
-                onAddress = { jellyUrl = it },
-                user = jellyUser,
-                onUser = { jellyUser = it },
-                password = jellyPassword,
-                onPassword = { jellyPassword = it },
-                remember = jellyRemember,
-                onRemember = { jellyRemember = !jellyRemember },
-                busy = jellyBusy,
-                error = jellyError,
-                onSubmit = {
-                    scope.launch {
-                        jellyBusy = true
-                        jellyError = null
-                        runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }
-                            .onFailure { jellyError = explain(it) }
-                        jellyBusy = false
-                    }
-                },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-            LoginPane(
-                title = "TVHeadend",
-                detail = servers.firstOrNull { it.kind == ServerKind.TVHEADEND }?.name ?: "live channels",
-                signedIn = tvhIn,
-                signedInAs = vault.tvheadend?.serverName,
-                choices = servers.filter { it.kind == ServerKind.TVHEADEND },
-                address = tvhUrl,
-                onAddress = { tvhUrl = it },
-                user = tvhUser,
-                onUser = { tvhUser = it },
-                password = tvhPassword,
-                onPassword = { tvhPassword = it },
-                remember = tvhRemember,
-                onRemember = { tvhRemember = !tvhRemember },
-                busy = tvhBusy,
-                error = tvhError,
-                onSubmit = {
-                    scope.launch {
-                        tvhBusy = true
-                        tvhError = null
-                        runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }
-                            .onFailure { tvhError = explain(it) }
-                        tvhBusy = false
-                    }
-                },
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
+        val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 800
+        if (wide) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ServerPanes(container, servers, jellyUrl, { jellyUrl = it }, jellyUser, { jellyUser = it }, jellyPassword, { jellyPassword = it }, jellyRemember, { jellyRemember = !jellyRemember }, jellyBusy, jellyError, { jellyBusy = true; jellyError = null; scope.launch { runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }.onFailure { jellyError = explain(it) }; jellyBusy = false } }, tvhUrl, { tvhUrl = it }, tvhUser, { tvhUser = it }, tvhPassword, { tvhPassword = it }, tvhRemember, { tvhRemember = !tvhRemember }, tvhBusy, tvhError, { tvhBusy = true; tvhError = null; scope.launch { runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }.onFailure { tvhError = explain(it) }; tvhBusy = false } })
+            }
+        } else {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ServerPanesStacked(container, servers, jellyUrl, { jellyUrl = it }, jellyUser, { jellyUser = it }, jellyPassword, { jellyPassword = it }, jellyRemember, { jellyRemember = !jellyRemember }, jellyBusy, jellyError, { jellyBusy = true; jellyError = null; scope.launch { runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }.onFailure { jellyError = explain(it) }; jellyBusy = false } }, tvhUrl, { tvhUrl = it }, tvhUser, { tvhUser = it }, tvhPassword, { tvhPassword = it }, tvhRemember, { tvhRemember = !tvhRemember }, tvhBusy, tvhError, { tvhBusy = true; tvhError = null; scope.launch { runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }.onFailure { tvhError = explain(it) }; tvhBusy = false } })
+            }
         }
         Spacer(Modifier.height(8.dp))
         Pill("just show me the interface") {
-            container.session.update { it.copy(preview = true) }
+            container.session.update { it.copy(preview = true, offline = false) }
             navigator.replace(Route.Home(Section.HOME))
         }
     }
+}
+
+@Composable
+private fun RowScope.ServerPanes(
+    container: AppContainer,
+    servers: List<DiscoveredServer>,
+    jellyUrl: String,
+    onJellyUrl: (String) -> Unit,
+    jellyUser: String,
+    onJellyUser: (String) -> Unit,
+    jellyPassword: String,
+    onJellyPassword: (String) -> Unit,
+    jellyRemember: Boolean,
+    onJellyRemember: () -> Unit,
+    jellyBusy: Boolean,
+    jellyError: String?,
+    onJelly: () -> Unit,
+    tvhUrl: String,
+    onTvhUrl: (String) -> Unit,
+    tvhUser: String,
+    onTvhUser: (String) -> Unit,
+    tvhPassword: String,
+    onTvhPassword: (String) -> Unit,
+    tvhRemember: Boolean,
+    onTvhRemember: () -> Unit,
+    tvhBusy: Boolean,
+    tvhError: String?,
+    onTvh: () -> Unit,
+) {
+    val vault by container.session.vault.collectAsStateWithLifecycle()
+    val jellyIn = !vault.jellyfin?.accessToken.isNullOrBlank()
+    val paneMod = Modifier.weight(1f).fillMaxHeight()
+    LoginPane(
+        title = "Jellyfin",
+        detail = servers.firstOrNull { it.kind == ServerKind.JELLYFIN }?.name ?: "films and series",
+        signedIn = jellyIn,
+        signedInAs = vault.jellyfin?.let { "${it.username} at ${it.serverName}" },
+        choices = servers.filter { it.kind == ServerKind.JELLYFIN },
+        address = jellyUrl,
+        onAddress = onJellyUrl,
+        user = jellyUser,
+        onUser = onJellyUser,
+        password = jellyPassword,
+        onPassword = onJellyPassword,
+        remember = jellyRemember,
+        onRemember = onJellyRemember,
+        busy = jellyBusy,
+        error = jellyError,
+        onSubmit = onJelly,
+        modifier = paneMod,
+    )
+    LoginPane(
+        title = "TVHeadend",
+        detail = servers.firstOrNull { it.kind == ServerKind.TVHEADEND }?.name ?: "live channels",
+        signedIn = vault.tvheadend != null,
+        signedInAs = vault.tvheadend?.serverName,
+        choices = servers.filter { it.kind == ServerKind.TVHEADEND },
+        address = tvhUrl,
+        onAddress = onTvhUrl,
+        user = tvhUser,
+        onUser = onTvhUser,
+        password = tvhPassword,
+        onPassword = onTvhPassword,
+        remember = tvhRemember,
+        onRemember = onTvhRemember,
+        busy = tvhBusy,
+        error = tvhError,
+        onSubmit = onTvh,
+        modifier = paneMod,
+    )
+}
+
+@Composable
+private fun ServerPanesStacked(
+    container: AppContainer,
+    servers: List<DiscoveredServer>,
+    jellyUrl: String,
+    onJellyUrl: (String) -> Unit,
+    jellyUser: String,
+    onJellyUser: (String) -> Unit,
+    jellyPassword: String,
+    onJellyPassword: (String) -> Unit,
+    jellyRemember: Boolean,
+    onJellyRemember: () -> Unit,
+    jellyBusy: Boolean,
+    jellyError: String?,
+    onJelly: () -> Unit,
+    tvhUrl: String,
+    onTvhUrl: (String) -> Unit,
+    tvhUser: String,
+    onTvhUser: (String) -> Unit,
+    tvhPassword: String,
+    onTvhPassword: (String) -> Unit,
+    tvhRemember: Boolean,
+    onTvhRemember: () -> Unit,
+    tvhBusy: Boolean,
+    tvhError: String?,
+    onTvh: () -> Unit,
+) {
+    val vault by container.session.vault.collectAsStateWithLifecycle()
+    LoginPane(
+        title = "Jellyfin",
+        detail = servers.firstOrNull { it.kind == ServerKind.JELLYFIN }?.name ?: "films and series",
+        signedIn = !vault.jellyfin?.accessToken.isNullOrBlank(),
+        signedInAs = vault.jellyfin?.let { "${it.username} at ${it.serverName}" },
+        choices = servers.filter { it.kind == ServerKind.JELLYFIN },
+        address = jellyUrl,
+        onAddress = onJellyUrl,
+        user = jellyUser,
+        onUser = onJellyUser,
+        password = jellyPassword,
+        onPassword = onJellyPassword,
+        remember = jellyRemember,
+        onRemember = onJellyRemember,
+        busy = jellyBusy,
+        error = jellyError,
+        onSubmit = onJelly,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    LoginPane(
+        title = "TVHeadend",
+        detail = servers.firstOrNull { it.kind == ServerKind.TVHEADEND }?.name ?: "live channels",
+        signedIn = vault.tvheadend != null,
+        signedInAs = vault.tvheadend?.serverName,
+        choices = servers.filter { it.kind == ServerKind.TVHEADEND },
+        address = tvhUrl,
+        onAddress = onTvhUrl,
+        user = tvhUser,
+        onUser = onTvhUser,
+        password = tvhPassword,
+        onPassword = onTvhPassword,
+        remember = tvhRemember,
+        onRemember = onTvhRemember,
+        busy = tvhBusy,
+        error = tvhError,
+        onSubmit = onTvh,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

@@ -209,6 +209,7 @@ data class ServerVault(
     val jellyfin: StoredJellyfin? = null,
     val tvheadend: StoredTvHeadend? = null,
     val preview: Boolean = false,
+    val offline: Boolean = false,
     val deviceId: String = "",
     val dismissedServerIds: List<String> = emptyList(),
 ) {
@@ -218,7 +219,7 @@ data class ServerVault(
     )
 
     override fun toString(): String =
-        "ServerVault(preview=$preview, jellyfin=$jellyfin, tvheadend=$tvheadend)"
+        "ServerVault(preview=$preview, offline=$offline, jellyfin=$jellyfin, tvheadend=$tvheadend)"
 }
 
 @Serializable
@@ -330,7 +331,7 @@ fun DiscoverySettings.safeTvhPort(): Int = tvheadendPort.takeIf { it in 1..65535
 
 fun DiscoverySettings.safeJellyfinPort(): Int = jellyfinPort.takeIf { it in 1..65535 } ?: 8096
 
-fun LiveSettings.safeWindowHours(): Int = windowHours.coerceIn(1, 12)
+fun LiveSettings.safeWindowHours(): Int = windowHours.coerceIn(1, 48)
 
 fun RetroSettings.safeOsdSeconds(): Int = osdSeconds.coerceIn(1, 30)
 

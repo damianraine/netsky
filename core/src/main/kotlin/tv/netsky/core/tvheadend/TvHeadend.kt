@@ -57,6 +57,11 @@ data class TvhServerInfo(
     val version: String,
 )
 
+data class TvhGridPage(
+    val entries: List<JsonElement>,
+    val total: Int,
+)
+
 object TvHeadendParsing {
     fun parseServerInfo(raw: String, fallbackName: String): TvhServerInfo? {
         val dto = try {
@@ -70,8 +75,10 @@ object TvHeadendParsing {
         )
     }
 
-    fun parseChannels(raw: String): List<LiveChannel> {
-        return entries(raw).mapNotNull { node ->
+    fun parseChannels(raw: String): List<LiveChannel> = channelsFrom(entries(raw))
+
+    fun channelsFrom(nodes: List<JsonElement>): List<LiveChannel> {
+        return nodes.mapNotNull { node ->
             val obj = node as? JsonObject
             val dto = try {
                 NetSkyJson.json.decodeFromJsonElement(TvhChannelDto.serializer(), node)
@@ -94,6 +101,21 @@ object TvHeadendParsing {
                 logoPath = usableChannelIcon(dto?.icon_public_url, dto?.icon),
             )
         }
+    }
+
+    fun parseGrid(raw: String): TvhGridPage {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return TvhGridPage(emptyList(), 0)
+        }
+        if (element is JsonArray) return TvhGridPage(element.toList(), element.size)
+        val obj = element as? JsonObject ?: return TvhGridPage(emptyList(), 0)
+        val list = (obj["entries"] as? JsonArray)?.toList().orEmpty()
+        val total = primitiveText(obj["totalCount"])?.toIntOrNull()
+            ?: primitiveText(obj["total"])?.toIntOrNull()
+            ?: list.size
+        return TvhGridPage(list, total)
     }
 
     /** TVHeadend's M3U export. Many servers answer this when the JSON grid returns HTTP 400. */
@@ -125,8 +147,10 @@ object TvHeadendParsing {
         return channels
     }
 
-    fun parseEvents(raw: String): List<Airing> {
-        return entries(raw).mapNotNull { node ->
+    fun parseEvents(raw: String): List<Airing> = eventsFrom(entries(raw))
+
+    fun eventsFrom(nodes: List<JsonElement>): List<Airing> {
+        return nodes.mapNotNull { node ->
             val dto = try {
                 NetSkyJson.json.decodeFromJsonElement(TvhEventDto.serializer(), node)
             } catch (_: Exception) {

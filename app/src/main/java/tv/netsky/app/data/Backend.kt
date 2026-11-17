@@ -45,6 +45,8 @@ import tv.netsky.core.jellyfin.JellyfinUrls
 import tv.netsky.core.jellyfin.PlaybackReportKind
 import tv.netsky.core.jellyfin.StreamRequest
 import tv.netsky.core.jellyfin.jellyfinItemTypes
+import kotlinx.serialization.json.JsonElement
+import tv.netsky.core.model.Airing
 import tv.netsky.core.model.CollectionKind
 import tv.netsky.core.model.DiscoveredServer
 import tv.netsky.core.model.GuideSnapshot
@@ -365,7 +367,7 @@ class Backend(
                 accessToken = login.accessToken,
                 remember = remember,
             )
-            session.update { it.copy(jellyfin = stored, preview = false) }
+            session.update { it.copy(jellyfin = stored, preview = false, offline = false) }
             stored
         }
 
@@ -407,7 +409,7 @@ class Backend(
                 val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base)), "TVHeadend")
                     ?: throw FriendlyException("TVHeadend at $base answered, but not in a way NetSky understands.")
                 val stored = StoredTvHeadend(base, info.name, name.ifBlank { null }, secret.ifBlank { null }, remember)
-                session.update { it.copy(tvheadend = stored) }
+                session.update { it.copy(tvheadend = stored, preview = false, offline = false) }
                 stored
             } catch (error: Exception) {
                 session.update { it }
@@ -739,19 +741,18 @@ class Backend(
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
         val channels = loadTvhChannels(stored.baseUrl)
-        val eventRaw = runCatching { tvhDocument(stored.baseUrl, "/api/epg/events/grid", "limit=300") }.getOrNull()
-        val events = eventRaw?.let { TvHeadendParsing.parseEvents(it) }.orEmpty()
+        val events = loadTvhEvents(stored.baseUrl)
         val xml = loadXmltv()
         val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
         val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xml?.airings.orEmpty())
         val now = System.currentTimeMillis() / 1000
-        val hours = settings.settings.value.live.safeWindowHours()
+        val hours = settings.settings.value.live.safeWindowHours().coerceAtLeast(24)
         LiveGuide.assemble(
             serverName = stored.serverName,
             channels = mergedChannels,
             airings = mergedEvents,
             sort = settings.settings.value.live.sort,
-            windowStartSec = now - 30 * 60,
+            windowStartSec = now - 60 * 60,
             windowEndSec = now + hours * 3600,
             preview = false,
         )
@@ -970,8 +971,13 @@ class Backend(
             failures += "$label: ${error.message}"
             null
         }
-        val grid = take("channel grid") { tvhDocument(base, "/api/channel/grid", "limit=500") }
-        TvHeadendParsing.parseChannels(grid.orEmpty()).takeIf { it.isNotEmpty() }?.let { return it }
+        val grid = try {
+            TvHeadendParsing.channelsFrom(pageEntries(base, "/api/channel/grid")).distinctBy { it.id }
+        } catch (error: FriendlyException) {
+            failures += "channel grid: ${error.message}"
+            emptyList()
+        }
+        if (grid.isNotEmpty()) return grid
         val listed = take("channel list") { tvhRead(Request.Builder().url("$root/api/channel/list").get()) }
         TvHeadendParsing.parseChannels(listed.orEmpty()).takeIf { it.isNotEmpty() }?.let { return it }
         val playlist = take("playlist") { tvhRead(Request.Builder().url("$root/playlist/channels").get()) }
@@ -987,12 +993,55 @@ class Backend(
         )
     }
 
-    private fun tvhDocument(base: String, path: String, form: String): String {
+    private fun loadTvhEvents(base: String): List<Airing> {
+        val now = System.currentTimeMillis() / 1000
+        val from = now - 60 * 60
+        val until = now + 36 * 3600
+        val filter = tv.netsky.core.net.FormEncoding.encode(
+            """[{"field":"stop","type":"numeric","value":"$from","comparison":"gt"},{"field":"start","type":"numeric","value":"$until","comparison":"lt"}]""",
+        )
+        val filtered = runCatching {
+            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid", "filter=$filter"))
+        }.getOrNull().orEmpty()
+        if (filtered.isNotEmpty()) return filtered.distinctBy { it.id }
+        return runCatching {
+            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid"))
+        }.getOrDefault(emptyList()).distinctBy { it.id }
+    }
+
+    /** Walks a TVHeadend grid until totalCount is in hand. The first bare page is only a slice. */
+    private fun pageEntries(base: String, path: String, extra: String = ""): List<JsonElement> {
+        val pageSize = 200
+        val all = mutableListOf<JsonElement>()
+        var start = 0
+        var guard = 0
+        while (guard < 80) {
+            guard++
+            val form = buildString {
+                append("start=$start&limit=$pageSize")
+                if (extra.isNotBlank()) append('&').append(extra)
+            }
+            val body = try {
+                tvhForm(base, path, form)
+            } catch (error: FriendlyException) {
+                if (all.isEmpty()) throw error
+                break
+            }
+            val page = TvHeadendParsing.parseGrid(body)
+            if (page.entries.isEmpty()) break
+            all += page.entries
+            if (page.total in 1..all.size) break
+            if (page.entries.size < pageSize) break
+            start += page.entries.size
+        }
+        return all
+    }
+
+    private fun tvhForm(base: String, path: String, form: String): String {
         val root = base.trimEnd('/')
         val tries = listOf(
-            Request.Builder().url("$root$path").get(),
-            Request.Builder().url("$root$path?limit=500").get(),
             Request.Builder().url("$root$path").post(form.toRequestBody("application/x-www-form-urlencoded".toMediaType())),
+            Request.Builder().url("$root$path?$form").get(),
         )
         val failures = mutableListOf<String>()
         for (seed in tries) {

@@ -590,6 +590,11 @@ class CoreLogicTest {
         val listed = TvHeadendParsing.parseChannels("""{"entries":[{"key":"abc","val":"ITV"}]}""")
         assertEquals("abc", listed.single().id)
         assertEquals("ITV", listed.single().name)
+        val page = TvHeadendParsing.parseGrid(
+            """{"totalCount":80,"entries":[{"uuid":"a","name":"One","number":1,"enabled":true}]}""",
+        )
+        assertEquals(80, page.total)
+        assertEquals("One", TvHeadendParsing.channelsFrom(page.entries).single().name)
     }
 
     private fun movie(

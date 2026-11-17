@@ -11,7 +11,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +73,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -131,14 +135,19 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    Column(Modifier.fillMaxSize().background(houseInk(look)).drawBehind { if (look != HouseLook.CHRISTMAS) dress(look) }) {
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val offlineMode = vault.offline && vault.jellyfin?.accessToken.isNullOrBlank()
+    Column(
+        Modifier.fillMaxSize().background(houseInk(look)).statusBarsPadding().navigationBarsPadding()
+            .drawBehind { if (look != HouseLook.CHRISTMAS) dress(look) },
+    ) {
         Box(Modifier.fillMaxWidth()) {
             if (look == HouseLook.CHRISTMAS) {
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_garland),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(92.dp),
+                    modifier = Modifier.fillMaxWidth().height(if (wide) 92.dp else 64.dp),
                 )
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_holly),
@@ -160,12 +169,12 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 72.dp, vertical = 22.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = if (wide) 36.dp else 12.dp, vertical = if (wide) 22.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = 22.sp)
                 Text("SKY", color = houseAccent(look), fontWeight = FontWeight.Black, fontSize = 22.sp)
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(18.dp))
                 Section.entries.forEach { entry ->
                     NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
                 }
@@ -174,12 +183,12 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (section) {
-                Section.HOME -> DemandScreen(container, navigator, vault.preview, settings)
-                Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, settings, movies = false)
-                Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, settings, movies = true)
-                Section.LIST -> ListScreen(container, navigator, vault.preview)
-                Section.LIVE -> LiveScreen(container, navigator, vault.preview, settings)
-                Section.RETRO -> RetroScreen(container, navigator, vault.preview, settings)
+                Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
+                Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
+                Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
+                Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
+                Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
+                Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
                 Section.SETTINGS -> SettingsScreen(container, navigator)
             }
         }
@@ -210,11 +219,13 @@ private fun DemandScreen(
     container: AppContainer,
     navigator: Navigator,
     preview: Boolean,
+    offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var home by remember { mutableStateOf(if (preview) null else container.shelves.home()) }
+    var home by remember { mutableStateOf(if (preview || offline) null else container.shelves.home()) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(preview) {
+    LaunchedEffect(preview, offline) {
+        if (offline) return@LaunchedEffect
         if (preview) {
             home = previewHome(settings)
             return@LaunchedEffect
@@ -232,6 +243,20 @@ private fun DemandScreen(
                 .onFailure { if (home == null) error = explain(it) }
             delay(90_000)
         }
+    }
+    if (offline) {
+        val saved = container.offline.saved()
+        if (saved.isEmpty()) {
+            StatusLine("Nothing saved on this device yet.")
+            return
+        }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            item {
+                Text("Offline", color = Dim, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
+                PosterRow("On this device", saved, container, preview = true) { item -> playSaved(container, navigator, item) }
+            }
+        }
+        return
     }
     val snapshot = home
     if (snapshot == null) {
@@ -335,14 +360,21 @@ private fun BrowseScreen(
     container: AppContainer,
     navigator: Navigator,
     preview: Boolean,
+    offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
 ) {
-    var library by remember(movies) { mutableStateOf(if (preview) emptyList() else container.shelves.browse(movies)) }
+    var library by remember(movies) { mutableStateOf(if (preview || offline) emptyList() else container.shelves.browse(movies)) }
     var error by remember { mutableStateOf<String?>(null) }
     var letter by remember { mutableStateOf("All") }
     var genre by remember { mutableStateOf("All") }
-    LaunchedEffect(movies, preview) {
+    LaunchedEffect(movies, preview, offline) {
+        if (offline) {
+            library = container.offline.saved().filter { item ->
+                if (movies) item.type == MediaType.MOVIE else item.type == MediaType.EPISODE || item.type == MediaType.SERIES
+            }
+            return@LaunchedEffect
+        }
         if (preview) {
             library = ShowcaseCatalog.home(settings.onDemand).rows.flatMap { it.items }
                 .filter { if (movies) it.type == MediaType.MOVIE else it.type == MediaType.SERIES }
@@ -401,8 +433,10 @@ private fun BrowseScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(shown, key = { it.id }) { item ->
-                        FocusCard(onClick = { navigator.push(Route.Detail(item.id)) }, modifier = Modifier.height(210.dp)) {
-                            val urls = if (preview) emptyList() else container.backend.posterUrls(item)
+                        FocusCard(onClick = {
+                            if (offline) playSaved(container, navigator, item) else navigator.push(Route.Detail(item.id))
+                        }, modifier = Modifier.height(210.dp)) {
+                            val urls = if (preview || offline) emptyList() else container.backend.posterUrls(item)
                             ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
                             Text(
                                 item.title,
@@ -420,13 +454,13 @@ private fun BrowseScreen(
 }
 
 @Composable
-private fun ListScreen(container: AppContainer, navigator: Navigator, preview: Boolean) {
+private fun ListScreen(container: AppContainer, navigator: Navigator, preview: Boolean, offline: Boolean) {
     var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(preview) {
+    LaunchedEffect(preview, offline) {
         val saved = container.offline.saved()
         val favs = runCatching {
-            if (preview) emptyList() else container.backend.favorites()
+            if (preview || offline) emptyList() else container.backend.favorites()
         }.onFailure { error = explain(it) }.getOrDefault(emptyList())
         items = (saved + favs).distinctBy { it.id }
         container.cache.remember(items)
@@ -435,8 +469,8 @@ private fun ListScreen(container: AppContainer, navigator: Navigator, preview: B
         StatusLine(error ?: "Nothing on your list yet. Mark a title as a favorite and it lands here.")
         return
     }
-    PosterRow("My List", items, container, preview) {
-        navigator.push(Route.Detail(it.id))
+    PosterRow("My List", items, container, preview || offline) {
+        if (offline && container.offline.has(it.id)) playSaved(container, navigator, it) else navigator.push(Route.Detail(it.id))
     }
 }
 
@@ -458,7 +492,12 @@ fun SearchScreen(container: AppContainer, navigator: Navigator) {
                 results = emptyList()
             } else {
                 results = runCatching {
-                    if (vault.preview) ShowcaseCatalog.search(query) else container.backend.search(query)
+                    when {
+                        vault.offline && vault.jellyfin?.accessToken.isNullOrBlank() ->
+                            container.offline.saved().filter { it.title.contains(query, ignoreCase = true) }
+                        vault.preview -> ShowcaseCatalog.search(query)
+                        else -> container.backend.search(query)
+                    }
                 }.getOrDefault(emptyList())
                 container.cache.remember(results)
             }
@@ -775,6 +814,23 @@ private fun airedLabel(iso: String?): String? {
     return "$day $month ${parts[0]}"
 }
 
+private fun playSaved(container: AppContainer, navigator: Navigator, item: MediaItem) {
+    val file = container.offline.video(item.id)
+    playAndOpen(
+        container,
+        navigator,
+        tv.netsky.app.data.PlaybackSpec(
+            title = item.title,
+            subtitle = "On this device",
+            url = file.toURI().toString(),
+            headers = emptyMap(),
+            startMs = 0,
+            kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
+            localFile = file.absolutePath,
+        ),
+    )
+}
+
 private fun episodeCaption(item: MediaItem): String {
     val code = if (item.seasonNumber != null && item.episodeNumber != null) {
         "S${item.seasonNumber} E${item.episodeNumber}"
@@ -901,7 +957,7 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
                             downloadJob = scope.launch {
                                 val (url, headers) = container.backend.downloadRequest(item)
                                 runCatching {
-                                    container.offline.download(item.id, item.title, url, headers, container.http) { fraction ->
+                                    container.offline.download(item.id, item.title, url, headers, container.http, item.type) { fraction ->
                                         download = "Saving ${(fraction * 100).toInt()}%"
                                     }
                                 }.onSuccess { download = null }
@@ -1075,11 +1131,13 @@ private fun LiveScreen(
     container: AppContainer,
     navigator: Navigator,
     preview: Boolean,
+    offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var guide by remember { mutableStateOf(if (preview) null else container.shelves.guide()) }
+    var guide by remember { mutableStateOf(if (preview || offline) null else container.shelves.guide()) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(preview) {
+    LaunchedEffect(preview, offline) {
+        if (offline) return@LaunchedEffect
         if (preview) {
             guide = previewGuide(settings)
             return@LaunchedEffect
@@ -1092,8 +1150,16 @@ private fun LiveScreen(
                     container.shelves.saveGuide(it)
                 }
                 .onFailure { if (guide == null) error = explain(it) }
-            delay(120_000)
+            delay(90_000)
         }
+    }
+    if (offline) {
+        Column(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.Center) {
+            Text("Live needs TVHeadend.", color = Mist, fontSize = 22.sp)
+            Spacer(Modifier.height(16.dp))
+            ActionButton("Online") { navigator.push(Route.Setup) }
+        }
+        return
     }
     val snapshot = guide
     if (snapshot == null) {
@@ -1161,12 +1227,14 @@ private fun RetroScreen(
     container: AppContainer,
     navigator: Navigator,
     preview: Boolean,
+    offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var channels by remember { mutableStateOf(if (preview) emptyList() else container.shelves.retro()) }
+    var channels by remember { mutableStateOf(if (preview || offline) emptyList() else container.shelves.retro()) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(preview) {
+    LaunchedEffect(preview, offline) {
+        if (offline) return@LaunchedEffect
         if (preview) {
             channels = previewRetro(settings)
             return@LaunchedEffect
@@ -1183,6 +1251,14 @@ private fun RetroScreen(
                 .onFailure { if (channels.isEmpty()) error = explain(it) }
             delay(120_000)
         }
+    }
+    if (offline) {
+        Column(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.Center) {
+            Text("Retro is built from Jellyfin.", color = Mist, fontSize = 22.sp)
+            Spacer(Modifier.height(16.dp))
+            ActionButton("Online") { navigator.push(Route.Setup) }
+        }
+        return
     }
     if (channels.isEmpty()) {
         StatusLine(error ?: "Updating the channels")
@@ -1336,8 +1412,8 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
         }
         item {
             Pill("forget the saved servers") {
-                container.session.update { it.copy(jellyfin = null, tvheadend = null, preview = false) }
-                navigator.replace(Route.Setup)
+                container.session.update { it.copy(jellyfin = null, tvheadend = null, preview = false, offline = false) }
+                navigator.replace(Route.Arrival)
             }
         }
         item {

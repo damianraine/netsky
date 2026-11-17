@@ -51,7 +51,8 @@ class OfflineShelf(private val fallback: File) {
             val title = lines.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val id = lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             if (!has(id)) return@mapNotNull null
-            MediaItem(id = id, title = title, type = MediaType.MOVIE, artworkSeed = title.hashCode())
+            val type = lines.getOrNull(2)?.let { runCatching { MediaType.valueOf(it) }.getOrNull() } ?: MediaType.MOVIE
+            MediaItem(id = id, title = title, type = type, artworkSeed = title.hashCode())
         }
     }
 
@@ -61,6 +62,7 @@ class OfflineShelf(private val fallback: File) {
         url: String,
         headers: Map<String, String>,
         client: OkHttpClient,
+        type: MediaType = MediaType.MOVIE,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         dir.mkdirs()
@@ -97,7 +99,7 @@ class OfflineShelf(private val fallback: File) {
                 partial.copyTo(target, overwrite = true)
                 partial.delete()
             }
-            File(dir, safe(id) + ".txt").writeText(title + "\n" + id)
+            File(dir, safe(id) + ".txt").writeText(title + "\n" + id + "\n" + type.name)
             onProgress(1f)
         } catch (error: IOException) {
             partial.delete()
