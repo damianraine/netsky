@@ -2,6 +2,7 @@ package tv.netsky.core
 
 import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.Christmas
+import tv.netsky.core.net.SignInText
 import tv.netsky.core.catalog.GenreShelves
 import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
@@ -565,6 +566,17 @@ class CoreLogicTest {
         assertEquals(15_000L, chosen.startMs)
         assertEquals("English", chosen.subtitles.single().label)
         assertEquals("play-1", chosen.playSessionId)
+        val sharp = JellyfinPlayback.choose(
+            raw = """{"PlaySessionId":"play-2","MediaSources":[{"Id":"src","SupportsDirectPlay":false,"DirectStreamUrl":"/Videos/item/stream?Static=true","TranscodingUrl":"/Videos/item/master.m3u8","Chapters":[{"Name":"Opening","StartPositionTicks":0}]}]}""",
+            baseUrl = "http://jelly",
+            itemId = "item",
+            preferDirect = true,
+            startMs = 0,
+        )
+        assertEquals("http://jelly/Videos/item/stream?Static=true", assertNotNull(sharp).url)
+        assertEquals("Opening", sharp.chapters.single().name)
+        assertEquals("secret", SignInText.clean(" secret\n"))
+        assertEquals("secret", SignInText.clean("secret\u200B"))
     }
 
     private fun movie(

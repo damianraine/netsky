@@ -113,7 +113,7 @@ data class StreamRequest(
     val mediaSourceId: String?,
     val startMs: Long = 0,
     val compatible: Boolean = false,
-    val maxBitrate: Int = 20_000_000,
+    val maxBitrate: Int = 120_000_000,
 )
 
 object JellyfinAuthHeader {

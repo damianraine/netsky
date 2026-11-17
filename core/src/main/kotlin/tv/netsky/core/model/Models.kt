@@ -6,6 +6,7 @@ enum class ServerKind { JELLYFIN, TVHEADEND }
 
 enum class MediaType { MOVIE, SERIES, EPISODE, SEASON, COLLECTION, LIBRARY, OTHER }
 
+@Serializable
 enum class CollectionKind { MOVIES, SHOWS, MUSIC, BOOKS, HOME, MIXED }
 
 val CollectionKind.isVideo: Boolean
@@ -15,8 +16,10 @@ enum class ChannelSort { NUMBER, NAME }
 
 enum class PosterStyle { POSTER, THUMB }
 
+@Serializable
 enum class RetroChannelKind { LIBRARY, GENRE, DECADE, SERIES, SHORTS, EPICS, SURPRISE }
 
+@Serializable
 enum class TeletextColor { YELLOW, CYAN, GREEN, MAGENTA, WHITE, RED, BLUE }
 
 enum class PlayKind { ON_DEMAND, LIVE, RETRO }
@@ -54,12 +57,14 @@ data class MediaItem(
     val lastPlayedYear: Int? = null,
 )
 
+@Serializable
 data class Library(
     val id: String,
     val name: String,
     val kind: CollectionKind,
 )
 
+@Serializable
 data class HomeRow(
     val id: String,
     val title: String,
@@ -67,6 +72,7 @@ data class HomeRow(
     val libraryId: String? = null,
 )
 
+@Serializable
 data class OnDemandHome(
     val serverName: String,
     val libraries: List<Library>,
@@ -82,6 +88,7 @@ data class LibraryPage(
     val start: Int,
 )
 
+@Serializable
 data class LiveChannel(
     val id: String,
     val numberLabel: String,
@@ -90,6 +97,7 @@ data class LiveChannel(
     val logoPath: String? = null,
 )
 
+@Serializable
 data class Airing(
     val id: String,
     val channelId: String,
@@ -116,6 +124,7 @@ data class NowAndNext(
     val next: Airing?,
 )
 
+@Serializable
 data class GuideChannel(
     val channel: LiveChannel,
     val airings: List<Airing>,
@@ -123,6 +132,7 @@ data class GuideChannel(
     fun nowAndNext(nowEpochSec: Long): NowAndNext = LiveGuideMath.nowNext(airings, nowEpochSec)
 }
 
+@Serializable
 data class GuideSnapshot(
     val serverName: String,
     val channels: List<GuideChannel>,
@@ -131,6 +141,7 @@ data class GuideSnapshot(
     val preview: Boolean,
 )
 
+@Serializable
 data class RetroChannel(
     val number: Int,
     val page: Int,
@@ -261,8 +272,8 @@ data class PlaybackSettings(
     val preferDirectPlay: Boolean = true,
     val rememberPosition: Boolean = true,
     val subtitleScale: Float = 1.15f,
-    /** Megabits per second asked of Jellyfin when it has to transcode. */
-    val maxBitrateMbps: Int = 20,
+    /** Megabits per second asked of Jellyfin when it has to transcode. High keeps the picture sharp. */
+    val maxBitrateMbps: Int = 120,
     /** Empty keeps downloads in the app's private folder. */
     val downloadDirectory: String = "",
 )

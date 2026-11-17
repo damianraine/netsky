@@ -38,6 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -105,7 +109,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    Column(Modifier.fillMaxSize().background(houseInk(look))) {
+    Column(Modifier.fillMaxSize().background(houseInk(look)).drawBehind { dress(look) }) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -158,20 +162,30 @@ private fun DemandScreen(
     preview: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var home by remember { mutableStateOf<OnDemandHome?>(null) }
+    var home by remember { mutableStateOf(if (preview) null else container.shelves.home()) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preview) {
-        val loaded = runCatching {
-            if (preview) previewHome(settings) else container.backend.onDemand()
+        if (preview) {
+            home = previewHome(settings)
+            return@LaunchedEffect
         }
-        loaded.onSuccess { snapshot ->
-            home = snapshot
-            snapshot.rows.forEach { container.cache.remember(it.items) }
-        }.onFailure { error = explain(it) }
+        while (isActive) {
+            runCatching { container.backend.onDemand() }
+                .onSuccess { snapshot ->
+                    error = null
+                    if (snapshot != home) {
+                        home = snapshot
+                        container.shelves.saveHome(snapshot)
+                        snapshot.rows.forEach { container.cache.remember(it.items) }
+                    }
+                }
+                .onFailure { if (home == null) error = explain(it) }
+            delay(90_000)
+        }
     }
     val snapshot = home
     if (snapshot == null) {
-        StatusLine(error ?: "pulling the shelves")
+        StatusLine(error ?: "Updating your libraries")
         return
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -274,23 +288,30 @@ private fun BrowseScreen(
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
 ) {
-    var library by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var library by remember(movies) { mutableStateOf(if (preview) emptyList() else container.shelves.browse(movies)) }
     var error by remember { mutableStateOf<String?>(null) }
     var letter by remember { mutableStateOf("All") }
     var genre by remember { mutableStateOf("All") }
     LaunchedEffect(movies, preview) {
-        runCatching {
-            if (preview) {
-                ShowcaseCatalog.home(settings.onDemand).rows.flatMap { it.items }
-                    .filter { if (movies) it.type == MediaType.MOVIE else it.type == MediaType.SERIES }
-                    .distinctBy { it.id }
-            } else {
-                container.backend.shelf(if (movies) "Movie" else "Series")
-            }
-        }.onSuccess {
-            library = it
-            container.cache.remember(it)
-        }.onFailure { error = explain(it) }
+        if (preview) {
+            library = ShowcaseCatalog.home(settings.onDemand).rows.flatMap { it.items }
+                .filter { if (movies) it.type == MediaType.MOVIE else it.type == MediaType.SERIES }
+                .distinctBy { it.id }
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            runCatching { container.backend.shelf(if (movies) "Movie" else "Series") }
+                .onSuccess { items ->
+                    error = null
+                    if (items != library) {
+                        library = items
+                        container.cache.remember(items)
+                        container.shelves.saveBrowse(movies, items)
+                    }
+                }
+                .onFailure { if (library.isEmpty()) error = explain(it) }
+            delay(90_000)
+        }
     }
     val genres = listOf("All") + library.flatMap { it.genres }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
     val shown = library.filter { item ->
@@ -298,7 +319,7 @@ private fun BrowseScreen(
             (genre == "All" || item.genres.any { it.equals(genre, ignoreCase = true) })
     }
     if (library.isEmpty()) {
-        StatusLine(error ?: if (movies) "pulling the films" else "pulling the shows")
+        StatusLine(error ?: if (movies) "Updating the films" else "Updating the shows")
         return
     }
     Row(Modifier.fillMaxSize()) {
@@ -597,6 +618,20 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
             if (meta.isNotBlank()) Text(meta, color = Dim, fontFamily = FontFamily.Monospace)
             Text(item.overview.orEmpty(), color = Mist, modifier = Modifier.padding(top = 12.dp, bottom = 18.dp).fillMaxWidth(0.62f))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (item.type == MediaType.SERIES && episodes.isNotEmpty() && !vault.preview) {
+                    val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
+                        ?: episodes.firstOrNull { !it.played }
+                        ?: episodes.first()
+                    val resumeNext = next.resumePositionMs ?: 0L
+                    ActionButton(
+                        if (resumeNext > 15_000) "Resume S${next.seasonNumber ?: 1} E${next.episodeNumber ?: 1}" else "Play",
+                        primary = true,
+                    ) {
+                        scope.launch {
+                            playAndOpen(container, navigator, container.backend.openItem(next, if (resumeNext > 15_000) resumeNext else 0L))
+                        }
+                    }
+                }
                 if (item.type != MediaType.SERIES && !vault.preview) {
                     if (resume > 15_000) {
                         ActionButton("Resume ${Durations.format(resume)}", primary = true) {
@@ -685,8 +720,55 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
             }
             if (episodes.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
-                PosterRow("Episodes", episodes, container, vault.preview) { episode ->
-                    navigator.push(Route.Detail(episode.id))
+                val seasons = episodes.mapNotNull { it.seasonNumber }.distinct().sorted()
+                var season by remember(item.id) { mutableStateOf(seasons.firstOrNull()) }
+                if (seasons.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(seasons) { number ->
+                            NavChip("Season $number", selected = number == season) { season = number }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                val inSeason = episodes.filter { season == null || it.seasonNumber == season }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(inSeason, key = { it.id }) { episode ->
+                        val watched = episode.played
+                        val resumeAt = episode.resumePositionMs ?: 0L
+                        FocusCard(
+                            onClick = {
+                                if (vault.preview) {
+                                    navigator.push(Route.Detail(episode.id))
+                                } else {
+                                    scope.launch {
+                                        playAndOpen(
+                                            container,
+                                            navigator,
+                                            container.backend.openItem(episode, if (resumeAt > 15_000) resumeAt else 0L),
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.width(320.dp).height(96.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.Center) {
+                                Text(
+                                    "S${episode.seasonNumber ?: 1} E${episode.episodeNumber ?: 1}" + if (watched) "  ·  watched" else "",
+                                    color = if (watched) Dim else Sky,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                )
+                                Text(episode.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(
+                                    if (resumeAt > 15_000) "Resume ${Durations.format(resumeAt)}" else episode.overview.orEmpty(),
+                                    color = Dim,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -774,12 +856,23 @@ private fun LiveScreen(
     preview: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var guide by remember { mutableStateOf<GuideSnapshot?>(null) }
+    var guide by remember { mutableStateOf(if (preview) null else container.shelves.guide()) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preview) {
-        runCatching { if (preview) previewGuide(settings) else container.backend.guide() }
-            .onSuccess { guide = it }
-            .onFailure { error = explain(it) }
+        if (preview) {
+            guide = previewGuide(settings)
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            runCatching { container.backend.guide() }
+                .onSuccess {
+                    error = null
+                    guide = it
+                    container.shelves.saveGuide(it)
+                }
+                .onFailure { if (guide == null) error = explain(it) }
+            delay(120_000)
+        }
     }
     val snapshot = guide
     if (snapshot == null) {
@@ -849,16 +942,29 @@ private fun RetroScreen(
     preview: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var channels by remember { mutableStateOf<List<RetroChannel>>(emptyList()) }
+    var channels by remember { mutableStateOf(if (preview) emptyList() else container.shelves.retro()) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(preview) {
-        runCatching { if (preview) previewRetro(settings) else container.backend.retro() }
-            .onSuccess { channels = it }
-            .onFailure { error = explain(it) }
+        if (preview) {
+            channels = previewRetro(settings)
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            runCatching { container.backend.retro() }
+                .onSuccess {
+                    error = null
+                    if (it != channels) {
+                        channels = it
+                        container.shelves.saveRetro(it)
+                    }
+                }
+                .onFailure { if (channels.isEmpty()) error = explain(it) }
+            delay(120_000)
+        }
     }
     if (channels.isEmpty()) {
-        StatusLine(error ?: "building the channels")
+        StatusLine(error ?: "Updating the channels")
         return
     }
     val now = System.currentTimeMillis()
@@ -976,7 +1082,7 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             Pill("max stream ${settings.playback.maxBitrateMbps} Mbps") {
                 scope.launch {
                     container.settings.update { current ->
-                        val steps = listOf(4, 8, 20, 40, 80)
+                        val steps = listOf(40, 80, 120)
                         val index = steps.indexOf(current.playback.maxBitrateMbps).let { if (it < 0) 2 else it }
                         current.copy(playback = current.playback.copy(maxBitrateMbps = steps[(index + 1) % steps.size]))
                     }
@@ -1032,6 +1138,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             .setLoadControl(load)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
+            .also { it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT }
     }
     DisposableEffect(player, spec.url) {
         val subtitles = spec.subtitles.map { track ->
@@ -1047,7 +1154,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             ExoItem.Builder().setUri(spec.url).setSubtitleConfigurations(subtitles).build()
         }
         player.setMediaItem(item)
-        if (spec.directPlay && spec.startMs > 0) player.seekTo(spec.startMs)
+        val resumeAt = if (spec.directPlay && spec.startMs > 15_000) spec.startMs - 10_000 else spec.startMs
+        if (resumeAt > 0) player.seekTo(resumeAt)
         player.prepare()
         player.playWhenReady = true
         onDispose {
@@ -1065,12 +1173,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     var caption by remember(spec.url) { mutableStateOf<String?>(null) }
-    var tracksOpen by remember(spec.url) { mutableStateOf(false) }
+    var audioOpen by remember(spec.url) { mutableStateOf(false) }
+    var subsOpen by remember(spec.url) { mutableStateOf(false) }
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
+    var chaptersOpen by remember(spec.url) { mutableStateOf(false) }
     var speed by remember(spec.url) { mutableStateOf(1f) }
     var chrome by remember(spec.url) { mutableStateOf(false) }
     var chromeTick by remember(spec.url) { mutableStateOf(0) }
     var whoosh by remember { mutableStateOf<String?>(null) }
+    var nextHold by remember(spec.url) { mutableStateOf(false) }
+    var ended by remember(spec.url) { mutableStateOf(false) }
     var segments by remember(spec.itemId) { mutableStateOf<List<tv.netsky.core.jellyfin.SegmentMark>>(emptyList()) }
     var position by remember { mutableStateOf(0L) }
     LaunchedEffect(spec.itemId) { segments = container.backend.segments(spec.itemId) }
@@ -1081,19 +1193,46 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val skip = segments.firstOrNull { position in it.startMs until it.endMs }
+    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen
+    val credits = skip?.type?.contains("credit", ignoreCase = true) == true || skip?.type?.contains("outro", ignoreCase = true) == true
+    val nearEnd = spec.upNext != null && (spec.runtimeMs ?: 0L) > 0L && position >= (spec.runtimeMs ?: 0L) - 20_000
+    val showNext = spec.upNext != null && !nextHold && (ended || credits || nearEnd)
+    fun closePickers() {
+        audioOpen = false
+        subsOpen = false
+        speedOpen = false
+        chaptersOpen = false
+    }
     fun poke() {
         chrome = true
         chromeTick += 1
     }
-    LaunchedEffect(chromeTick, tracksOpen, speedOpen) {
-        if (!chrome || tracksOpen || speedOpen) return@LaunchedEffect
-        delay(4000)
+    LaunchedEffect(chromeTick, picking) {
+        if (!chrome || picking) return@LaunchedEffect
+        delay(4_000)
         chrome = false
     }
-    BackHandler(enabled = chrome || tracksOpen || speedOpen) {
+    LaunchedEffect(showNext, spec.url) {
+        if (!showNext) return@LaunchedEffect
+        delay(10_000)
+        val next = spec.upNext
+        if (next == null) return@LaunchedEffect
+        val at = next.resumePositionMs ?: 0L
+        playAndOpen(container, navigator, container.backend.openItem(next, if (at > 15_000) at else 0L))
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                ended = state == Player.STATE_ENDED
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    BackHandler(enabled = chrome || picking || showNext) {
         when {
-            tracksOpen -> tracksOpen = false
-            speedOpen -> speedOpen = false
+            picking -> closePickers()
+            showNext -> nextHold = true
             else -> chrome = false
         }
     }
@@ -1127,25 +1266,24 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.Menu -> {
-                        chrome = !chrome
-                        if (chrome) chromeTick += 1
+                    Key.Menu, Key.DirectionUp -> {
+                        poke()
                         true
                     }
                     Key.DirectionLeft -> {
-                        if (chrome) false else {
+                        if (picking) false else {
                             seekBy(-10_000)
                             true
                         }
                     }
                     Key.DirectionRight -> {
-                        if (chrome) false else {
+                        if (picking) false else {
                             seekBy(30_000)
                             true
                         }
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (chrome) {
+                        if (chrome || picking) {
                             false
                         } else {
                             if (player.isPlaying) player.pause() else player.play()
@@ -1161,39 +1299,96 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 PlayerView(viewContext).apply {
                     this.player = player
                     useController = false
+                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                 }
             },
+            update = { view -> view.player = player },
             modifier = Modifier.fillMaxSize(),
         )
-        ActionButton("≡", modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) { poke() }
-        if (skip != null) {
+        val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 } ?: (spec.runtimeMs ?: 0L)
+        val fraction = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+        if (whoosh != null && !chrome) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(Color.White))
+            }
+        }
+        if (skip != null && !credits && !chrome) {
             ActionButton("Skip ${skip.type.lowercase()}", modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp)) {
                 player.seekTo(skip.endMs)
             }
         }
-        if (chrome) {
+        val coming = spec.upNext
+        if (showNext && coming != null) {
             Column(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.72f)).padding(16.dp),
+                Modifier.align(Alignment.BottomEnd).padding(28.dp).background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(16.dp),
             ) {
-                Text(spec.title, color = Mist, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+                Text("Up next", color = Dim, fontSize = 12.sp)
+                Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Close") { navigator.back() }
+                    ActionButton("Play", primary = true) {
+                        nextHold = true
+                        scope.launch {
+                            val at = coming.resumePositionMs ?: 0L
+                            playAndOpen(container, navigator, container.backend.openItem(coming, if (at > 15_000) at else 0L))
+                        }
+                    }
+                    ActionButton("Cancel") { nextHold = true }
+                }
+            }
+        }
+        if (chrome) {
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.78f)).padding(20.dp),
+            ) {
+                Text(spec.title, color = Mist, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1)
+                spec.subtitle?.let { Text(it, color = Dim, fontSize = 14.sp, maxLines = 1) }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(Color.White))
+                }
+                Text(
+                    "${Durations.format(position)}  /  ${Durations.format(duration)}",
+                    color = Dim,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton(if (player.isPlaying) "Pause" else "Play", primary = true) {
                         if (player.isPlaying) player.pause() else player.play()
                         poke()
                     }
                     ActionButton("Back 10s") { seekBy(-10_000); poke() }
                     ActionButton("Forward 30s") { seekBy(30_000); poke() }
-                    ActionButton(if (tracksOpen) "Hide audio" else "Audio") { tracksOpen = !tracksOpen; speedOpen = false; poke() }
-                    ActionButton("Subs") { tracksOpen = true; speedOpen = false; poke() }
-                    ActionButton(if (speed == 1f) "Speed" else "${speed}×") { speedOpen = !speedOpen; tracksOpen = false; poke() }
+                    ActionButton(if (audioOpen) "Hide audio" else "Audio") {
+                        val open = !audioOpen
+                        closePickers(); audioOpen = open; poke()
+                    }
+                    ActionButton(if (subsOpen) "Hide subs" else "Subtitles") {
+                        val open = !subsOpen
+                        closePickers(); subsOpen = open; poke()
+                    }
+                    ActionButton(if (speed == 1f) "Speed" else "${speed}×") {
+                        val open = !speedOpen
+                        closePickers(); speedOpen = open; poke()
+                    }
+                    if (spec.chapters.isNotEmpty()) {
+                        ActionButton(if (chaptersOpen) "Hide chapters" else "Chapters") {
+                            val open = !chaptersOpen
+                            closePickers(); chaptersOpen = open; poke()
+                        }
+                    }
+                    if (skip != null) {
+                        ActionButton("Skip ${skip.type.lowercase()}") { player.seekTo(skip.endMs); poke() }
+                    }
                 }
-                if (tracksOpen) {
+                if (audioOpen) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         spec.audio.forEach { track ->
@@ -1205,7 +1400,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                 poke()
                             }
                         }
-                        ActionButton("Subtitles off") {
+                    }
+                }
+                if (subsOpen) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Off") {
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1229,10 +1429,22 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 if (speedOpen) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1f, 1.25f, 1.5f).forEach { rate ->
+                        listOf(1f, 1.25f, 1.5f, 2f).forEach { rate ->
                             ActionButton(if (rate == 1f) "1×" else "${rate}×", primary = speed == rate) {
                                 speed = rate
                                 player.setPlaybackSpeed(rate)
+                                poke()
+                            }
+                        }
+                    }
+                }
+                if (chaptersOpen) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        spec.chapters.forEach { chapter ->
+                            ActionButton(chapter.name) {
+                                player.seekTo(chapter.startMs)
+                                chaptersOpen = false
                                 poke()
                             }
                         }
@@ -1287,6 +1499,48 @@ private fun StatusLine(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(text, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
     }
+}
+
+private fun DrawScope.dress(look: HouseLook) {
+    when (look) {
+        HouseLook.CHRISTMAS -> {
+            holly(Offset(24f, 8f))
+            holly(Offset(size.width - 92f, 6f))
+            holly(Offset(size.width * 0.46f, 4f))
+            drawCircle(Color(0xFFFFF6D8), radius = 3f, center = Offset(size.width * 0.3f, 22f))
+            drawCircle(Color(0xFFFFF6D8), radius = 2.5f, center = Offset(size.width * 0.62f, 14f))
+        }
+        HouseLook.HALLOWEEN -> {
+            bat(Offset(36f, 18f))
+            bat(Offset(size.width - 80f, 16f))
+            pumpkin(Offset(size.width * 0.5f, 10f))
+        }
+        HouseLook.BONFIRE -> {
+            listOf(40f, size.width * 0.33f, size.width * 0.66f, size.width - 50f).forEach { x ->
+                drawCircle(Color(0xFFFF6A2A), radius = 4f, center = Offset(x, 12f))
+                drawCircle(Color(0xFFF2C14E), radius = 2f, center = Offset(x + 10f, 22f))
+            }
+        }
+        HouseLook.ORDINARY -> Unit
+    }
+}
+
+private fun DrawScope.holly(at: Offset) {
+    drawOval(Color(0xFF1F8A4C), topLeft = at, size = Size(34f, 16f))
+    drawOval(Color(0xFF146B38), topLeft = at + Offset(18f, 8f), size = Size(32f, 15f))
+    drawCircle(Color(0xFFD7263D), radius = 4.5f, center = at + Offset(20f, 14f))
+    drawCircle(Color(0xFFD7263D), radius = 3.5f, center = at + Offset(28f, 18f))
+}
+
+private fun DrawScope.bat(at: Offset) {
+    drawCircle(Color(0xFF2A2438), radius = 6f, center = at + Offset(16f, 10f))
+    drawOval(Color(0xFF2A2438), topLeft = at, size = Size(18f, 8f))
+    drawOval(Color(0xFF2A2438), topLeft = at + Offset(16f, 0f), size = Size(18f, 8f))
+}
+
+private fun DrawScope.pumpkin(at: Offset) {
+    drawCircle(Color(0xFFE06A12), radius = 10f, center = at + Offset(12f, 14f))
+    drawOval(Color(0xFF3E7A32), topLeft = at + Offset(9f, 0f), size = Size(6f, 8f))
 }
 
 private fun teletext(color: TeletextColor): Color = when (color) {

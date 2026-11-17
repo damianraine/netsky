@@ -51,6 +51,7 @@ import tv.netsky.core.model.GuideSnapshot
 import tv.netsky.core.model.HomeRow
 import tv.netsky.core.model.LibraryPage
 import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.MediaType
 import tv.netsky.core.model.NetSkySettings
 import tv.netsky.core.model.OnDemandHome
 import tv.netsky.core.model.PlayKind
@@ -65,6 +66,7 @@ import tv.netsky.core.model.safeTvhPort
 import tv.netsky.core.model.safeWindowHours
 import tv.netsky.core.model.toOptions
 import tv.netsky.core.net.BasicAuth
+import tv.netsky.core.net.SignInText
 import tv.netsky.core.net.Ipv4Subnets
 import tv.netsky.core.net.LogRedactor
 import tv.netsky.core.net.ServerAddress
@@ -108,9 +110,11 @@ class AuthHolder {
     @Volatile var tvhPassword: String? = null
 
     fun prepareTv(baseUrl: String, username: String, password: String) {
+        val user = SignInText.clean(username)
+        val secret = SignInText.clean(password)
         tvhHost = hostOf(baseUrl)
-        tvhUser = username.ifBlank { null }
-        tvhPassword = password
+        tvhUser = user.ifBlank { null }
+        tvhPassword = secret
         // TVHeadend's usual login is Digest. A Basic header sent up front is often answered with HTTP 400.
         tvhHeader = null
     }
@@ -266,6 +270,8 @@ data class PlaybackSpec(
     val runtimeMs: Long? = null,
     val channelId: String? = null,
     val localFile: String? = null,
+    val chapters: List<tv.netsky.core.jellyfin.ChapterMark> = emptyList(),
+    val upNext: MediaItem? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -340,9 +346,11 @@ class Backend(
         withContext(Dispatchers.IO) {
             val base = ServerAddress.normalizeBaseUrl(baseUrl, allowHttp = settings.settings.value.allowInsecureHttp)
                 ?: throw FriendlyException("That address does not look usable.")
+            val name = SignInText.clean(username)
+            val secret = SignInText.clean(password)
             val raw = post(
                 JellyfinUrls.authenticate(base),
-                """{"Username":${jsonString(username)},"Pw":${jsonString(password)}}""",
+                """{"Username":${jsonString(name)},"Pw":${jsonString(secret)}}""",
                 jellyfinHeaders(null) + mapOf("Content-Type" to "application/json"),
             )
             val login = JellyfinParsing.parseLogin(raw) ?: throw FriendlyException("Jellyfin did not hand over a session.")
@@ -352,7 +360,7 @@ class Backend(
                 serverName = info?.name ?: "Jellyfin",
                 serverId = info?.id ?: login.serverId,
                 userId = login.userId,
-                username = login.username.ifBlank { username },
+                username = login.username.ifBlank { name },
                 accessToken = login.accessToken,
                 remember = remember,
             )
@@ -364,26 +372,43 @@ class Backend(
         withContext(Dispatchers.IO) {
             val base = ServerAddress.normalizeBaseUrl(baseUrl, 9981, settings.settings.value.allowInsecureHttp)
                 ?: throw FriendlyException("That address does not look usable.")
-            auth.prepareTv(base, username, password)
+            val name = SignInText.clean(username)
+            val secret = SignInText.clean(password)
+            auth.prepareTv(base, name, secret)
             try {
                 val code = try {
                     probeCode(TvHeadendUrls.serverInfo(base), emptyMap(), http)
                 } catch (error: Exception) {
                     throw FriendlyException(tvhWhy(error, base))
                 }
-                if (code == 401 && username.isBlank()) {
+                if (code == 401 && name.isBlank()) {
                     throw FriendlyException("TVHeadend at $base wants a username and password. Create one in the TVHeadend web page, then sign in here.")
                 }
                 if (code == 401) {
                     throw FriendlyException("TVHeadend refused that name or password at $base. Digest sign-in was tried. Check the user, the password, and that the user may use the web interface.")
                 }
                 if (code == 403) {
-                    throw FriendlyException("Signed in, but this TVHeadend user is not allowed to use the API at $base. Enable web interface access for the user.")
+                    throw FriendlyException("This TVHeadend user is not allowed to use the API at $base. Enable web interface access for the user.")
                 }
                 if (code !in 200..299) throw FriendlyException("TVHeadend at $base answered HTTP $code.")
+                val channels = try {
+                    probeCode(TvHeadendUrls.channelProbe(base), emptyMap(), http)
+                } catch (error: Exception) {
+                    throw FriendlyException(tvhWhy(error, base))
+                }
+                if (channels == 401) {
+                    throw FriendlyException("The address answered, but that name or password cannot open the channel list at $base. NetSky drops a trailing space or newline the keyboard sometimes adds. Type the password again.")
+                }
+                if (channels == 403) {
+                    throw FriendlyException("The password was accepted, but this user cannot view channels at $base. In TVHeadend, allow the user to view channels and the web interface.")
+                }
+                if (channels == 400) {
+                    throw FriendlyException("TVHeadend answered HTTP 400 for /api/channel/grid. The user may not be allowed to list channels.")
+                }
+                if (channels !in 200..299) throw FriendlyException("TVHeadend at $base answered HTTP $channels for the channel list.")
                 val info = TvHeadendParsing.parseServerInfo(get(TvHeadendUrls.serverInfo(base)), "TVHeadend")
                     ?: throw FriendlyException("TVHeadend at $base answered, but not in a way NetSky understands.")
-                val stored = StoredTvHeadend(base, info.name, username.ifBlank { null }, password.ifBlank { null }, remember)
+                val stored = StoredTvHeadend(base, info.name, name.ifBlank { null }, secret.ifBlank { null }, remember)
                 session.update { it.copy(tvheadend = stored) }
                 stored
             } catch (error: Exception) {
@@ -501,29 +526,44 @@ class Backend(
         val playback = settings.settings.value.playback
         val direct = playback.preferDirectPlay
         val headers = jellyfinHeaders(stored.accessToken)
+        val bitrate = playback.maxBitrateMbps.coerceAtLeast(40) * 1_000_000
         val choice = runCatching {
             val raw = post(
                 JellyfinUrls.playbackInfo(stored.baseUrl, item.id),
-                JellyfinPlayback.requestJson(stored.userId, if (direct) 0L else startMs, playback.maxBitrateMbps.coerceAtLeast(1) * 1_000_000),
+                JellyfinPlayback.requestJson(stored.userId, if (direct) 0L else startMs, bitrate),
                 headers,
             )
             JellyfinPlayback.choose(raw, stored.baseUrl, item.id, direct, startMs)
         }.getOrNull()
+        val upNext = nextEpisode(stored, item, headers)
+        val original = JellyfinUrls.stream(
+            StreamRequest(
+                baseUrl = stored.baseUrl,
+                itemId = item.id,
+                mediaSourceId = choice?.mediaSourceId ?: item.mediaSourceId,
+                startMs = 0,
+                compatible = false,
+                maxBitrate = bitrate,
+            ),
+        )
         if (choice != null) {
+            val sharp = direct
             return@withContext PlaybackSpec(
                 title = item.title,
                 subtitle = item.seriesName,
-                url = choice.url,
+                url = if (sharp) original else choice.url,
                 headers = headers,
-                startMs = choice.startMs,
+                startMs = if (sharp) startMs else choice.startMs,
                 kind = PlayKind.ON_DEMAND,
                 itemId = item.id,
                 mediaSourceId = choice.mediaSourceId ?: item.mediaSourceId,
-                directPlay = choice.direct,
+                directPlay = sharp || choice.direct,
                 playSessionId = choice.playSessionId,
                 subtitles = choice.subtitles,
                 audio = choice.audio,
                 runtimeMs = item.runtimeMs,
+                chapters = choice.chapters,
+                upNext = upNext,
             )
         }
         PlaybackSpec(
@@ -546,7 +586,20 @@ class Backend(
             directPlay = direct,
             playSessionId = UUID.randomUUID().toString(),
             runtimeMs = item.runtimeMs,
+            upNext = upNext,
         )
+    }
+
+    private fun nextEpisode(stored: StoredJellyfin, item: MediaItem, headers: Map<String, String>): MediaItem? {
+        if (item.type != MediaType.EPISODE) return null
+        val seriesId = item.seriesId?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val episodes = JellyfinParsing.parseItems(
+                get(JellyfinUrls.episodes(stored.baseUrl, stored.userId, seriesId), headers),
+            ).items
+            val index = episodes.indexOfFirst { it.id == item.id }
+            if (index < 0) episodes.firstOrNull() else episodes.getOrNull(index + 1)
+        }.getOrNull()
     }
 
     suspend fun reportPlayback(spec: PlaybackSpec, kind: PlaybackReportKind, positionMs: Long, paused: Boolean = false) {

@@ -26,6 +26,7 @@ import tv.netsky.app.data.OfflineShelf
 import tv.netsky.app.data.PlaybackPad
 import tv.netsky.app.data.Session
 import tv.netsky.app.data.SettingsStore
+import tv.netsky.app.data.ShelfStore
 import tv.netsky.app.data.VaultStore
 import tv.netsky.app.ui.NetSkyRoot
 import tv.netsky.app.ui.NetSkyTheme
@@ -56,6 +57,7 @@ class AppContainer(context: android.content.Context) {
     val session = Session(VaultStore(context), auth)
     val settings = SettingsStore(context, scope)
     val cache = LibraryCache()
+    val shelves = ShelfStore(context)
     val offline = OfflineShelf(context)
     val playback = PlaybackPad()
     val backend = Backend(context, session, settings, auth, http)

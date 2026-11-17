@@ -150,6 +150,9 @@ object TvHeadendUrls {
 
     fun channels(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/channel/grid?limit=500"
 
+    /** A one-row call that actually requires a user who can see channels. serverinfo is often public. */
+    fun channelProbe(baseUrl: String): String = "${baseUrl.trimEnd('/')}/api/channel/grid?limit=1"
+
     fun events(baseUrl: String, limit: Int): String =
         "${baseUrl.trimEnd('/')}/api/epg/events/grid?limit=$limit"
 

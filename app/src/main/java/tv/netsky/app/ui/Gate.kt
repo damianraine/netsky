@@ -304,7 +304,16 @@ fun Field(label: String, value: String, secret: Boolean = false, onChange: (Stri
     } else {
         androidx.compose.foundation.text.BasicTextField(
             value = value,
-            onValueChange = onChange,
+            onValueChange = { onChange(it.replace("\n", "").replace("\r", "")) },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                keyboardType = if (secret) {
+                    androidx.compose.ui.text.input.KeyboardType.Password
+                } else {
+                    androidx.compose.ui.text.input.KeyboardType.Uri
+                },
+            ),
             textStyle = androidx.compose.ui.text.TextStyle(color = Mist, fontSize = 20.sp, fontFamily = FontFamily.Monospace),
             visualTransformation = if (secret) {
                 androidx.compose.ui.text.input.PasswordVisualTransformation()

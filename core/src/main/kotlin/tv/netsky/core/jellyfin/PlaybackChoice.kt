@@ -26,6 +26,11 @@ data class AudioChoice(
     val channels: Int? = null,
 )
 
+data class ChapterMark(
+    val name: String,
+    val startMs: Long,
+)
+
 /**
  * What to play after asking Jellyfin the same question an Emby-style client asks:
  * PlaybackInfo, then direct play when the file allows it, otherwise the transcode URL.
@@ -37,14 +42,16 @@ data class PlayChoice(
     val mediaSourceId: String?,
     val subtitles: List<RemoteSubtitle>,
     val audio: List<AudioChoice>,
+    val chapters: List<ChapterMark> = emptyList(),
     /** Seek the local player here. Zero when the server stream already starts at the resume point. */
     val startMs: Long,
 )
 
 object JellyfinPlayback {
-    fun requestJson(userId: String, startMs: Long, maxBitrate: Int = 20_000_000): String {
+    fun requestJson(userId: String, startMs: Long, maxBitrate: Int = 120_000_000): String {
         val ticks = startMs.coerceAtLeast(0) * 10_000
-        return """{"UserId":${json(userId)},"MaxStreamingBitrate":$maxBitrate,"StartTimeTicks":$ticks,"AutoOpenLiveStream":false,"DeviceProfile":{"MaxStreamingBitrate":$maxBitrate,"DirectPlayProfiles":[{"Type":"Video","Container":"mp4,mkv,avi,ts,m4v,mov,webm","VideoCodec":"h264,hevc,vp9,av1","AudioCodec":"aac,mp3,ac3,eac3,opus,flac,vorbis,truehd"}],"TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac"}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"},{"Format":"srt","Method":"External"},{"Format":"subrip","Method":"External"}]}}"""
+        val bitrate = maxBitrate.coerceAtLeast(40_000_000)
+        return """{"UserId":${json(userId)},"MaxStreamingBitrate":$bitrate,"StartTimeTicks":$ticks,"AutoOpenLiveStream":false,"DeviceProfile":{"MaxStreamingBitrate":$bitrate,"MaxStaticBitrate":$bitrate,"DirectPlayProfiles":[{"Type":"Video","Container":"mp4,mkv,avi,ts,mpegts,m4v,mov,webm","VideoCodec":"h264,hevc,h265,vp9,av1,mpeg2video,mpeg4","AudioCodec":"aac,mp3,ac3,eac3,opus,flac,vorbis,truehd,dts,dca,pcm,alac,mlp"}],"TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"6"}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"},{"Format":"srt","Method":"External"},{"Format":"subrip","Method":"External"}]}}"""
     }
 
     fun choose(raw: String, baseUrl: String, itemId: String, preferDirect: Boolean, startMs: Long): PlayChoice? {
@@ -59,8 +66,7 @@ object JellyfinPlayback {
         val sessionId = text(root["PlaySessionId"]) ?: sourceId ?: "netsky"
         val directUrl = absolute(baseUrl, text(source["DirectStreamUrl"]))
         val transcodeUrl = absolute(baseUrl, text(source["TranscodingUrl"]))
-        val supportsDirect = bool(source["SupportsDirectPlay"]) || bool(source["SupportsDirectStream"]) || directUrl != null
-        val useDirect = preferDirect && supportsDirect && directUrl != null
+        val useDirect = preferDirect && directUrl != null
         val url = if (useDirect) directUrl else transcodeUrl ?: directUrl ?: return null
         val subtitles = subtitles(baseUrl, itemId, source, sourceId)
         return PlayChoice(
@@ -70,6 +76,7 @@ object JellyfinPlayback {
             mediaSourceId = sourceId,
             subtitles = subtitles,
             audio = audio(source),
+            chapters = chapters(source),
             startMs = if (useDirect || transcodeUrl == null) startMs.coerceAtLeast(0) else 0L,
         )
     }
@@ -85,6 +92,16 @@ object JellyfinPlayback {
             val title = text(stream["DisplayTitle"]) ?: text(stream["Title"])
             val label = title ?: listOfNotNull(language, channels?.let { "${it}ch" }).joinToString(" ").ifBlank { "Audio ${index + 1}" }
             AudioChoice(index, label, language, channels)
+        }
+    }
+
+    private fun chapters(source: JsonObject): List<ChapterMark> {
+        val marks = source["Chapters"] as? JsonArray ?: return emptyList()
+        return marks.mapNotNull { node ->
+            val chapter = node as? JsonObject ?: return@mapNotNull null
+            val ticks = (chapter["StartPositionTicks"] as? JsonPrimitive)?.content?.toLongOrNull() ?: return@mapNotNull null
+            val name = text(chapter["Name"]) ?: "Chapter"
+            ChapterMark(name, ticks / 10_000)
         }
     }
 
