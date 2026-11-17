@@ -806,11 +806,16 @@ class Backend(
             }
             items[library.id] = collected
         }
+        val clock = java.util.Calendar.getInstance()
         RetroPlanner.build(
             RetroInput(
                 libraries = libraries,
                 itemsByLibrary = items,
                 options = settings.settings.value.retro.toOptions(),
+                seasons = tv.netsky.core.catalog.HouseCalendar.surfStations(
+                    clock.get(java.util.Calendar.MONTH) + 1,
+                    clock.get(java.util.Calendar.DAY_OF_MONTH),
+                ),
             ),
         )
     }
@@ -1235,4 +1240,11 @@ fun previewHome(settings: NetSkySettings): OnDemandHome = ShowcaseCatalog.home(s
 
 fun previewGuide(settings: NetSkySettings): GuideSnapshot = ShowcaseCatalog.guide(System.currentTimeMillis() / 1000, settings)
 
-fun previewRetro(settings: NetSkySettings): List<RetroChannel> = ShowcaseCatalog.retro(settings.retro)
+fun previewRetro(settings: NetSkySettings): List<RetroChannel> {
+    val clock = java.util.Calendar.getInstance()
+    return ShowcaseCatalog.retro(
+        settings.retro,
+        clock.get(java.util.Calendar.MONTH) + 1,
+        clock.get(java.util.Calendar.DAY_OF_MONTH),
+    )
+}

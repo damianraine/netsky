@@ -216,7 +216,7 @@ private val Section.label: String
         Section.MOVIES -> "Movies"
         Section.LIST -> "My List"
         Section.LIVE -> "Live"
-        Section.RETRO -> "Retro"
+        Section.RETRO -> "Surf"
         Section.SETTINGS -> "Settings"
     }
 
@@ -354,18 +354,18 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val lit = selected || focused
     Text(
         label,
-        color = if (lit) Ink else Mist,
-        fontSize = 15.sp,
+        color = if (lit) Ink else Color.White,
+        fontSize = 18.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         modifier = Modifier
-            .padding(start = 6.dp)
+            .padding(start = 8.dp)
             .clip(RoundedCornerShape(20.dp))
-            .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
-            .background(if (lit) Color.White else Color.Transparent)
+            .border(if (focused) 3.dp else 2.dp, if (focused) Gold else Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+            .background(if (lit) Color.White else Color.White.copy(alpha = 0.22f))
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 
@@ -440,7 +440,7 @@ private fun BrowseScreen(
                 StatusLine(error ?: "Nothing filed under $letter")
             } else {
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(128.dp),
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(108.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -449,7 +449,7 @@ private fun BrowseScreen(
                     gridItems(shown, key = { it.id }) { item ->
                         FocusCard(onClick = {
                             if (offline) playSaved(container, navigator, item) else navigator.push(Route.Detail(item.id))
-                        }, modifier = Modifier.height(210.dp)) {
+                        }, modifier = Modifier.height(168.dp)) {
                             val urls = if (preview || offline) emptyList() else container.backend.posterUrls(item)
                             ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
                             Text(
@@ -606,7 +606,7 @@ private fun PosterRow(
             itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                 FocusCard(
                     onClick = { onOpen(item) },
-                    modifier = Modifier.width(168.dp).height(252.dp),
+                    modifier = Modifier.width(136.dp).height(200.dp),
                     onFocus = {
                         if (flying) {
                             lastIndex = index
@@ -675,7 +675,22 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
     val openSeason = seasonNumber
     val inSeason = episodes.filter { openSeason == null || it.seasonNumber == openSeason }
-    var focusedId by remember(openSeason) { mutableStateOf(inSeason.firstOrNull { !it.played }?.id ?: inSeason.firstOrNull()?.id) }
+    var focusedId by remember(openSeason) {
+        mutableStateOf(
+            inSeason.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }?.id
+                ?: inSeason.firstOrNull { !it.played }?.id
+                ?: inSeason.firstOrNull()?.id,
+        )
+    }
+    var opened by remember(series.id) { mutableStateOf(false) }
+    LaunchedEffect(episodes, opened) {
+        if (opened || episodes.isEmpty()) return@LaunchedEffect
+        val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
+            ?: episodes.firstOrNull { !it.played }
+            ?: episodes.firstOrNull()
+        next?.seasonNumber?.let { seasonNumber = it }
+        opened = true
+    }
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
     val backdrop = if (preview) emptyList() else container.backend.backdropUrls(current)
     val logos = if (preview) emptyList() else container.backend.logoUrls(current)
@@ -718,20 +733,26 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         }
                     }
                 }
+                val episodesLeft = episodes.count { !it.played }
                 Text(
-                    "Seasons (${numbers.size.coerceAtLeast(seasons.size)})",
+                    buildString {
+                        append("Seasons (${numbers.size.coerceAtLeast(seasons.size)})")
+                        if (episodes.isNotEmpty()) append("  ·  ").append(if (episodesLeft == 0) "watched" else "$episodesLeft left")
+                    },
                     color = Mist,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.height(280.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.height(250.dp)) {
                     items(numbers, key = { it }) { number ->
                         val season = seasons.firstOrNull { it.seasonNumber == number }
-                        val count = season?.childCount ?: episodes.count { it.seasonNumber == number }
+                        val inThisSeason = episodes.filter { it.seasonNumber == number }
+                        val count = season?.childCount ?: inThisSeason.size
+                        val left = inThisSeason.count { !it.played }
                         val year = season?.year ?: current.year
-                        Column(Modifier.width(148.dp)) {
-                            FocusCard(onClick = { seasonNumber = number }, modifier = Modifier.fillMaxWidth().height(222.dp), shape = RoundedCornerShape(10.dp)) {
+                        Column(Modifier.width(124.dp)) {
+                            FocusCard(onClick = { seasonNumber = number }, modifier = Modifier.fillMaxWidth().height(186.dp), shape = RoundedCornerShape(10.dp)) {
                                 Box(Modifier.fillMaxSize()) {
                                     if (season != null && !preview) {
                                         ServerImage(container.backend.showPosterUrls(season).ifEmpty { container.backend.posterUrls(season) }, season.artworkSeed, current.title, Modifier.fillMaxSize())
@@ -747,8 +768,13 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                     )
                                 }
                             }
-                            Text(current.title, color = Mist, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                            Text(year?.toString().orEmpty(), color = Dim, fontSize = 12.sp)
+                            Text(current.title, color = Mist, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                            Text(
+                                listOfNotNull(year?.toString(), if (inThisSeason.isEmpty()) null else if (left == 0) "watched" else "$left left").joinToString("  ·  "),
+                                color = Dim,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
@@ -1505,7 +1531,7 @@ private fun RetroScreen(
     }
     if (offline) {
         Column(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.Center) {
-            Text("Retro is built from Jellyfin.", color = Mist, fontSize = 22.sp)
+            Text("Surf is built from Jellyfin.", color = Mist, fontSize = 22.sp)
             Spacer(Modifier.height(16.dp))
             ActionButton("Online") { navigator.push(Route.Setup) }
         }
@@ -1518,7 +1544,7 @@ private fun RetroScreen(
     val now = System.currentTimeMillis()
     Column(Modifier.fillMaxSize().background(Ink)) {
         Text(
-            "RETRO  ·  NOW AND NEXT",
+            "SURF  ·  NOW AND NEXT",
             color = Gold,
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
@@ -1688,10 +1714,23 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         return
     }
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        val window = (view.context as? android.app.Activity)?.window
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            view.keepScreenOn = false
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
     val scope = rememberCoroutineScope()
     val player = remember(spec.url, spec.localFile) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
         val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         val load = if (live) {
             androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
@@ -1706,10 +1745,28 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 .build()
         }
         ExoPlayer.Builder(context)
+            .setRenderersFactory(renderers)
             .setLoadControl(load)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .build()
-            .also { it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT }
+            .also { built ->
+                built.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                built.setAudioAttributes(
+                    androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(),
+                    true,
+                )
+                built.trackSelectionParameters = built.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioMimeTypes(
+                        MimeTypes.AUDIO_AAC,
+                        MimeTypes.AUDIO_MPEG,
+                        MimeTypes.AUDIO_AC3,
+                        MimeTypes.AUDIO_E_AC3,
+                    )
+                    .build()
+            }
     }
     DisposableEffect(player, spec.url) {
         val subtitles = spec.subtitles.map { track ->
@@ -1747,6 +1804,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var loadedSubtitles by remember(spec.url) { mutableStateOf<List<LoadedSubtitle>>(emptyList()) }
     var subsReady by remember(spec.url) { mutableStateOf(false) }
     val tunedAtMs = remember(spec.url) { System.currentTimeMillis() }
+    val directUrl = remember(spec.channelId ?: spec.url) { spec.url }
+    var triedAudio by remember(spec.channelId ?: spec.url) { mutableStateOf(false) }
     var audioOpen by remember(spec.url) { mutableStateOf(false) }
     var subsOpen by remember(spec.url) { mutableStateOf(false) }
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
@@ -1801,6 +1860,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val at = next.resumePositionMs ?: 0L
         scope.openAndPlay(container, navigator) { container.backend.openItem(next, if (at > 15_000) at else 0L) }
     }
+    fun rescueSilentChannel(tracks: Tracks) {
+        if (triedAudio || spec.url.contains("profile=webtv-h264-aac")) return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+        if (audio.isEmpty()) return
+        val playable = audio.any { group -> (0 until group.length).any { group.isTrackSupported(it) } }
+        if (playable) return
+        triedAudio = true
+        container.playback.play(spec.copy(url = directUrl.substringBefore('?') + "?profile=webtv-h264-aac-mpegts"))
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -1814,9 +1882,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             override fun onTracksChanged(tracks: Tracks) {
                 loadedSubtitles = loadedSubtitles(player)
                 if (tracks.groups.isNotEmpty()) subsReady = true
+                choosePlayableAudio(player)
+                if (spec.kind == tv.netsky.core.model.PlayKind.LIVE) rescueSilentChannel(tracks)
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (spec.kind == tv.netsky.core.model.PlayKind.LIVE && spec.url != directUrl) {
+                    triedAudio = true
+                    container.playback.play(spec.copy(url = directUrl))
+                    return
+                }
                 playbackError = playbackDenial(error)
                 player.pause()
             }
@@ -2484,6 +2559,38 @@ private data class LoadedSubtitle(
     val index: Int,
 )
 
+private fun choosePlayableAudio(player: Player) {
+    val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+    var bestGroup: androidx.media3.common.TrackGroup? = null
+    var bestIndex = -1
+    var bestScore = -1
+    groups.forEach { group ->
+        for (index in 0 until group.length) {
+            if (!group.isTrackSupported(index)) continue
+            val mime = group.getTrackFormat(index).sampleMimeType.orEmpty()
+            val score = when {
+                mime.contains("aac", ignoreCase = true) || mime.contains("mp4a", ignoreCase = true) -> 40
+                mime.contains("mpeg", ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> 30
+                else -> 10
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestGroup = group.mediaTrackGroup
+                bestIndex = index
+            }
+        }
+    }
+    val group = bestGroup ?: return
+    val already = groups.any { candidate ->
+        (0 until candidate.length).any { candidate.isTrackSelected(it) && candidate.mediaTrackGroup == group && it == bestIndex }
+    }
+    if (already) return
+    player.trackSelectionParameters = player.trackSelectionParameters
+        .buildUpon()
+        .setOverrideForType(TrackSelectionOverride(group, bestIndex))
+        .build()
+}
+
 private fun loadedSubtitles(player: Player): List<LoadedSubtitle> {
     val found = mutableListOf<LoadedSubtitle>()
     player.currentTracks.groups.forEach { group ->
@@ -2507,6 +2614,50 @@ private fun spokenTime(ms: Long): String {
     return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m ${seconds}s"
 }
 
+@Composable
+fun SeasonCorners(look: HouseLook) {
+    if (look == HouseLook.ORDINARY) return
+    Box(Modifier.fillMaxSize()) {
+        if (look == HouseLook.CHRISTMAS) {
+            Image(
+                painterResource(tv.netsky.app.R.drawable.festive_garland),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(40.dp),
+            )
+            Image(
+                painterResource(tv.netsky.app.R.drawable.festive_holly),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 22.dp).size(92.dp).clip(CircleShape),
+            )
+            Image(
+                painterResource(tv.netsky.app.R.drawable.festive_bauble),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 30.dp).size(64.dp).clip(CircleShape),
+            )
+            Image(
+                painterResource(tv.netsky.app.R.drawable.festive_snowflake),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(42.dp).clip(CircleShape),
+            )
+            Image(
+                painterResource(tv.netsky.app.R.drawable.festive_holly),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(48.dp).clip(CircleShape),
+            )
+        } else {
+            Box(Modifier.fillMaxSize().drawBehind {
+                dress(look)
+                dressDown(look)
+            })
+        }
+    }
+}
+
 private fun DrawScope.dress(look: HouseLook) {
     when (look) {
         HouseLook.CHRISTMAS -> Unit
@@ -2522,6 +2673,28 @@ private fun DrawScope.dress(look: HouseLook) {
             }
         }
         HouseLook.ORDINARY -> Unit
+    }
+}
+
+private fun DrawScope.dressDown(look: HouseLook) {
+    when (look) {
+        HouseLook.HALLOWEEN -> {
+            var y = 90f
+            while (y < size.height - 30f) {
+                bat(Offset(6f, y))
+                bat(Offset(size.width - 72f, y + 36f))
+                y += 150f
+            }
+        }
+        HouseLook.BONFIRE -> {
+            var y = 36f
+            while (y < size.height) {
+                drawCircle(Color(0xFFFF6A2A), radius = 4f, center = Offset(14f, y))
+                drawCircle(Color(0xFFF2C14E), radius = 2.5f, center = Offset(size.width - 16f, y + 18f))
+                y += 52f
+            }
+        }
+        else -> Unit
     }
 }
 

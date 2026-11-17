@@ -1,6 +1,7 @@
 package tv.netsky.core.showcase
 
 import tv.netsky.core.NetSkyInfo
+import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
@@ -151,12 +152,13 @@ object ShowcaseCatalog {
 
     fun item(id: String): MediaItem? = (movies() + series() + episodes()).firstOrNull { it.id == id }
 
-    fun retro(settings: RetroSettings = RetroSettings()): List<RetroChannel> = RetroPlanner.build(
+    fun retro(settings: RetroSettings = RetroSettings(), month: Int = 12, day: Int = 20): List<RetroChannel> = RetroPlanner.build(
         RetroInput(
             libraries = libraries(),
             itemsByLibrary = mapOf(MOVIE_LIBRARY to movies(), SHOW_LIBRARY to episodes()),
             options = settings.toOptions(),
             shuffleSeed = 20_200_101,
+            seasons = HouseCalendar.surfStations(month, day),
         ),
     )
 

@@ -361,23 +361,24 @@ class CoreLogicTest {
             includeSurprise = false,
         )))
         assertTrue(quiet.isEmpty())
-        val festive = RetroPlanner.build(
-            input.copy(
-                itemsByLibrary = mapOf(
-                    "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),
-                ),
-                options = RetroOptions(
-                    groupByLibrary = false,
-                    groupByGenre = false,
-                    groupByDecade = false,
-                    seriesMarathons = false,
-                    includeShorts = false,
-                    includeEpics = false,
-                    includeSurprise = false,
-                ),
+        val festiveInput = input.copy(
+            itemsByLibrary = mapOf(
+                "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),
+            ),
+            options = RetroOptions(
+                groupByLibrary = false,
+                groupByGenre = false,
+                groupByDecade = false,
+                seriesMarathons = false,
+                includeShorts = false,
+                includeEpics = false,
+                includeSurprise = false,
             ),
         )
+        val festive = RetroPlanner.build(festiveInput)
         assertEquals(listOf("CHRISTMAS"), festive.map { it.name })
+        val outOfSeason = RetroPlanner.build(festiveInput.copy(seasons = emptySet()))
+        assertTrue(outOfSeason.none { it.name == "CHRISTMAS" })
     }
 
     @Test
@@ -548,6 +549,10 @@ class CoreLogicTest {
         assertEquals(md5, HttpDigest.md5Challenge(listOf(sha, md5)))
         assertTrue(HttpDigest.authorization("damo", "damo", "GET", "/api/serverinfo", md5)!!.startsWith("Digest "))
 
+        assertFalse(HouseCalendar.surfStations(11, 17).contains("Christmas"))
+        assertTrue(HouseCalendar.surfStations(12, 24).contains("Christmas"))
+        assertTrue(HouseCalendar.surfStations(1, 6).contains("Christmas"))
+        assertFalse(HouseCalendar.surfStations(1, 7).contains("Christmas"))
         assertTrue(Christmas.inSeason(12, 25))
         assertTrue(Christmas.inSeason(11, 6))
         assertTrue(Christmas.inSeason(1, 6))

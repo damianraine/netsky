@@ -53,6 +53,18 @@ object HouseCalendar {
         else -> HouseLook.ORDINARY
     }
 
+    /**
+     * Stations on Surf. Christmas is December through Twelfth Night, not the longer
+     * holly season on the shelves. Halloween and Bonfire stay inside their own fortnight.
+     */
+    fun surfStations(month: Int, day: Int): Set<String> {
+        val names = mutableSetOf<String>()
+        if (showHalloween(month, day)) names += "Halloween"
+        if (month == 11 && day in 1..5) names += "Bonfire Night"
+        if (month == 12 || (month == 1 && day <= 6)) names += "Christmas"
+        return names
+    }
+
     private fun between(month: Int, day: Int, fromMonth: Int, fromDay: Int, toMonth: Int, toDay: Int): Boolean {
         val value = month * 100 + day
         return value in (fromMonth * 100 + fromDay)..(toMonth * 100 + toDay)

@@ -84,6 +84,8 @@ data class RetroInput(
     val itemsByLibrary: Map<String, List<MediaItem>>,
     val options: RetroOptions = RetroOptions(),
     val shuffleSeed: Int = 20_200_101,
+    /** Seasonal station names that are allowed today. Empty skips Christmas, Halloween, and Bonfire. */
+    val seasons: Set<String> = setOf("Christmas", "Halloween", "Bonfire Night"),
 )
 
 /**
@@ -130,9 +132,15 @@ object RetroPlanner {
         }
 
         val pool = input.itemsByLibrary.values.flatten()
-        add("Christmas", "Christmas shows and films", RetroChannelKind.GENRE, TeletextColor.GREEN, pool.filter { Christmas.matches(it) }, false)
-        add("Halloween", "Halloween", RetroChannelKind.GENRE, TeletextColor.MAGENTA, pool.filter { Halloween.matches(it) }, false)
-        add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, false)
+        if ("Christmas" in input.seasons) {
+            add("Christmas", "Christmas shows and films", RetroChannelKind.GENRE, TeletextColor.GREEN, pool.filter { Christmas.matches(it) }, false)
+        }
+        if ("Halloween" in input.seasons) {
+            add("Halloween", "Halloween", RetroChannelKind.GENRE, TeletextColor.MAGENTA, pool.filter { Halloween.matches(it) }, false)
+        }
+        if ("Bonfire Night" in input.seasons) {
+            add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, false)
+        }
 
         if (options.groupByLibrary) {
             input.libraries.filter { it.kind.isVideo }.forEach { library ->
