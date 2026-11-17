@@ -82,7 +82,7 @@ jobs:
 
           Built from ${GITHUB_SHA}.
 
-          Sideload build. Signed with the public CI debug key so a Fire TV can install it. This is not an Amazon Appstore signature.
+          Sideload build. Signed with the public key in app/netsky-sideload.jks so a Fire TV can install an update over the last copy. This is not an Amazon Appstore signature. If a copy from before 1.7.1 says App not installed, uninstall NetSky once and install this file.
 
           Install on a television that already trusts your computer:
 

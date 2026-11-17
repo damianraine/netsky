@@ -100,7 +100,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         }
         return try {
             context.startActivity(install)
-            "Confirm the install on the television."
+            "Confirm the install. If it says the app was not installed, uninstall NetSky once and install this file. The signing key is fixed from 1.7.1 on."
         } catch (_: Exception) {
             "The television would not open the installer."
         }

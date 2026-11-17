@@ -18,11 +18,20 @@ android {
         versionName = libs.versions.appVersion.get()
     }
 
+    signingConfigs {
+        create("sideload") {
+            // The same public key on every build, so an update can replace the installed app.
+            storeFile = file("netsky-sideload.jks")
+            storePassword = "netsky-sideload"
+            keyAlias = "netsky"
+            keyPassword = "netsky-sideload"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Public sideload builds are signed with the CI debug key so a Fire TV can install them.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("sideload")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

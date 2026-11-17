@@ -317,16 +317,17 @@ class Backend(
     }
 
     suspend fun discover(onProgress: (String) -> Unit): List<DiscoveredServer> = withContext(Dispatchers.IO) {
+        suspend fun report(message: String) = withContext(Dispatchers.Main) { onProgress(message) }
         val found = linkedMapOf<String, DiscoveredServer>()
         remembered().forEach { found[it.id] = it }
-        onProgress(if (found.isEmpty()) "asking who is JellyfinServer" else "checking the servers from last time")
+        report(if (found.isEmpty()) "asking who is JellyfinServer" else "checking the servers from last time")
         session.vault.value.jellyfin?.baseUrl?.let { base -> probeJellyfin(base, http)?.let { found[it.id] = it } }
         session.vault.value.tvheadend?.baseUrl?.let { base -> probeTvHeadend(base, http)?.let { found[it.id] = it } }
         discoverJellyfin().forEach { found.putIfAbsent(it.id, it) }
         val config = settings.settings.value.discovery
         if (config.probeTvHeadend || config.probeJellyfinHttp) {
             val hosts = localHosts()
-            onProgress("knocking on ${hosts.size} doors, politely")
+            report("knocking on ${hosts.size} doors, politely")
             val gate = Semaphore(24)
             val probed = coroutineScope {
                 hosts.map { host ->

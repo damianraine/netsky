@@ -292,6 +292,7 @@ private fun ServerPanesStacked(
         error = jellyError,
         onSubmit = onJelly,
         modifier = Modifier.fillMaxWidth(),
+        scroll = false,
     )
     LoginPane(
         title = "TVHeadend",
@@ -311,6 +312,7 @@ private fun ServerPanesStacked(
         error = tvhError,
         onSubmit = onTvh,
         modifier = Modifier.fillMaxWidth(),
+        scroll = false,
     )
 }
 
@@ -333,13 +335,15 @@ private fun LoginPane(
     error: String?,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
+    scroll: Boolean = true,
 ) {
     var editing by remember { mutableStateOf(!signedIn) }
     LaunchedEffect(signedIn) { if (signedIn) editing = false }
+    val scrolling = if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Column(
         modifier
             .background(Panel, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-            .verticalScroll(rememberScrollState())
+            .then(scrolling)
             .padding(16.dp),
     ) {
         Text(title, color = Mist, fontWeight = FontWeight.Black, fontSize = 26.sp)
