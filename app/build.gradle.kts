@@ -99,7 +99,6 @@ dependencies {
     implementation(libs.datastore)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
-    implementation(libs.media3.ffmpeg)
     implementation(libs.media3.okhttp)
     implementation(libs.media3.ui)
     coreLibraryDesugaring(libs.desugar)

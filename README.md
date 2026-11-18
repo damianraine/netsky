@@ -55,7 +55,7 @@ On first boot, with nothing saved, NetSky listens for Jellyfin's `"who is Jellyf
 
 **Playback.** Tap the picture, or press up, and a bar comes up: play, pause, skip back, skip on, audio, subtitles, speed, and Stats. Stats lists the stream and every audio and video track, including ones this television cannot decode. The bar leaves on its own. It does not sit on the film. Left and right, while the bar is hidden, skip ten seconds, and another press in the same moment jumps further. If Jellyfin has marked an intro, recap, or credits, a skip button appears for that stretch. When an episode finishes and you do not press anything, the next episode starts. Progress is reported back to Jellyfin.
 
-**Live.** A now-and-next guide. TVHeadend first for channels, programmes, and icons. A free XMLTV file you supply can fill gaps. A free logo folder you host is last. If the sign-in fails, the card says why: bad password, no API access, nothing listening, or the address could not be found. Channels whose sound is AC-3 play on the television's own decoder. Channels that only carry MPEG Layer II, which this stick cannot decode, are decoded in the app. The picture is left alone.
+**Live.** A now-and-next guide. TVHeadend first for channels, programmes, and icons. A free XMLTV file you supply can fill gaps. A free logo folder you host is last. If the sign-in fails, the card says why: bad password, no API access, nothing listening, or the address could not be found. The stream address is left alone. AC-3 plays on the television. A channel that only carries MPEG Layer II still shows a picture, and stays silent, because this stick has no decoder for that sound.
 
 **Surf.** Made-up channels built from the Jellyfin libraries: Friends, The Inbetweeners, comedy shows, a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Comedy on Surf is shows only. Each channel has a 12-hour guide with start times, and the gold line moves through it. When the 12 hours are up the order is shuffled and the guide starts again. Open a listing and that channel keeps playing into the next one. Settings has Reset Surf, which throws that guide away and starts a new 12 hours in a new order. The Christmas station is only there in December and through Twelfth Night. Halloween and Bonfire Night come and go with their own fortnight.
 
@@ -105,6 +105,6 @@ The legal wording is the warranty disclaimer in the [Apache-2.0 licence](LICENSE
 
 ## Licence
 
-Code is [Apache-2.0](LICENSE). Third-party logo packs stay under their own licences. MPEG Layer II audio is decoded with FFmpeg, shipped as `libffmpegJNI.so` under LGPL-2.1-or-later. The library is `io.put:media3-ffmpeg-decoder`. It is not mixed into the Apache code.
+Code is [Apache-2.0](LICENSE). Third-party logo packs stay under their own licences.
 
 Not affiliated with Netflix, Sky, Amazon, Jellyfin, or TVHeadend.
