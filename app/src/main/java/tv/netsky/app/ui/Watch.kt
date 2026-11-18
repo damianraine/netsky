@@ -1586,7 +1586,8 @@ private fun RetroScreen(
             now = System.currentTimeMillis()
         }
     }
-    val blockStart = SurfSchedule.blockStart(now)
+    val surfOrigin = settings.retro.surfEpochMs
+    val blockStart = SurfSchedule.blockStart(now, surfOrigin)
     val blockEnd = blockStart + SurfSchedule.BLOCK_MS
     val hourWidth = 150.dp
     val timelineWidth = hourWidth * 12
@@ -1632,7 +1633,7 @@ private fun RetroScreen(
         }
         LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             items(channels, key = { it.number }) { channel ->
-                val listings = SurfSchedule.guide(channel.items, channel.number, now)
+                val listings = SurfSchedule.guide(channel.items, channel.number, now, surfOrigin)
                 val onAir = SurfSchedule.onAir(listings, now)
                 val color = teletext(channel.color)
                 Row(Modifier.fillMaxWidth().height(78.dp).padding(bottom = 4.dp)) {
@@ -1738,6 +1739,23 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
                     }
                 }
             }
+        }
+        item {
+            var surfNote by remember { mutableStateOf<String?>(null) }
+            Pill("Reset Surf") {
+                scope.launch {
+                    container.settings.update { current ->
+                        current.copy(retro = current.retro.copy(surfEpochMs = System.currentTimeMillis()))
+                    }
+                    surfNote = "Surf starts again from now, in a new order."
+                }
+            }
+            Text(
+                surfNote ?: "Throws the guide away and shuffles every channel.",
+                color = Dim,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
         item {
             Pill(if (settings.live.sort == ChannelSort.NUMBER) "guide sorted by number" else "guide sorted by name") {
@@ -1960,7 +1978,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val channel = container.playback.surfChannels.firstOrNull { it.number == number }
             ?: container.shelves.retro().firstOrNull { it.number == number }
             ?: return@LaunchedEffect
-        val next = SurfSchedule.following(channel.items, number, started) ?: return@LaunchedEffect
+        val origin = container.settings.settings.value.retro.surfEpochMs
+        val next = SurfSchedule.following(channel.items, number, started, origin) ?: return@LaunchedEffect
         try {
             val follow = container.backend.openItem(next.item, 0L).copy(
                 kind = tv.netsky.core.model.PlayKind.RETRO,

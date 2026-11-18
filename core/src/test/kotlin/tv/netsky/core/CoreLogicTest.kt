@@ -477,6 +477,14 @@ class CoreLogicTest {
         assertTrue(differed)
         assertTrue(SurfSchedule.guide(emptyList(), 1, now).isEmpty())
         assertNull(SurfSchedule.onAir(emptyList(), now))
+        val origin = now
+        assertEquals(origin, SurfSchedule.blockStart(now, origin))
+        assertEquals(origin, SurfSchedule.guide(items, 4, now, origin).first().startEpochMs)
+        val reshuffled = (1..8).any { channel ->
+            SurfSchedule.lineup(items, origin, channel, origin).map { it.id } !=
+                SurfSchedule.lineup(items, origin + 90_000, channel, origin + 90_000).map { it.id }
+        }
+        assertTrue(reshuffled)
     }
 
     @Test

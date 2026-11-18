@@ -285,6 +285,8 @@ data class RetroSettings(
     val maxItemsPerChannel: Int = 40,
     val maxGenreChannels: Int = 8,
     val minEpisodesForMarathon: Int = 2,
+    /** When this is set, Surf blocks start from this moment instead of the clock. */
+    val surfEpochMs: Long = 0,
 )
 
 @Serializable
