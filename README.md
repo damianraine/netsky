@@ -2,7 +2,7 @@
 
 the living room, rewired.
 
-[![version 1.7.14](https://img.shields.io/badge/version-1.7.14-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![version 1.7.15](https://img.shields.io/badge/version-1.7.15-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![download netsky.apk](https://img.shields.io/badge/download-netsky.apk-F2C14E?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F6F3EA?style=flat-square)](LICENSE)
 [![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-7DFFB3?style=flat-square)](#requirements)
@@ -18,7 +18,7 @@ The installable build is published by GitHub Actions. It is not stored in git.
 
 **[Download netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)**
 
-That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.14` also publishes a numbered release, marked latest, with the same asset name.
+That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.15` also publishes a numbered release, marked latest, with the same asset name.
 
 The APK is signed with the public sideload key in `app/netsky-sideload.jks` (password `netsky-sideload`). It is not an Amazon Appstore signature. Builds before 1.7.1 used a new key each time, so the television says "App not installed" if you try to update those copies. Uninstall NetSky once, then install this file. Later updates install over the top. If the link answers 404, the workflow is still running.
 
@@ -43,7 +43,7 @@ On first boot, with nothing saved, NetSky listens for Jellyfin's `"who is Jellyf
 
 ## What you can do
 
-**Home.** Continue Watching, Next Up, your libraries, and whatever season the calendar is in. A TV episode on Continue Watching or Next Up shows the **series poster**, with the episode name underneath (`S2 E4 · The Bell`). Films keep their own poster. Next Up opens that episode's season straight away. The seasons stay on the device, so the next visit does not wait on the server.
+**Home.** A black billboard, then rows of posters. Continue Watching, Next Up, and the other headings are titles, not buttons. A TV episode on Continue Watching or Next Up shows the **series poster**, with the episode name underneath (`S2 E4 · The Bell`). Films keep their own poster. Next Up opens that episode's season straight away. The seasons stay on the device, so the next visit does not wait on the server. The holly stays across the top through Twelfth Night. Leaving a live channel returns you to that channel on the guide.
 
 **Shows and Movies.** Each has an A to Z rail down the side, and the genres for that kind of title live on the page. Open a letter, or a genre, and skim.
 
@@ -89,7 +89,7 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 
 | | |
 | --- | --- |
-| App | 1.7.14 (versionCode 23) |
+| App | 1.7.15 (versionCode 24) |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 

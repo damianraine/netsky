@@ -26,25 +26,20 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 
-val Ink = Color(0xFF06101C)
-val InkDeep = Color(0xFF03070E)
-val Panel = Color(0xFF101C2E)
-val Line = Color(0xFF2C4664)
-val Sky = Color(0xFF5CE1FF)
+val Ink = Color(0xFF141414)
+val InkDeep = Color(0xFF000000)
+val Panel = Color(0xFF1A1A1A)
+val Line = Color(0xFF2A2A2A)
+val Sky = Color(0xFFE5E5E5)
 val Gold = Color(0xFFF2C14E)
-val Coral = Color(0xFFFF5A7A)
-val Mist = Color(0xFFF6F3EA)
-val Dim = Color(0xFF9AABC0)
+val Coral = Color(0xFFE50914)
+val Mist = Color(0xFFFFFFFF)
+val Dim = Color(0xFFB3B3B3)
 val Good = Color(0xFF7DFFB3)
 val Ember = Color(0xFFFF6A2A)
 val Pine = Color(0xFF9DFFC8)
 
-fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = when (look) {
-    tv.netsky.core.catalog.HouseLook.HALLOWEEN -> Color(0xFF140810)
-    tv.netsky.core.catalog.HouseLook.BONFIRE -> Color(0xFF1A0C06)
-    tv.netsky.core.catalog.HouseLook.CHRISTMAS -> Color(0xFF07140E)
-    tv.netsky.core.catalog.HouseLook.ORDINARY -> Ink
-}
+fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = Ink
 
 fun houseAccent(look: tv.netsky.core.catalog.HouseLook): Color = when (look) {
     tv.netsky.core.catalog.HouseLook.HALLOWEEN -> Ember
@@ -74,22 +69,25 @@ fun ActionButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(4.dp)
+    val fill = when {
+        primary || focused -> Color.White
+        else -> Color(0xFF333333)
+    }
     Box(
         modifier
             .scale(scale)
             .clip(shape)
-            .border(if (focused) 4.dp else 2.dp, if (focused) Sky else Color.White.copy(alpha = 0.35f), shape)
-            .background(if (focused) Color.White else if (primary) Mist else Color.White.copy(alpha = 0.16f))
+            .background(fill)
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 22.dp, vertical = 10.dp),
     ) {
-        Text(label, color = if (focused || primary) Ink else Mist, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(label, color = if (primary || focused) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -107,12 +105,12 @@ fun FocusCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "focus")
     Box(
         modifier
             .scale(scale)
             .clip(shape)
-            .border(if (focused) 4.dp else 2.dp, if (focused) Color.White else Line, shape)
+            .border(if (focused) 3.dp else 0.dp, Color.White, shape)
             .background(Panel)
             .onFocusChanged {
                 focused = it.isFocused

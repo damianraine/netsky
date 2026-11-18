@@ -156,8 +156,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     val offlineMode = vault.offline && vault.jellyfin?.accessToken.isNullOrBlank()
     Column(
-        Modifier.fillMaxSize().background(houseInk(look)).statusBarsPadding().navigationBarsPadding()
-            .drawBehind { if (look != HouseLook.CHRISTMAS) dress(look) },
+        Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding(),
     ) {
         Box(Modifier.fillMaxWidth()) {
             if (look == HouseLook.CHRISTMAS) {
@@ -187,11 +186,15 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                 )
             }
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = if (wide) 36.dp else 12.dp, vertical = if (wide) 22.dp else 12.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(
+                    start = if (look == HouseLook.CHRISTMAS) 78.dp else if (wide) 36.dp else 16.dp,
+                    end = if (wide) 36.dp else 16.dp,
+                    top = if (wide) 18.dp else 10.dp,
+                    bottom = if (wide) 10.dp else 8.dp,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("NET", color = Mist, fontWeight = FontWeight.Black, fontSize = 22.sp)
-                Text("SKY", color = houseAccent(look), fontWeight = FontWeight.Black, fontSize = 22.sp)
+                Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
                 Spacer(Modifier.width(18.dp))
                 Section.entries.forEach { entry ->
                     NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
@@ -320,9 +323,6 @@ private fun DemandScreen(
                 container = container,
                 preview = preview,
                 seriesFace = row.id == "nextup" || row.id == "resume",
-                onTitle = {
-                    if (row.id in SEASONAL_ROWS) navigator.push(Route.Collection(row.title))
-                },
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -340,20 +340,21 @@ private val SEASONAL_ROWS = setOf("christmas", "halloween", "bonfire")
 @Composable
 private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
     Text(
         mark,
-        color = if (selected || focused) Ink else Dim,
-        fontWeight = FontWeight.Bold,
+        color = if (selected || focused) Color.White else Dim,
+        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
         fontSize = 13.sp,
         modifier = Modifier
-            .padding(vertical = 2.dp)
-            .clip(shape)
-            .border(if (focused) 3.dp else 1.dp, if (focused) Sky else Color.White.copy(alpha = 0.25f), shape)
-            .background(if (selected || focused) Color.White else Color.Transparent)
+            .padding(vertical = 1.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .drawBehind {
+                if (selected || focused) {
+                    drawRect(Color.White, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                }
+            },
     )
 }
 
@@ -363,18 +364,20 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val lit = selected || focused
     Text(
         label,
-        color = if (lit) Ink else Color.White,
+        color = if (lit) Color.White else Dim,
         fontSize = 18.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
         modifier = Modifier
-            .padding(start = 8.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(if (focused) 3.dp else 2.dp, if (focused) Gold else Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
-            .background(if (lit) Color.White else Color.White.copy(alpha = 0.22f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(bottom = 6.dp)
+            .drawBehind {
+                if (lit) {
+                    drawRect(Color.White, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                }
+            },
     )
 }
 
@@ -456,17 +459,19 @@ private fun BrowseScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(shown, key = { it.id }) { item ->
-                        FocusCard(onClick = {
-                            if (offline) playSaved(container, navigator, item) else navigator.push(Route.Detail(item.id))
-                        }, modifier = Modifier.height(168.dp)) {
-                            val urls = if (preview || offline) emptyList() else container.backend.posterUrls(item)
-                            ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
+                        Column(Modifier.fillMaxWidth()) {
+                            FocusCard(onClick = {
+                                if (offline) playSaved(container, navigator, item) else navigator.push(Route.Detail(item.id))
+                            }, modifier = Modifier.fillMaxWidth().height(168.dp), shape = RoundedCornerShape(4.dp)) {
+                                val urls = if (preview || offline) emptyList() else container.backend.posterUrls(item)
+                                ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
+                            }
                             Text(
                                 item.title,
-                                color = Mist,
-                                fontSize = 11.sp,
+                                color = Color.White,
+                                fontSize = 12.sp,
                                 maxLines = 2,
-                                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+                                modifier = Modifier.padding(top = 6.dp),
                             )
                         }
                     }
@@ -547,7 +552,7 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
     val resume = item.resumePositionMs ?: 0L
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    Box(Modifier.fillMaxWidth().height(240.dp)) {
+    Box(Modifier.fillMaxWidth().height(340.dp)) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
         Box(
             Modifier.fillMaxSize().background(
@@ -561,7 +566,7 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
             Text(
                 if (show) item.seriesName ?: item.title else item.title,
                 color = Mist,
-                fontSize = 40.sp,
+                fontSize = 48.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
             )
@@ -588,34 +593,37 @@ private fun PosterRow(
     container: AppContainer,
     preview: Boolean,
     seriesFace: Boolean = false,
-    onTitle: () -> Unit = {},
     onOpen: (MediaItem) -> Unit,
 ) {
     val tone = when (title) {
         "Christmas" -> Gold
         "Halloween" -> Ember
         "Bonfire Night" -> Ember
-        else -> Mist
+        else -> Color.White
     }
     val listState = rememberLazyListState()
     var burst by remember { mutableStateOf<WhooshBurst?>(null) }
     var lastIndex by remember { mutableStateOf(0) }
     var flying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column(Modifier.padding(start = 28.dp)) {
+    Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
         Text(
-            if (title == "Christmas") "Christmas  ·  shows and films" else title,
+            if (title == "Christmas") "Christmas" else title,
             color = tone,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable { onTitle() },
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
         )
-        Spacer(Modifier.height(8.dp))
-        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(10.dp))
+        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                val show = seriesFace && item.type == MediaType.EPISODE
+                val headline = if (show) item.seriesName ?: item.title else item.title
+                val caption = if (show) episodeCaption(item) else null
+                Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
-                    modifier = Modifier.width(136.dp).height(200.dp),
+                    modifier = Modifier.fillMaxWidth().height(200.dp),
+                    shape = RoundedCornerShape(4.dp),
                     onFocus = {
                         if (flying) {
                             lastIndex = index
@@ -642,7 +650,6 @@ private fun PosterRow(
                         }
                     },
                 ) {
-                    val show = seriesFace && item.type == MediaType.EPISODE
                     val urls = if (preview) {
                         emptyList()
                     } else if (show) {
@@ -650,16 +657,10 @@ private fun PosterRow(
                     } else {
                         container.backend.posterUrls(item)
                     }
-                    val headline = if (show) item.seriesName ?: item.title else item.title
-                    val caption = if (show) episodeCaption(item) else headline
                     ServerImage(urls, item.artworkSeed, headline, Modifier.fillMaxSize())
-                    Text(
-                        caption,
-                        color = Mist,
-                        fontSize = 11.sp,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                        maxLines = 2,
-                    )
+                }
+                Text(headline, color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                if (caption != null) Text(caption, color = Dim, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
@@ -1421,8 +1422,10 @@ private fun LiveScreen(
     val channelWidth = 168.dp
     var jump by remember { mutableIntStateOf(0) }
     var placed by remember(snapshot.windowStartEpochSec, jump) { mutableStateOf(false) }
+    var followScroll by remember(snapshot.windowStartEpochSec, jump) { mutableStateOf(false) }
     LaunchedEffect(snapshot) { container.playback.liveGuide = snapshot }
     LaunchedEffect(snapshot.windowStartEpochSec, jump) {
+        followScroll = false
         while (isActive && scroll.maxValue <= 0) delay(16)
         if (!isActive || scroll.maxValue <= 0) return@LaunchedEffect
         val saved = container.playback.guideEpochSec
@@ -1432,26 +1435,49 @@ private fun LiveScreen(
         val target = (scroll.maxValue * frac).toInt() - lead
         scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
         placed = true
+        delay(120)
+        followScroll = true
     }
     LaunchedEffect(scroll, snapshot.windowStartEpochSec) {
-        snapshotFlow { placed to (scroll.value to scroll.maxValue) }.collect { (ready, pair) ->
+        snapshotFlow { followScroll to placed to (scroll.value to scroll.maxValue) }.collect { (ready, pair) ->
+            val (following, placedNow) = ready
             val (value, max) = pair
-            if (!ready || max <= 0) return@collect
+            if (!following || !placedNow || max <= 0) return@collect
             val frac = value.toFloat() / max.toFloat()
             container.playback.guideEpochSec = snapshot.windowStartEpochSec + (span * frac).toLong()
         }
     }
-    var lined by remember { mutableStateOf(false) }
+    val restoreId = container.playback.guideChannelId
+    val rowFocus = remember { FocusRequester() }
+    var restored by remember { mutableStateOf(restoreId == null) }
     LaunchedEffect(lanes) {
-        if (lined) return@LaunchedEffect
-        val id = container.playback.guideChannelId
-        val index = if (id == null) -1 else lanes.indexOfFirst { it.channel.id == id }
-        if (index > 0) listState.scrollToItem(index)
-        lined = true
+        if (restored) return@LaunchedEffect
+        val id = restoreId ?: return@LaunchedEffect
+        val index = lanes.indexOfFirst { it.channel.id == id }
+        if (index < 0) {
+            restored = true
+            return@LaunchedEffect
+        }
+        repeat(8) {
+            if (listState.layoutInfo.totalItemsCount > index) {
+                listState.scrollToItem(index)
+                return@repeat
+            }
+            delay(32)
+        }
+        repeat(8) {
+            delay(40)
+            if (runCatching { rowFocus.requestFocus() }.isSuccess) {
+                restored = true
+                return@LaunchedEffect
+            }
+        }
+        restored = true
     }
     fun tune(lane: tv.netsky.core.model.GuideChannel, airing: tv.netsky.core.model.Airing?) {
         if (preview) return
         container.playback.guideChannelId = lane.channel.id
+        container.playback.guideEpochSec = airing?.startEpochSec ?: now
         container.playback.guideBouquet = bouquet
         container.playback.liveGuide = snapshot
         container.playback.liveStops = lanes.map { entry ->
@@ -1507,9 +1533,12 @@ private fun LiveScreen(
                 Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically) {
                     FocusCard(
                         onClick = { tune(lane, onNow) },
-                        onFocus = { container.playback.guideChannelId = lane.channel.id },
-                        modifier = Modifier.width(channelWidth).fillMaxHeight(),
-                        shape = RoundedCornerShape(8.dp),
+                        onFocus = { if (restored) container.playback.guideChannelId = lane.channel.id },
+                        modifier = Modifier
+                            .width(channelWidth)
+                            .fillMaxHeight()
+                            .then(if (!restored && lane.channel.id == restoreId) Modifier.focusRequester(rowFocus) else Modifier),
+                        shape = RoundedCornerShape(4.dp),
                     ) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
                             if (settings.live.showChannelNumbers && lane.channel.numberLabel.isNotBlank()) {
@@ -1529,7 +1558,7 @@ private fun LiveScreen(
                                 val current = now in airing.startEpochSec until airing.endEpochSec
                                 FocusCard(
                                     onClick = { tune(lane, airing) },
-                                    onFocus = { container.playback.guideChannelId = lane.channel.id },
+                                    onFocus = { if (restored) container.playback.guideChannelId = lane.channel.id },
                                     modifier = Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
@@ -1550,7 +1579,7 @@ private fun LiveScreen(
                                 val left = timelineWidth * (leftSec.toFloat() / span.toFloat())
                                 FocusCard(
                                     onClick = { tune(lane, null) },
-                                    onFocus = { container.playback.guideChannelId = lane.channel.id },
+                                    onFocus = { if (restored) container.playback.guideChannelId = lane.channel.id },
                                     modifier = Modifier.offset(x = left).width(220.dp).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
@@ -1774,7 +1803,7 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
     var folderNote by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("the knobs", color = Mist, fontSize = 36.sp, fontWeight = FontWeight.Black)
+            Text("Settings", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
             Text(
                 "Jellyfin: ${vault.jellyfin?.serverName ?: "not connected"}    TVHeadend: ${vault.tvheadend?.serverName ?: "not connected"}",
                 color = Dim,
