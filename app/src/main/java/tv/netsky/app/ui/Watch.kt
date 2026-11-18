@@ -109,9 +109,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.ZapStop
 import tv.netsky.core.catalog.Bonfire
@@ -236,7 +240,11 @@ private fun DemandScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var home by remember { mutableStateOf(if (preview || offline) null else container.shelves.home()) }
+    var home by remember {
+        val saved = if (preview || offline) null else container.shelves.home()
+        saved?.rows?.forEach { container.cache.remember(it.items) }
+        mutableStateOf(saved)
+    }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preview, offline) {
         if (offline) return@LaunchedEffect
@@ -252,6 +260,7 @@ private fun DemandScreen(
                         home = snapshot
                         container.shelves.saveHome(snapshot)
                         snapshot.rows.forEach { container.cache.remember(it.items) }
+                        warmNextUp(container, snapshot.rows.firstOrNull { it.id == "nextup" }?.items.orEmpty())
                     }
                 }
                 .onFailure { if (home == null) error = explain(it) }
@@ -660,16 +669,28 @@ private fun PosterRow(
 @Composable
 private fun SeriesPage(container: AppContainer, navigator: Navigator, series: MediaItem, preview: Boolean, focusEpisodeId: String? = null) {
     val scope = rememberCoroutineScope()
-    var seasons by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var episodes by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var seasonNumber by remember(series.id) { mutableStateOf<Int?>(null) }
-    var current by remember(series.id) { mutableStateOf(series) }
+    val saved = remember(series.id) { if (preview) null else container.series.peek(series.id) }
+    val clicked = focusEpisodeId?.let { container.cache.get(it) }?.takeIf { it.seriesId == null || it.seriesId == series.id }
+    var seasons by remember(series.id) { mutableStateOf(saved?.seasons.orEmpty()) }
+    var episodes by remember(series.id) {
+        mutableStateOf(saved?.episodes?.takeIf { it.isNotEmpty() } ?: listOfNotNull(clicked))
+    }
+    var seasonNumber by remember(series.id) { mutableStateOf(openingSeason(episodes, focusEpisodeId) ?: clicked?.seasonNumber) }
+    var current by remember(series.id) { mutableStateOf(saved?.series ?: series) }
     LaunchedEffect(series.id, preview) {
         if (preview) return@LaunchedEffect
-        runCatching { container.backend.fetchItem(series.id) }.getOrNull()?.let { current = it }
-        seasons = runCatching { container.backend.seasons(series.id) }.getOrDefault(emptyList())
-        episodes = runCatching { container.backend.episodes(series.id) }.getOrDefault(emptyList())
-        container.cache.remember(listOf(current) + seasons + episodes)
+        coroutineScope {
+            val seriesJob = async { runCatching { container.backend.fetchItem(series.id) }.getOrNull() }
+            val seasonJob = async { runCatching { container.backend.seasons(series.id) }.getOrDefault(emptyList()) }
+            val episodeJob = async { runCatching { container.backend.episodes(series.id) }.getOrDefault(emptyList()) }
+            seriesJob.await()?.let { current = it }
+            val freshSeasons = seasonJob.await()
+            val freshEpisodes = episodeJob.await()
+            if (freshSeasons.isNotEmpty()) seasons = freshSeasons
+            if (freshEpisodes.isNotEmpty()) episodes = freshEpisodes
+            container.cache.remember(listOf(current) + seasons + episodes)
+            container.series.save(tv.netsky.core.model.SeriesBundle(series.id, current, seasons, episodes))
+        }
     }
     BackHandler(enabled = seasonNumber != null) { seasonNumber = null }
     val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
@@ -827,16 +848,16 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 }
                 val episodeRow = rememberLazyListState()
                 val episodeFocus = remember { FocusRequester() }
-                var landOnEpisode by remember(series.id) { mutableStateOf(focusEpisodeId != null) }
-                LaunchedEffect(focusedId, landOnEpisode, inSeason.size) {
-                    if (!landOnEpisode) return@LaunchedEffect
-                    val index = inSeason.indexOfFirst { it.id == focusedId && it.id == focusEpisodeId }
+                var landedCount by remember(series.id) { mutableStateOf(-1) }
+                LaunchedEffect(focusedId, inSeason.size) {
+                    if (focusEpisodeId == null || landedCount == inSeason.size) return@LaunchedEffect
+                    val index = inSeason.indexOfFirst { it.id == focusEpisodeId }
                     if (index < 0) return@LaunchedEffect
                     episodeRow.scrollToItem(index)
                     repeat(5) {
                         delay(40)
                         if (runCatching { episodeFocus.requestFocus() }.isSuccess) {
-                            landOnEpisode = false
+                            landedCount = inSeason.size
                             return@LaunchedEffect
                         }
                     }
@@ -844,7 +865,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 LazyRow(state = episodeRow, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
                     items(inSeason, key = { it.id }) { episode ->
                         val selected = episode.id == focused?.id
-                        val landHere = landOnEpisode && episode.id == focusEpisodeId
+                        val landHere = focusEpisodeId != null && landedCount != inSeason.size && episode.id == focusEpisodeId
                         FocusCard(
                             onClick = {
                                 focusedId = episode.id
@@ -1048,6 +1069,48 @@ private fun playSaved(container: AppContainer, navigator: Navigator, item: Media
     )
 }
 
+/** Season to show before the network answers. A clicked episode wins. */
+private fun openingSeason(episodes: List<MediaItem>, focusEpisodeId: String?): Int? {
+    val pin = focusEpisodeId?.let { id -> episodes.firstOrNull { it.id == id } }
+    if (pin != null) return pin.seasonNumber
+    if (focusEpisodeId != null) return null
+    return episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }?.seasonNumber
+        ?: episodes.firstOrNull { !it.played }?.seasonNumber
+        ?: episodes.firstOrNull()?.seasonNumber
+}
+
+private fun seriesPlaceholder(container: AppContainer, seriesId: String, episodeId: String?): MediaItem? {
+    val episode = episodeId?.let { container.cache.get(it) } ?: return null
+    if (episode.seriesId != null && episode.seriesId != seriesId) return null
+    return MediaItem(
+        id = seriesId,
+        title = episode.seriesName ?: episode.title,
+        type = MediaType.SERIES,
+        primaryTag = episode.seriesPrimaryTag,
+        artworkSeed = episode.artworkSeed,
+    )
+}
+
+private suspend fun warmNextUp(container: AppContainer, episodes: List<MediaItem>) {
+    val gate = Semaphore(2)
+    val ids = episodes.mapNotNull { it.seriesId }.distinct().take(12)
+    coroutineScope {
+        ids.map { seriesId ->
+            async {
+                if (container.series.peek(seriesId)?.episodes?.isNotEmpty() == true) return@async
+                gate.withPermit {
+                    val seasons = runCatching { container.backend.seasons(seriesId) }.getOrDefault(emptyList())
+                    val found = runCatching { container.backend.episodes(seriesId) }.getOrDefault(emptyList())
+                    val series = runCatching { container.backend.fetchItem(seriesId) }.getOrNull()
+                    if (series != null) container.cache.remember(listOf(series))
+                    container.cache.remember(seasons + found)
+                    container.series.save(tv.netsky.core.model.SeriesBundle(seriesId, series, seasons, found))
+                }
+            }
+        }.forEach { it.join() }
+    }
+}
+
 private fun episodeCaption(item: MediaItem): String {
     val code = if (item.seasonNumber != null && item.episodeNumber != null) {
         "S${item.seasonNumber} E${item.episodeNumber}"
@@ -1063,7 +1126,13 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, 
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var current by remember(itemId) {
-        mutableStateOf(container.cache.get(itemId) ?: if (vault.preview) ShowcaseCatalog.item(itemId) else null)
+        val stored = if (vault.preview) null else container.series.peek(itemId)?.series
+        mutableStateOf(
+            container.cache.get(itemId)
+                ?: stored
+                ?: seriesPlaceholder(container, itemId, episodeId)
+                ?: if (vault.preview) ShowcaseCatalog.item(itemId) else null,
+        )
     }
     LaunchedEffect(itemId, vault.preview) {
         if (vault.preview) return@LaunchedEffect

@@ -105,6 +105,15 @@ data class LibraryPage(
     val start: Int,
 )
 
+/** Seasons and episodes kept on the device, so a series opens on the right episode. */
+@Serializable
+data class SeriesBundle(
+    val seriesId: String,
+    val series: MediaItem? = null,
+    val seasons: List<MediaItem> = emptyList(),
+    val episodes: List<MediaItem> = emptyList(),
+)
+
 @Serializable
 data class LiveChannel(
     val id: String,
