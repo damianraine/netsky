@@ -1367,7 +1367,11 @@ private fun LiveScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var guide by remember { mutableStateOf(if (preview || offline) null else container.shelves.guide()) }
+    var guide by remember {
+        val saved = if (preview || offline) null else container.shelves.guide()
+        val span = if (saved == null) 0L else saved.windowEndEpochSec - saved.windowStartEpochSec
+        mutableStateOf(saved?.takeIf { span in 1..(22 * 3600L) })
+    }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preview, offline) {
         if (offline) return@LaunchedEffect

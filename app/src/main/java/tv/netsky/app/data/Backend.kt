@@ -316,8 +316,9 @@ class Backend(
     val http: OkHttpClient,
 ) {
     private companion object {
-        const val GUIDE_PAST_SEC = 24 * 3600L
-        const val GUIDE_AHEAD_SEC = 7 * 24 * 3600L
+        const val GUIDE_PAST_SEC = 2 * 3600L
+        const val GUIDE_AHEAD_SEC = 18 * 3600L
+        const val GUIDE_EVENT_CAP = 4_000
     }
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
     private val probe = http.newBuilder()
@@ -764,11 +765,18 @@ class Backend(
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
         val stored = session.vault.value.tvheadend ?: throw FriendlyException("No TVHeadend yet.")
         val channels = TvHeadendParsing.applyBouquetNames(loadTvhChannels(stored.baseUrl), loadTvhTags(stored.baseUrl))
-        val events = loadTvhEvents(stored.baseUrl)
+        val now = System.currentTimeMillis() / 1000
+        val from = now - GUIDE_PAST_SEC
+        val until = now + GUIDE_AHEAD_SEC
+        val events = loadTvhEvents(stored.baseUrl, from, until)
         val xml = loadXmltv()
         val mergedChannels = GuideSources.mergeChannels(channels, xml?.channels.orEmpty())
-        val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xml?.airings.orEmpty())
-        val now = System.currentTimeMillis() / 1000
+        val xmlAirings = xml?.airings.orEmpty().asSequence()
+            .filter { it.endEpochSec > from && it.startEpochSec < until }
+            .map { it.brief() }
+            .take(GUIDE_EVENT_CAP)
+            .toList()
+        val mergedEvents = GuideSources.mergeAirings(mergedChannels, events, xmlAirings)
         LiveGuide.assemble(
             serverName = stored.serverName,
             channels = mergedChannels,
@@ -1111,22 +1119,55 @@ class Backend(
         )
     }
 
-    private fun loadTvhEvents(base: String): List<Airing> {
-        val now = System.currentTimeMillis() / 1000
-        val from = now - GUIDE_PAST_SEC
-        val until = now + GUIDE_AHEAD_SEC
+    private fun loadTvhEvents(base: String, from: Long, until: Long): List<Airing> {
         val filter = tv.netsky.core.net.FormEncoding.encode(
             """[{"field":"stop","type":"numeric","value":"$from","comparison":"gt"},{"field":"start","type":"numeric","value":"$until","comparison":"lt"}]""",
         )
         val filtered = runCatching {
-            TvHeadendParsing.eventsFrom(
-                pageEntries(base, "/api/epg/events/grid", "filter=$filter", pageSize = 200, maxPages = 400),
-            )
-        }.getOrNull().orEmpty()
-        if (filtered.isNotEmpty()) return filtered.distinctBy { it.id }
+            pageAirings(base, "/api/epg/events/grid", "filter=$filter")
+        }.getOrDefault(emptyList())
+        if (filtered.isNotEmpty()) return filtered
         return runCatching {
-            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid", pageSize = 200, maxPages = 400))
-        }.getOrDefault(emptyList()).distinctBy { it.id }
+            pageAirings(base, "/api/epg/events/grid", maxPages = 4)
+        }.getOrDefault(emptyList()).filter { it.endEpochSec > from && it.startEpochSec < until }
+    }
+
+    /** One page becomes listings, then the raw page is dropped. The whole database is never kept. */
+    private fun pageAirings(
+        base: String,
+        path: String,
+        extra: String = "",
+        pageSize: Int = 100,
+        maxPages: Int = 40,
+    ): List<Airing> {
+        val found = linkedMapOf<String, Airing>()
+        var start = 0
+        var guard = 0
+        while (guard < maxPages && found.size < GUIDE_EVENT_CAP) {
+            guard++
+            val query = buildString {
+                append("start=$start&limit=$pageSize")
+                if (extra.isNotBlank()) append('&').append(extra)
+            }
+            val body = try {
+                tvhGet(base, "$path?$query")
+            } catch (error: FriendlyException) {
+                if (found.isNotEmpty()) break
+                throw error
+            }
+            val page = TvHeadendParsing.parseGrid(body)
+            if (page.entries.isEmpty()) break
+            val before = found.size
+            for (airing in TvHeadendParsing.eventsFrom(page.entries)) {
+                if (found.size >= GUIDE_EVENT_CAP) break
+                found.putIfAbsent(airing.id, airing.brief())
+            }
+            if (found.size == before) break
+            if (page.total in 1..found.size) break
+            start += page.entries.size
+            if (page.entries.size < pageSize && page.total <= found.size) break
+        }
+        return found.values.toList()
     }
 
     /**
@@ -1185,6 +1226,15 @@ class Backend(
             if (page.entries.size < pageSize && page.total <= all.size) break
         }
         return all
+    }
+
+    private fun Airing.brief(): Airing {
+        val shortSubtitle = subtitle?.take(120)
+        val shortDescription = description?.take(240)
+        return if (shortSubtitle == subtitle && shortDescription == description) this else copy(
+            subtitle = shortSubtitle,
+            description = shortDescription,
+        )
     }
 
     private fun tvhGet(base: String, pathAndQuery: String): String {

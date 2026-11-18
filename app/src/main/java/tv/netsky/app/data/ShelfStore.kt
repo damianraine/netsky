@@ -23,7 +23,14 @@ class ShelfStore(context: Context) {
     fun saveBrowse(movies: Boolean, items: List<MediaItem>) =
         write("browse-${if (movies) "movies" else "shows"}.json", items, ListSerializer(MediaItem.serializer()))
 
-    fun guide(): GuideSnapshot? = read("guide.json", GuideSnapshot.serializer())
+    fun guide(): GuideSnapshot? {
+        val file = File(dir, "guide.json")
+        if (file.length() > 2_500_000L) {
+            file.delete()
+            return null
+        }
+        return read("guide.json", GuideSnapshot.serializer())
+    }
     fun saveGuide(value: GuideSnapshot) = write("guide.json", value, GuideSnapshot.serializer())
 
     fun retro(): List<RetroChannel> =
