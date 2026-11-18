@@ -96,10 +96,13 @@ data class RetroInput(
 object RetroPlanner {
     const val INDEX_PAGE = 100
     const val MAX_PAGE = 899
+    const val CHANNEL_LIMIT = 8_000
 
     fun build(input: RetroInput): List<RetroChannel> {
         val options = input.options
-        val cap = options.maxItemsPerChannel.coerceIn(1, 200)
+        val requested = options.maxItemsPerChannel
+        // 40 is the old hidden default. Saved settings still say 40, which dropped most of a library.
+        val cap = if (requested <= 40) CHANNEL_LIMIT else requested.coerceIn(1, CHANNEL_LIMIT)
         val channels = mutableListOf<RetroChannel>()
 
         fun add(
@@ -119,7 +122,7 @@ object RetroPlanner {
                 .filter { it.id.isNotBlank() }
                 .distinctBy { it.id }
                 .let { sequence -> if (preserveOrder) sequence else sequence.sortedBy { it.title.lowercase() } }
-                .take(limit.coerceIn(1, 400))
+                .take(limit.coerceIn(1, CHANNEL_LIMIT))
                 .toList()
             if (cleaned.isEmpty()) return
             channels += RetroChannel(
@@ -148,8 +151,8 @@ object RetroPlanner {
         fun orderedShow(match: (String) -> Boolean): List<MediaItem> = episodes
             .filter { match(it.seriesName.orEmpty()) }
             .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }))
-        add("Friends", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::friends), true, 240)
-        add("Inbetweeners", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::inbetweeners), true, 240)
+        add("Friends", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::friends), true, CHANNEL_LIMIT)
+        add("Inbetweeners", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::inbetweeners), true, CHANNEL_LIMIT)
         add(
             "Comedy",
             "Comedy shows",
@@ -157,7 +160,7 @@ object RetroPlanner {
             TeletextColor.YELLOW,
             episodes.filter { SurfShows.comedy(it) },
             false,
-            80,
+            CHANNEL_LIMIT,
         )
 
         if (options.groupByLibrary) {

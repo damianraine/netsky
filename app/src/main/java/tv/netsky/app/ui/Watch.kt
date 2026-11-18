@@ -1842,6 +1842,14 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
         val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
+            .apply {
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    // ON, not PREFER. AC-3 stays on the stick. FFmpeg is only eligible for sound the stick cannot decode.
+                    setExtensionRendererMode(
+                        androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+                    )
+                }
+            }
         val load = if (live) {
             androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)

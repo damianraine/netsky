@@ -341,7 +341,7 @@ fun RetroSettings.toOptions(): RetroOptions = RetroOptions(
     includeShorts = includeShorts,
     includeEpics = includeEpics,
     includeSurprise = includeSurprise,
-    maxItemsPerChannel = maxItemsPerChannel.coerceIn(1, 200),
+    maxItemsPerChannel = maxItemsPerChannel.coerceIn(1, 8_000),
     maxGenreChannels = maxGenreChannels.coerceIn(0, 24),
     minEpisodesForMarathon = minEpisodesForMarathon.coerceIn(1, 20),
 )

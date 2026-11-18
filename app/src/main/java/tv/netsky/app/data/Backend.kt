@@ -317,7 +317,7 @@ class Backend(
 ) {
     private companion object {
         const val GUIDE_PAST_SEC = 24 * 3600L
-        const val GUIDE_AHEAD_SEC = 36 * 3600L
+        const val GUIDE_AHEAD_SEC = 7 * 24 * 3600L
     }
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
     private val probe = http.newBuilder()
@@ -787,29 +787,25 @@ class Backend(
             .filter { it.kind.isVideo }
         val items = linkedMapOf<String, List<MediaItem>>()
         libraries.forEach { library ->
-            val page = JellyfinParsing.page(
-                get(
-                    JellyfinUrls.libraryItems(
-                        stored.baseUrl,
-                        stored.userId,
-                        library.id,
-                        library.kind.jellyfinItemTypes(),
-                        0,
-                        40,
-                    ),
-                    headers,
-                ),
-                0,
-            )
-            val collected = page.items.toMutableList()
-            if (library.kind == CollectionKind.SHOWS) {
-                page.items.take(6).forEach { series ->
-                    collected += JellyfinParsing.parseItems(
-                        get(JellyfinUrls.episodes(stored.baseUrl, stored.userId, series.id), headers),
-                    ).items
+            val playable = when (library.kind) {
+                CollectionKind.MOVIES -> "Movie"
+                CollectionKind.SHOWS -> "Episode"
+                else -> "Movie,Episode"
+            }
+            val collected = allLibraryItems(stored, headers, library.id, playable).toMutableList()
+            if (library.kind == CollectionKind.SHOWS || library.kind == CollectionKind.MIXED) {
+                val series = allLibraryItems(stored, headers, library.id, "Series")
+                val genres = series.associate { it.id to it.genres }
+                for (index in collected.indices) {
+                    val item = collected[index]
+                    if (item.type != MediaType.EPISODE) continue
+                    val extra = genres[item.seriesId].orEmpty().filter { genre ->
+                        item.genres.none { it.equals(genre, ignoreCase = true) }
+                    }
+                    if (extra.isNotEmpty()) collected[index] = item.copy(genres = item.genres + extra)
                 }
             }
-            items[library.id] = collected
+            items[library.id] = collected.distinctBy { it.id }
         }
         val extras = surfShows(stored, headers)
         if (extras.isNotEmpty()) items["surf-shows"] = extras
@@ -860,6 +856,44 @@ class Backend(
             found += episodesOf(series)
         }
         return found.distinctBy { it.id }
+    }
+
+    /** Walks a Jellyfin library until the server runs out, instead of the first page. */
+    private fun allLibraryItems(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        libraryId: String,
+        itemTypes: String,
+    ): List<MediaItem> {
+        val pageSize = 200
+        val found = mutableListOf<MediaItem>()
+        var start = 0
+        while (found.size < 8_000) {
+            val page = JellyfinParsing.page(
+                get(
+                    JellyfinUrls.libraryItems(
+                        stored.baseUrl,
+                        stored.userId,
+                        libraryId,
+                        itemTypes,
+                        start,
+                        pageSize,
+                    ),
+                    headers,
+                ),
+                start,
+            )
+            if (page.items.isEmpty()) break
+            found += page.items
+            val full = page.items.size >= pageSize
+            if (page.total > found.size) {
+                start += page.items.size
+                continue
+            }
+            if (!full || page.total > pageSize) break
+            start += page.items.size
+        }
+        return found
     }
 
     fun downloadRequest(item: MediaItem): Pair<String, Map<String, String>> {
@@ -1085,11 +1119,13 @@ class Backend(
             """[{"field":"stop","type":"numeric","value":"$from","comparison":"gt"},{"field":"start","type":"numeric","value":"$until","comparison":"lt"}]""",
         )
         val filtered = runCatching {
-            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid", "filter=$filter"))
+            TvHeadendParsing.eventsFrom(
+                pageEntries(base, "/api/epg/events/grid", "filter=$filter", pageSize = 200, maxPages = 400),
+            )
         }.getOrNull().orEmpty()
         if (filtered.isNotEmpty()) return filtered.distinctBy { it.id }
         return runCatching {
-            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid"))
+            TvHeadendParsing.eventsFrom(pageEntries(base, "/api/epg/events/grid", pageSize = 200, maxPages = 400))
         }.getOrDefault(emptyList()).distinctBy { it.id }
     }
 
@@ -1097,12 +1133,33 @@ class Backend(
      * The GET that used to return channels. TVHeadend's own default page is about 50 rows,
      * so this walks start/limit instead of posting a form the server answers with HTTP 400.
      */
-    private fun pageEntries(base: String, path: String, extra: String = ""): List<JsonElement> {
-        val pageSize = 50
+    private fun pageEntries(
+        base: String,
+        path: String,
+        extra: String = "",
+        pageSize: Int = 50,
+        maxPages: Int = 200,
+    ): List<JsonElement> {
+        return try {
+            walkGrid(base, path, extra, pageSize, maxPages)
+        } catch (error: FriendlyException) {
+            if (pageSize == 50) throw error
+            val pages = (maxPages.toLong() * pageSize / 50L).toInt().coerceIn(200, 2_000)
+            walkGrid(base, path, extra, 50, pages)
+        }
+    }
+
+    private fun walkGrid(
+        base: String,
+        path: String,
+        extra: String,
+        pageSize: Int,
+        maxPages: Int,
+    ): List<JsonElement> {
         val all = mutableListOf<JsonElement>()
         var start = 0
         var guard = 0
-        while (guard < 200) {
+        while (guard < maxPages) {
             guard++
             val query = buildString {
                 append("start=$start&limit=$pageSize")
@@ -1124,8 +1181,8 @@ class Backend(
             if (fresh.isEmpty()) break
             all += fresh
             if (page.total in 1..all.size) break
-            if (page.entries.size < pageSize) break
             start += page.entries.size
+            if (page.entries.size < pageSize && page.total <= all.size) break
         }
         return all
     }
