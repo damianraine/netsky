@@ -522,6 +522,11 @@ object JellyfinUrls {
     fun playbackInfo(baseUrl: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/PlaybackInfo"
 
+    fun seriesSearch(baseUrl: String, userId: String, query: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +
+            "&IncludeItemTypes=Series&Limit=8&Fields=${fields()}"
+
     fun search(baseUrl: String, userId: String, query: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +
@@ -532,7 +537,7 @@ object JellyfinUrls {
     fun authenticate(baseUrl: String): String = "${baseUrl.trimEnd('/')}/Users/AuthenticateByName"
 
     private fun fields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber",
     )
 
     private fun detailFields(): String = FormEncoding.encode(

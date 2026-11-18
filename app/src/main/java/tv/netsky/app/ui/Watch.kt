@@ -314,7 +314,14 @@ private fun DemandScreen(
                 onTitle = {
                     if (row.id in SEASONAL_ROWS) navigator.push(Route.Collection(row.title))
                 },
-            ) { navigator.push(Route.Detail(it.id)) }
+            ) { item ->
+                val seriesId = item.seriesId
+                if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                    navigator.push(Route.Detail(seriesId, item.id))
+                } else {
+                    navigator.push(Route.Detail(item.id))
+                }
+            }
         }
     }
 }
@@ -651,7 +658,7 @@ private fun PosterRow(
 }
 
 @Composable
-private fun SeriesPage(container: AppContainer, navigator: Navigator, series: MediaItem, preview: Boolean) {
+private fun SeriesPage(container: AppContainer, navigator: Navigator, series: MediaItem, preview: Boolean, focusEpisodeId: String? = null) {
     val scope = rememberCoroutineScope()
     var seasons by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
     var episodes by remember(series.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
@@ -669,8 +676,15 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val openSeason = seasonNumber
     val inSeason = episodes.filter { openSeason == null || it.seasonNumber == openSeason }
     var focusedId by remember(openSeason) { mutableStateOf<String?>(null) }
+    var pinnedEpisode by remember(series.id) { mutableStateOf(focusEpisodeId) }
     LaunchedEffect(episodes) {
-        if (episodes.isEmpty() || seasonNumber != null) return@LaunchedEffect
+        if (episodes.isEmpty()) return@LaunchedEffect
+        val pin = pinnedEpisode?.let { id -> episodes.firstOrNull { it.id == id } }
+        if (pin != null) {
+            seasonNumber = pin.seasonNumber
+            return@LaunchedEffect
+        }
+        if (seasonNumber != null) return@LaunchedEffect
         val next = episodes.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }
             ?: episodes.firstOrNull { !it.played }
             ?: episodes.firstOrNull()
@@ -680,6 +694,11 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
         val season = openSeason ?: return@LaunchedEffect
         val pool = episodes.filter { it.seasonNumber == season }
         if (pool.isEmpty()) return@LaunchedEffect
+        val pin = pinnedEpisode?.let { id -> pool.firstOrNull { it.id == id } }
+        if (pin != null) {
+            focusedId = pin.id
+            return@LaunchedEffect
+        }
         if (focusedId != null && pool.any { it.id == focusedId }) return@LaunchedEffect
         focusedId = pool.firstOrNull { (it.resumePositionMs ?: 0L) > 15_000 }?.id
             ?: pool.firstOrNull { !it.played }?.id
@@ -806,9 +825,26 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     FactChips(episode)
                     Text(episode.overview.orEmpty(), color = Mist, fontSize = 15.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.7f))
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
+                val episodeRow = rememberLazyListState()
+                val episodeFocus = remember { FocusRequester() }
+                var landOnEpisode by remember(series.id) { mutableStateOf(focusEpisodeId != null) }
+                LaunchedEffect(focusedId, landOnEpisode, inSeason.size) {
+                    if (!landOnEpisode) return@LaunchedEffect
+                    val index = inSeason.indexOfFirst { it.id == focusedId && it.id == focusEpisodeId }
+                    if (index < 0) return@LaunchedEffect
+                    episodeRow.scrollToItem(index)
+                    repeat(5) {
+                        delay(40)
+                        if (runCatching { episodeFocus.requestFocus() }.isSuccess) {
+                            landOnEpisode = false
+                            return@LaunchedEffect
+                        }
+                    }
+                }
+                LazyRow(state = episodeRow, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
                     items(inSeason, key = { it.id }) { episode ->
                         val selected = episode.id == focused?.id
+                        val landHere = landOnEpisode && episode.id == focusEpisodeId
                         FocusCard(
                             onClick = {
                                 focusedId = episode.id
@@ -819,8 +855,14 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                     }
                                 }
                             },
-                            onFocus = { focusedId = episode.id },
-                            modifier = Modifier.width(236.dp).height(132.dp),
+                            onFocus = {
+                                focusedId = episode.id
+                                if (episode.id != pinnedEpisode) pinnedEpisode = null
+                            },
+                            modifier = Modifier
+                                .width(236.dp)
+                                .height(132.dp)
+                                .then(if (landHere) Modifier.focusRequester(episodeFocus) else Modifier),
                             shape = RoundedCornerShape(10.dp),
                         ) {
                             Box(Modifier.fillMaxSize().border(if (selected) 3.dp else 0.dp, Color(0xFFB388FF), RoundedCornerShape(10.dp))) {
@@ -1017,7 +1059,7 @@ private fun episodeCaption(item: MediaItem): String {
 }
 
 @Composable
-fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) {
+fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, episodeId: String? = null) {
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var current by remember(itemId) {
@@ -1038,7 +1080,7 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String) 
     var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val saved = container.offline.has(item.id)
     if (item.type == MediaType.SERIES) {
-        SeriesPage(container, navigator, item, vault.preview)
+        SeriesPage(container, navigator, item, vault.preview, episodeId)
         return
     }
     MoviePage(
@@ -1853,12 +1895,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var speedOpen by remember(spec.url) { mutableStateOf(false) }
     var chaptersOpen by remember(spec.url) { mutableStateOf(false) }
     var infoOpen by remember(spec.url) { mutableStateOf(false) }
+    var statsOpen by remember(spec.url) { mutableStateOf(false) }
     var guideOpen by remember(spec.url) { mutableStateOf(false) }
     var infoAiringId by remember(spec.url) { mutableStateOf<String?>(null) }
     var speed by remember(spec.url) { mutableStateOf(1f) }
     var chrome by remember(spec.url) { mutableStateOf(false) }
     var chromeTick by remember(spec.url) { mutableStateOf(0) }
     var playbackError by remember(spec.url) { mutableStateOf<String?>(null) }
+    var videoDecoder by remember(spec.url) { mutableStateOf<String?>(null) }
+    var audioDecoder by remember(spec.url) { mutableStateOf<String?>(null) }
     val pauseFocus = remember { FocusRequester() }
     var whoosh by remember { mutableStateOf<String?>(null) }
     var nextHold by remember(spec.url) { mutableStateOf(false) }
@@ -1873,16 +1918,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val skip = segments.firstOrNull { position in it.startMs until it.endMs }
-    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen
+    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen || statsOpen
     val credits = skip?.type?.contains("credit", ignoreCase = true) == true || skip?.type?.contains("outro", ignoreCase = true) == true
-    val nearEnd = spec.upNext != null && (spec.runtimeMs ?: 0L) > 0L && position >= (spec.runtimeMs ?: 0L) - 20_000
-    val showNext = spec.upNext != null && !nextHold && (ended || credits || nearEnd)
+    val showNext = spec.upNext != null && spec.surfChannel == null && !nextHold && ended
     fun closePickers() {
         audioOpen = false
         subsOpen = false
         speedOpen = false
         chaptersOpen = false
         infoOpen = false
+        statsOpen = false
         guideOpen = false
     }
     fun poke() {
@@ -1896,11 +1941,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     }
     LaunchedEffect(showNext, spec.url) {
         if (!showNext) return@LaunchedEffect
-        delay(10_000)
-        val next = spec.upNext
-        if (next == null) return@LaunchedEffect
+        delay(8_000)
+        val next = spec.upNext ?: return@LaunchedEffect
+        if (nextHold) return@LaunchedEffect
         val at = next.resumePositionMs ?: 0L
-        scope.openAndPlay(container, navigator) { container.backend.openItem(next, if (at > 15_000) at else 0L) }
+        try {
+            container.playback.play(container.backend.openItem(next, if (at > 15_000) at else 0L))
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+        }
     }
     LaunchedEffect(ended, spec.url) {
         val number = spec.surfChannel ?: return@LaunchedEffect
@@ -1944,8 +1994,31 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 player.pause()
             }
         }
+        val analytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                videoDecoder = decoderName
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                audioDecoder = decoderName
+            }
+        }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        player.addAnalyticsListener(analytics)
+        onDispose {
+            player.removeListener(listener)
+            player.removeAnalyticsListener(analytics)
+        }
     }
     BackHandler(enabled = chrome || picking || showNext || playbackError != null) {
         when {
@@ -2144,8 +2217,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     ActionButton("Play", primary = true) {
                         nextHold = true
                         val at = coming.resumePositionMs ?: 0L
-                        scope.openAndPlay(container, navigator) {
-                            container.backend.openItem(coming, if (at > 15_000) at else 0L)
+                        scope.launch {
+                            runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
                         }
                     }
                     ActionButton("Cancel") { nextHold = true }
@@ -2262,6 +2335,18 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         closePickers()
                         infoOpen = open
                         poke()
+                    }
+                    FocusCard(
+                        onClick = {
+                            val open = !statsOpen
+                            closePickers()
+                            statsOpen = open
+                            poke()
+                        },
+                        modifier = Modifier.padding(horizontal = 5.dp).height(46.dp),
+                        shape = RoundedCornerShape(23.dp),
+                    ) {
+                        Text("Stats", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp).align(Alignment.Center))
                     }
                     if (spec.kind == tv.netsky.core.model.PlayKind.LIVE) {
                         PlayerDisc(Icons.Filled.CalendarMonth, "Guide") {
@@ -2393,6 +2478,23 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                 poke()
                             }
                         }
+                    }
+                }
+            }
+        }
+        if (statsOpen) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(start = 24.dp, end = 24.dp, top = 18.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .background(Color.Black.copy(alpha = 0.9f), RoundedCornerShape(12.dp)),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                    Text("Stats for nerds", color = Gold, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    streamFacts(spec, player, videoDecoder, audioDecoder).forEach { line ->
+                        Text(line, color = Color.White, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
@@ -2574,6 +2676,75 @@ private fun PlayerDisc(
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(if (large) 32.dp else 22.dp))
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+private fun streamFacts(
+    spec: tv.netsky.app.data.PlaybackSpec,
+    player: ExoPlayer,
+    videoDecoder: String?,
+    audioDecoder: String?,
+): List<String> {
+    val lines = mutableListOf<String>()
+    lines += "kind ${spec.kind}"
+    lines += spec.title
+    spec.subtitle?.let { lines += it }
+    lines += safeStreamUrl(spec.url)
+    spec.channelId?.let { lines += "channel $it" }
+    lines += "direct ${spec.directPlay}    start ${spec.startMs}ms"
+    lines += "state ${player.playbackState}    playing ${player.isPlaying}    volume ${player.volume}"
+    player.playerError?.let { lines += "error ${it.errorCodeName}: ${it.message.orEmpty()}" }
+    val video = player.videoFormat
+    lines += "video ${formatFact(video)}    decoder ${videoDecoder ?: "none"}"
+    val size = player.videoSize
+    if (size.width > 0) lines += "frame ${size.width}x${size.height}"
+    lines += "audio decoder ${audioDecoder ?: "none"}"
+    val selectedAudio = player.audioFormat
+    lines += "audio out ${formatFact(selectedAudio)}"
+    player.currentTracks.groups.forEach { group ->
+        val kind = when (group.type) {
+            C.TRACK_TYPE_AUDIO -> "audio"
+            C.TRACK_TYPE_VIDEO -> "video"
+            C.TRACK_TYPE_TEXT -> "text"
+            else -> return@forEach
+        }
+        for (index in 0 until group.length) {
+            val format = group.getTrackFormat(index)
+            val marks = listOfNotNull(
+                if (group.isTrackSelected(index)) "SELECTED" else null,
+                if (!group.isTrackSupported(index)) "UNSUPPORTED" else "supported",
+            ).joinToString(" ")
+            lines += "$kind[$index] $marks ${formatFact(format)}"
+        }
+    }
+    if (player.currentTracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) lines += "audio tracks: none"
+    return lines
+}
+
+private fun formatFact(format: androidx.media3.common.Format?): String {
+    if (format == null) return "none"
+    val parts = mutableListOf<String>()
+    format.sampleMimeType?.let { parts += it }
+    format.codecs?.let { parts += it }
+    format.label?.let { parts += it }
+    format.language?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }?.let { parts += it }
+    if (format.width > 0 && format.height > 0) parts += "${format.width}x${format.height}"
+    if (format.frameRate > 0) parts += "${format.frameRate.toInt()}fps"
+    if (format.channelCount > 0) parts += "${format.channelCount}ch"
+    if (format.sampleRate > 0) parts += "${format.sampleRate}Hz"
+    if (format.bitrate > 0) parts += "${format.bitrate / 1000}kbps"
+    return parts.joinToString(" ").ifBlank { "unknown" }
+}
+
+private fun safeStreamUrl(url: String): String {
+    val path = url.substringBefore('?')
+    val query = url.substringAfter('?', "")
+    if (query.isEmpty()) return path
+    val hidden = setOf("api_key", "apikey", "token", "access_token", "password")
+    val kept = query.split('&').filter { part ->
+        part.substringBefore('=').lowercase() !in hidden
+    }
+    return if (kept.isEmpty()) path else "$path?${kept.joinToString("&")}"
 }
 
 private fun playbackDenial(error: PlaybackException): String = when (error.errorCode) {

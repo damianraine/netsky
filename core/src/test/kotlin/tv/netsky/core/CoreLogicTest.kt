@@ -14,6 +14,7 @@ import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfSchedule
+import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
 import tv.netsky.core.catalog.TeletextPages
 import tv.netsky.core.catalog.VirtualBroadcast
@@ -398,6 +399,45 @@ class CoreLogicTest {
         val negative = VirtualBroadcast.onAir(items, nowEpochMs = -5 * 60_000L, originEpochMs = 0)
         assertNotNull(negative)
         assertTrue(negative.offsetMs >= 0)
+    }
+
+    @Test
+    fun surfPinsFriendsInbetweenersAndComedyShows() {
+        val input = RetroInput(
+            libraries = emptyList(),
+            itemsByLibrary = mapOf(
+                "shows" to listOf(
+                    episode("f1", "Friends", 1, 2).copy(genres = listOf("Comedy")),
+                    episode("f2", "Friends", 1, 1).copy(genres = listOf("Comedy")),
+                    episode("i1", "The Inbetweeners", 2, 1).copy(genres = listOf("Comedy")),
+                    episode("c1", "Parks and Recreation", 1, 1).copy(genres = listOf("Comedy")),
+                    episode("d1", "The Wire", 1, 1).copy(genres = listOf("Drama")),
+                    movie("m", "Comedy Movie", genres = listOf("Comedy")),
+                ),
+            ),
+            options = RetroOptions(
+                groupByLibrary = false,
+                groupByGenre = true,
+                groupByDecade = false,
+                seriesMarathons = true,
+                includeShorts = false,
+                includeEpics = false,
+                includeSurprise = false,
+            ),
+        )
+        val channels = RetroPlanner.build(input)
+        val names = channels.map { it.name }
+        assertEquals(1, names.count { it == "FRIENDS" })
+        assertTrue(names.contains("INBETWEENERS"))
+        assertEquals(1, names.count { it == "COMEDY" })
+        assertEquals(listOf("f2", "f1"), channels.first { it.name == "FRIENDS" }.items.map { it.id })
+        val comedy = channels.first { it.name == "COMEDY" }
+        assertTrue(comedy.items.none { it.type == MediaType.MOVIE })
+        assertTrue(comedy.items.any { it.id == "c1" })
+        assertTrue(comedy.items.none { it.id == "d1" || it.id == "m" })
+        assertTrue(SurfShows.friends("Friends (1994)"))
+        assertFalse(SurfShows.friends("Friends with Benefits"))
+        assertTrue(SurfShows.inbetweeners("The Inbetweeners"))
     }
 
     @Test

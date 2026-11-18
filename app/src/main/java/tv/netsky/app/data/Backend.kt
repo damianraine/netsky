@@ -34,6 +34,7 @@ import tv.netsky.core.catalog.WatchedThisYear
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.guide.GuideSources
 import tv.netsky.core.guide.Xmltv
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
@@ -810,6 +811,8 @@ class Backend(
             }
             items[library.id] = collected
         }
+        val extras = surfShows(stored, headers)
+        if (extras.isNotEmpty()) items["surf-shows"] = extras
         val clock = java.util.Calendar.getInstance()
         RetroPlanner.build(
             RetroInput(
@@ -822,6 +825,41 @@ class Backend(
                 ),
             ),
         )
+    }
+
+    private fun surfShows(stored: StoredJellyfin, headers: Map<String, String>): List<MediaItem> {
+        val found = mutableListOf<MediaItem>()
+        fun episodesOf(series: MediaItem): List<MediaItem> {
+            val episodes = runCatching {
+                JellyfinParsing.parseItems(
+                    get(JellyfinUrls.episodes(stored.baseUrl, stored.userId, series.id), headers),
+                ).items
+            }.getOrDefault(emptyList())
+            if (series.genres.isEmpty()) return episodes
+            return episodes.map { episode ->
+                val extra = series.genres.filter { genre -> episode.genres.none { it.equals(genre, ignoreCase = true) } }
+                if (extra.isEmpty()) episode else episode.copy(genres = episode.genres + extra)
+            }
+        }
+        listOf("Friends", "Inbetweeners").forEach { query ->
+            val hits = runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.seriesSearch(stored.baseUrl, stored.userId, query), headers)).items
+            }.getOrDefault(emptyList())
+            hits.filter { it.type == MediaType.SERIES }.forEach { series ->
+                val wanted = if (query == "Friends") SurfShows.friends(series.title) else SurfShows.inbetweeners(series.title)
+                if (wanted) found += episodesOf(series)
+            }
+        }
+        val comedy = runCatching {
+            JellyfinParsing.parseItems(
+                get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, "Comedy", "Series", 8), headers),
+            ).items
+        }.getOrDefault(emptyList())
+        comedy.filter { it.type == MediaType.SERIES }.take(8).forEach { series ->
+            if (SurfShows.friends(series.title) || SurfShows.inbetweeners(series.title)) return@forEach
+            found += episodesOf(series)
+        }
+        return found.distinctBy { it.id }
     }
 
     fun downloadRequest(item: MediaItem): Pair<String, Map<String, String>> {

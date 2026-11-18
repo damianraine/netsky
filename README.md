@@ -2,7 +2,7 @@
 
 the living room, rewired.
 
-[![version 1.7.8](https://img.shields.io/badge/version-1.7.8-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![version 1.7.9](https://img.shields.io/badge/version-1.7.9-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![download netsky.apk](https://img.shields.io/badge/download-netsky.apk-F2C14E?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F6F3EA?style=flat-square)](LICENSE)
 [![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-7DFFB3?style=flat-square)](#requirements)
@@ -18,7 +18,7 @@ The installable build is published by GitHub Actions. It is not stored in git.
 
 **[Download netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)**
 
-That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.8` also publishes a numbered release, marked latest, with the same asset name.
+That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.9` also publishes a numbered release, marked latest, with the same asset name.
 
 The APK is signed with the public sideload key in `app/netsky-sideload.jks` (password `netsky-sideload`). It is not an Amazon Appstore signature. Builds before 1.7.1 used a new key each time, so the television says "App not installed" if you try to update those copies. Uninstall NetSky once, then install this file. Later updates install over the top. If the link answers 404, the workflow is still running.
 
@@ -53,11 +53,11 @@ On first boot, with nothing saved, NetSky listens for Jellyfin's `"who is Jellyf
 
 **A title.** Resume, play from the start, mark watched or unwatched, favourite, go to the series, and the episodes of a show. Download a copy of your own file for later, and cancel it if you change your mind. Settings can point downloads at a folder. Blank means the app's private storage.
 
-**Playback.** Tap the picture and a bar comes up: play, pause, skip back, skip on, audio, subtitles, speed. It leaves on its own. It does not sit on the film. Left and right, while the bar is hidden, skip ten seconds, and another press in the same moment jumps further. If Jellyfin has marked an intro, recap, or credits, a skip button appears for that stretch. Progress is reported back to Jellyfin.
+**Playback.** Tap the picture, or press up, and a bar comes up: play, pause, skip back, skip on, audio, subtitles, speed, and Stats. Stats lists the stream and every audio and video track, including ones this television cannot decode. The bar leaves on its own. It does not sit on the film. Left and right, while the bar is hidden, skip ten seconds, and another press in the same moment jumps further. If Jellyfin has marked an intro, recap, or credits, a skip button appears for that stretch. When an episode finishes and you do not press anything, the next episode starts. Progress is reported back to Jellyfin.
 
 **Live.** A now-and-next guide. TVHeadend first for channels, programmes, and icons. A free XMLTV file you supply can fill gaps. A free logo folder you host is last. If the sign-in fails, the card says why: bad password, no API access, nothing listening, or the address could not be found.
 
-**Surf.** Made-up channels built from the Jellyfin libraries: a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Each channel has a 12-hour guide with start times, and the gold line moves through it. When the 12 hours are up the order is shuffled and the guide starts again. Open a listing and that channel keeps playing into the next one. The Christmas station is only there in December and through Twelfth Night. Halloween and Bonfire Night come and go with their own fortnight.
+**Surf.** Made-up channels built from the Jellyfin libraries: Friends, The Inbetweeners, comedy shows, a library, a genre, a decade, a series marathon, the short ones, the long ones, and one shuffled surprise. Comedy on Surf is shows only. Each channel has a 12-hour guide with start times, and the gold line moves through it. When the 12 hours are up the order is shuffled and the guide starts again. Open a listing and that channel keeps playing into the next one. The Christmas station is only there in December and through Twelfth Night. Halloween and Bonfire Night come and go with their own fortnight.
 
 **Seasons.** From 15 October through 5 November the house is Halloween, and Bonfire Night burns across that same stretch, with an ember look on 1–5 November. Christmas starts the morning after Bonfire Night, 6 November, and stays through Twelfth Night, 6 January. Those shelves only hold the matching shows and films. A title you finish this year steps off the shelf until next year.
 
@@ -89,7 +89,7 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 
 | | |
 | --- | --- |
-| App | 1.7.8 (versionCode 17) |
+| App | 1.7.9 (versionCode 18) |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 

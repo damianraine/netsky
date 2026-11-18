@@ -109,6 +109,7 @@ object RetroPlanner {
             color: TeletextColor,
             items: List<MediaItem>,
             preserveOrder: Boolean,
+            limit: Int = cap,
         ) {
             val page = INDEX_PAGE + channels.size + 1
             if (page > MAX_PAGE) return
@@ -118,7 +119,7 @@ object RetroPlanner {
                 .filter { it.id.isNotBlank() }
                 .distinctBy { it.id }
                 .let { sequence -> if (preserveOrder) sequence else sequence.sortedBy { it.title.lowercase() } }
-                .take(cap)
+                .take(limit.coerceIn(1, 400))
                 .toList()
             if (cleaned.isEmpty()) return
             channels += RetroChannel(
@@ -142,6 +143,22 @@ object RetroPlanner {
         if ("Bonfire Night" in input.seasons) {
             add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, false)
         }
+
+        val episodes = pool.filter { it.type == MediaType.EPISODE }
+        fun orderedShow(match: (String) -> Boolean): List<MediaItem> = episodes
+            .filter { match(it.seriesName.orEmpty()) }
+            .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }))
+        add("Friends", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::friends), true, 240)
+        add("Inbetweeners", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::inbetweeners), true, 240)
+        add(
+            "Comedy",
+            "Comedy shows",
+            RetroChannelKind.GENRE,
+            TeletextColor.YELLOW,
+            episodes.filter { SurfShows.comedy(it) },
+            false,
+            80,
+        )
 
         if (options.groupByLibrary) {
             input.libraries.filter { it.kind.isVideo }.forEach { library ->
@@ -169,6 +186,7 @@ object RetroPlanner {
                 .sortedByDescending { it.value.size }
                 .take(options.maxGenreChannels.coerceIn(0, 24))
                 .forEach { (genre, items) ->
+                    if (genre.equals("Comedy", ignoreCase = true)) return@forEach
                     add(genre, "A night of $genre", RetroChannelKind.GENRE, TeletextColor.YELLOW, items, false)
                 }
         }
@@ -193,6 +211,7 @@ object RetroPlanner {
                 shows.getOrPut(show) { mutableListOf() }.add(item)
             }
             shows.forEach { (show, episodes) ->
+                if (SurfShows.friends(show) || SurfShows.inbetweeners(show)) return@forEach
                 if (episodes.size < minimum) return@forEach
                 val ordered = episodes.sortedWith(
                     compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }),
@@ -238,6 +257,21 @@ object RetroPlanner {
         if (page == INDEX_PAGE) return null
         return channels.firstOrNull { it.page == page }
     }
+}
+
+object SurfShows {
+    fun friends(name: String): Boolean {
+        val cleaned = name.trim().lowercase()
+        return cleaned == "friends" || cleaned.startsWith("friends (") || cleaned.startsWith("friends:")
+    }
+
+    fun inbetweeners(name: String): Boolean {
+        val cleaned = name.lowercase().replace(" ", "").replace("-", "")
+        return "inbetweeners" in cleaned
+    }
+
+    fun comedy(item: MediaItem): Boolean =
+        item.type == MediaType.EPISODE && item.genres.any { it.contains("comedy", ignoreCase = true) }
 }
 
 object VirtualBroadcast {
