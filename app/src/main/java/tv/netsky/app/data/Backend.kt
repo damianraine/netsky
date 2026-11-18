@@ -795,25 +795,16 @@ class Backend(
             .filter { it.kind.isVideo }
         val items = linkedMapOf<String, List<MediaItem>>()
         libraries.forEach { library ->
-            val playable = when (library.kind) {
-                CollectionKind.MOVIES -> "Movie"
-                CollectionKind.SHOWS -> "Episode"
-                else -> "Movie,Episode"
-            }
-            val collected = allLibraryItems(stored, headers, library.id, playable).toMutableList()
-            if (library.kind == CollectionKind.SHOWS || library.kind == CollectionKind.MIXED) {
-                val series = allLibraryItems(stored, headers, library.id, "Series")
-                val genres = series.associate { it.id to it.genres }
-                for (index in collected.indices) {
-                    val item = collected[index]
-                    if (item.type != MediaType.EPISODE) continue
-                    val extra = genres[item.seriesId].orEmpty().filter { genre ->
-                        item.genres.none { it.equals(genre, ignoreCase = true) }
-                    }
-                    if (extra.isNotEmpty()) collected[index] = item.copy(genres = item.genres + extra)
+            val collected = when (library.kind) {
+                CollectionKind.MOVIES -> allLibraryItems(stored, headers, library.id, "Movie")
+                CollectionKind.SHOWS -> episodesForEveryShow(stored, headers, library.id)
+                else -> {
+                    val movies = allLibraryItems(stored, headers, library.id, "Movie")
+                    val shows = episodesForEveryShow(stored, headers, library.id)
+                    (movies + shows).distinctBy { it.id }
                 }
             }
-            items[library.id] = collected.distinctBy { it.id }
+            items[library.id] = collected
         }
         val extras = surfShows(stored, headers)
         if (extras.isNotEmpty()) items["surf-shows"] = extras
@@ -866,18 +857,51 @@ class Backend(
         return found.distinctBy { it.id }
     }
 
+    /**
+     * Episodes grouped by show, then shared out so a show at the end of the alphabet is not dropped
+     * to make room for the A's. One failed show is skipped. The rest of the library still airs.
+     */
+    private fun episodesForEveryShow(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        libraryId: String,
+    ): List<MediaItem> {
+        val series = allLibraryItems(stored, headers, libraryId, "Series", cap = 2_000)
+            .filter { it.id.isNotBlank() }
+            .distinctBy { it.id }
+        val perShow = ArrayList<List<MediaItem>>(series.size)
+        for (show in series) {
+            val raw = runCatching {
+                JellyfinParsing.parseItems(
+                    get(JellyfinUrls.seriesEpisodes(stored.baseUrl, stored.userId, show.id), headers),
+                ).items
+            }.getOrDefault(emptyList())
+            if (raw.isEmpty()) continue
+            perShow += raw.map { episode ->
+                val named = if (episode.seriesName.isNullOrBlank()) episode.copy(seriesName = show.title) else episode
+                val withSeries = if (named.seriesId.isNullOrBlank()) named.copy(seriesId = show.id) else named
+                val extra = show.genres.filter { genre -> withSeries.genres.none { it.equals(genre, ignoreCase = true) } }
+                val tagged = if (extra.isEmpty()) withSeries else withSeries.copy(genres = withSeries.genres + extra)
+                tagged.copy(overview = null, people = emptyList())
+            }
+        }
+        return tv.netsky.core.catalog.SurfCatalogue.fairEpisodes(perShow)
+    }
+
     /** Walks a Jellyfin library until the server runs out, instead of the first page. */
     private fun allLibraryItems(
         stored: StoredJellyfin,
         headers: Map<String, String>,
         libraryId: String,
         itemTypes: String,
+        cap: Int = 8_000,
     ): List<MediaItem> {
         val pageSize = 200
         val found = mutableListOf<MediaItem>()
         var start = 0
-        while (found.size < 8_000) {
-            val page = JellyfinParsing.page(
+        while (found.size < cap) {
+            val limit = minOf(pageSize, cap - found.size)
+            val raw = runCatching {
                 get(
                     JellyfinUrls.libraryItems(
                         stored.baseUrl,
@@ -885,20 +909,20 @@ class Backend(
                         libraryId,
                         itemTypes,
                         start,
-                        pageSize,
+                        limit,
                     ),
                     headers,
-                ),
-                start,
-            )
+                )
+            }.getOrNull() ?: break
+            val page = JellyfinParsing.page(raw, start)
             if (page.items.isEmpty()) break
             found += page.items
-            val full = page.items.size >= pageSize
+            if (found.size >= cap) break
             if (page.total > found.size) {
                 start += page.items.size
                 continue
             }
-            if (!full || page.total > pageSize) break
+            if (page.items.size < limit) break
             start += page.items.size
         }
         return found

@@ -13,6 +13,7 @@ import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
+import tv.netsky.core.catalog.SurfCatalogue
 import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
@@ -36,8 +37,11 @@ import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
 import tv.netsky.core.model.NetSkySettings
 import tv.netsky.core.model.OnDemandSettings
+import tv.netsky.core.model.RetroChannel
+import tv.netsky.core.model.RetroChannelKind
 import tv.netsky.core.model.RetroOptions
 import tv.netsky.core.model.RetroSettings
+import tv.netsky.core.model.TeletextColor
 import tv.netsky.core.model.ServerVault
 import tv.netsky.core.model.StoredJellyfin
 import tv.netsky.core.model.StoredTvHeadend
@@ -379,6 +383,22 @@ class CoreLogicTest {
             ),
         )
         assertEquals(50, full.first { it.name == "FILMS" }.items.size)
+        val spread = SurfCatalogue.fairEpisodes(
+            listOf(
+                (1..100).map { episode("a$it", "Abbott", 1, it) },
+                (1..100).map { episode("m$it", "Midnight", 1, it) },
+                (1..100).map { episode("z$it", "Zoo", 1, it) },
+            ),
+            ceiling = 30,
+        )
+        assertEquals(setOf("Abbott", "Midnight", "Zoo"), spread.mapNotNull { it.seriesName }.toSet())
+        assertEquals(30, spread.size)
+        assertEquals(4, SurfCatalogue.fairEpisodes(listOf((1..4).map { episode("o$it", "Only", 1, it) }), ceiling = 30).size)
+        fun marathon(name: String) = RetroChannel(1, 101, name, "", RetroChannelKind.SERIES, TeletextColor.MAGENTA, emptyList())
+        val stub = listOf(marathon("FRIENDS")) + (1..6).map { marathon("A SHOW $it") }
+        assertTrue(SurfCatalogue.oneLetterStub(stub))
+        assertFalse(SurfCatalogue.oneLetterStub(listOf("ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT").map { marathon(it) }))
+        assertTrue(SurfCatalogue.worthKeeping(stub, listOf(marathon("ALPHA"), marathon("ZOO"))))
         val festiveInput = input.copy(
             itemsByLibrary = mapOf(
                 "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),

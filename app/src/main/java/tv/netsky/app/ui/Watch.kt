@@ -36,6 +36,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -158,49 +159,49 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     Column(
         Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding(),
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            if (look == HouseLook.CHRISTMAS) {
+        if (look == HouseLook.CHRISTMAS) {
+            Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_garland),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(if (wide) 92.dp else 64.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_holly),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp).size(58.dp).clip(CircleShape),
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(48.dp).clip(CircleShape),
                 )
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_bauble),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(54.dp).clip(CircleShape),
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(44.dp).clip(CircleShape),
                 )
                 Image(
                     painterResource(tv.netsky.app.R.drawable.festive_snowflake),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(42.dp).clip(CircleShape),
+                    modifier = Modifier.align(Alignment.Center).size(36.dp).clip(CircleShape),
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(
-                    start = if (look == HouseLook.CHRISTMAS) 78.dp else if (wide) 36.dp else 16.dp,
-                    end = if (wide) 36.dp else 16.dp,
-                    top = if (wide) 18.dp else 10.dp,
-                    bottom = if (wide) 10.dp else 8.dp,
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
-                Spacer(Modifier.width(18.dp))
-                Section.entries.forEach { entry ->
-                    NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
-                }
-                NavChip("Search", selected = false) { navigator.push(Route.Search) }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(Ink).horizontalScroll(rememberScrollState()).padding(
+                start = if (wide) 36.dp else 16.dp,
+                end = if (wide) 28.dp else 16.dp,
+                top = 14.dp,
+                bottom = 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
+            Spacer(Modifier.width(22.dp))
+            Section.entries.forEach { entry ->
+                NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
             }
+            NavChip("Search", selected = false) { navigator.push(Route.Search) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (section) {
@@ -364,18 +365,18 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val lit = selected || focused
     Text(
         label,
-        color = if (lit) Color.White else Dim,
-        fontSize = 18.sp,
+        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        fontSize = 20.sp,
         fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
         modifier = Modifier
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(bottom = 6.dp)
+            .padding(bottom = 8.dp)
             .drawBehind {
                 if (lit) {
-                    drawRect(Color.White, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                    drawRect(Color.White, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
                 }
             },
     )
@@ -1645,7 +1646,9 @@ private fun RetroScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var channels by remember { mutableStateOf(if (preview || offline) emptyList() else container.shelves.retro()) }
+    val savedSurf = remember { if (preview || offline) emptyList() else container.shelves.retro() }
+    val staleSurf = remember { tv.netsky.core.catalog.SurfCatalogue.oneLetterStub(savedSurf) }
+    var channels by remember { mutableStateOf(if (staleSurf) emptyList() else savedSurf) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(preview, offline) {
@@ -1659,14 +1662,14 @@ private fun RetroScreen(
             runCatching { container.backend.retro() }
                 .onSuccess {
                     error = null
-                    if (it != channels) {
+                    if (tv.netsky.core.catalog.SurfCatalogue.worthKeeping(channels, it)) {
                         channels = it
                         container.playback.surfChannels = it
                         container.shelves.saveRetro(it)
                     }
                 }
                 .onFailure { if (channels.isEmpty()) error = explain(it) }
-            delay(120_000)
+            delay(15 * 60_000L)
         }
     }
     if (offline) {
@@ -1678,7 +1681,7 @@ private fun RetroScreen(
         return
     }
     if (channels.isEmpty()) {
-        StatusLine(error ?: "Updating the channels")
+        StatusLine(error ?: if (staleSurf) "Loading every show" else "Updating the channels")
         return
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

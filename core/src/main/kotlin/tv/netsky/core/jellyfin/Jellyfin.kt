@@ -481,6 +481,11 @@ object JellyfinUrls {
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
             "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"
 
+    /** One show's episodes, without cast or media-source blobs, so a whole library can be walked. */
+    fun seriesEpisodes(baseUrl: String, userId: String, seriesId: String): String =
+        "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
+            "?UserId=${FormEncoding.encode(userId)}&Limit=1000&Fields=${fields()}"
+
     fun seasons(baseUrl: String, userId: String, seriesId: String): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Seasons" +
             "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"

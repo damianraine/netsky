@@ -262,6 +262,58 @@ object RetroPlanner {
     }
 }
 
+object SurfCatalogue {
+    /** Enough episodes for a long guide, without letting the start of the alphabet fill the memory. */
+    const val EPISODE_CEILING = 12_000
+
+    /**
+     * Keeps every show. A single SortName walk fills a ceiling with the A's and never reaches the rest.
+     * Under the ceiling, every episode stays. Over it, each show gives up the same number.
+     */
+    fun fairEpisodes(perShow: List<List<MediaItem>>, ceiling: Int = EPISODE_CEILING): List<MediaItem> {
+        val groups = perShow.map { group ->
+            group.filter { it.type == MediaType.EPISODE && it.id.isNotBlank() }
+        }.filter { it.isNotEmpty() }
+        if (groups.isEmpty() || ceiling < 1) return emptyList()
+        val total = groups.sumOf { it.size }
+        val share = if (total <= ceiling) Int.MAX_VALUE else (ceiling / groups.size).coerceAtLeast(1)
+        val seen = HashSet<String>()
+        val kept = ArrayList<MediaItem>(minOf(total, ceiling))
+        for (group in groups) {
+            var taken = 0
+            for (item in group) {
+                if (taken >= share) break
+                if (seen.add(item.id)) {
+                    kept += item
+                    taken++
+                }
+            }
+        }
+        return kept
+    }
+
+    /** A saved Surf list whose marathons are all the same letter is the old first page, not the library. */
+    fun oneLetterStub(channels: List<RetroChannel>): Boolean {
+        val shows = channels.filter { channel ->
+            channel.kind == RetroChannelKind.SERIES &&
+                channel.name != "FRIENDS" &&
+                channel.name != "INBETWEENERS"
+        }
+        if (shows.size < 6) return false
+        val letters = shows.mapNotNull { channel -> channel.name.firstOrNull { it.isLetter() } }.toSet()
+        return letters.size == 1
+    }
+
+    fun worthKeeping(previous: List<RetroChannel>, next: List<RetroChannel>): Boolean {
+        if (next.isEmpty()) return false
+        if (previous.isEmpty() || oneLetterStub(previous)) return true
+        val previousShows = previous.count { it.kind == RetroChannelKind.SERIES }
+        val nextShows = next.count { it.kind == RetroChannelKind.SERIES }
+        if (nextShows > previousShows) return true
+        return next.sumOf { it.items.size } > previous.sumOf { it.items.size }
+    }
+}
+
 object SurfShows {
     fun friends(name: String): Boolean {
         val cleaned = name.trim().lowercase()
