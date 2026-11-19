@@ -43,7 +43,16 @@ object OnDemandCatalog {
                 rows += HomeRow(id = "lib-${library.id}", title = library.name, items = items, libraryId = library.id)
             }
         }
-        return rows
+        return arrange(rows, settings.homeOrder)
+    }
+
+    /** Puts saved row ids first and leaves any new row where it already was. */
+    fun arrange(rows: List<HomeRow>, order: List<String>): List<HomeRow> {
+        if (order.isEmpty() || rows.size < 2) return rows
+        val rank = order.withIndex().associate { it.value to it.index }
+        return rows.withIndex()
+            .sortedBy { (place, row) -> rank[row.id] ?: (order.size + place) }
+            .map { it.value }
     }
 }
 
@@ -292,21 +301,56 @@ object SurfCatalogue {
         return kept
     }
 
+    /** A saved Surf list that never leaves A or B is the old first page, not the library. */
+    fun earlyAlphabetStub(channels: List<RetroChannel>): Boolean {
+        if (oneLetterStub(channels)) return true
+        val shows = surfShows(channels)
+        if (shows.size < 8) return false
+        val letters = shows.mapNotNull { channel -> channel.name.firstOrNull { it.isLetter() } }.toSet()
+        return letters.isNotEmpty() && letters.all { it == 'A' || it == 'B' }
+    }
+
+    private fun surfShows(channels: List<RetroChannel>): List<RetroChannel> = channels.filter { channel ->
+        channel.kind == RetroChannelKind.SERIES &&
+            channel.name != "FRIENDS" &&
+            channel.name != "INBETWEENERS"
+    }
+
     /** A saved Surf list whose marathons are all the same letter is the old first page, not the library. */
     fun oneLetterStub(channels: List<RetroChannel>): Boolean {
-        val shows = channels.filter { channel ->
-            channel.kind == RetroChannelKind.SERIES &&
-                channel.name != "FRIENDS" &&
-                channel.name != "INBETWEENERS"
-        }
+        val shows = surfShows(channels)
         if (shows.size < 6) return false
         val letters = shows.mapNotNull { channel -> channel.name.firstOrNull { it.isLetter() } }.toSet()
         return letters.size == 1
     }
 
+    /** Walks shows A, then B, then Z, then the next A, so a long load is not stuck on the start of the alphabet. */
+    fun byLetter(items: List<MediaItem>): List<MediaItem> {
+        if (items.size < 2) return items
+        val buckets = items.groupBy { item ->
+            item.title.trim().firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
+        }
+        val keys = buckets.keys.sorted()
+        val out = ArrayList<MediaItem>(items.size)
+        var round = 0
+        while (out.size < items.size) {
+            var grew = false
+            for (key in keys) {
+                val bucket = buckets.getValue(key)
+                if (round < bucket.size) {
+                    out += bucket[round]
+                    grew = true
+                }
+            }
+            if (!grew) break
+            round++
+        }
+        return out
+    }
+
     fun worthKeeping(previous: List<RetroChannel>, next: List<RetroChannel>): Boolean {
         if (next.isEmpty()) return false
-        if (previous.isEmpty() || oneLetterStub(previous)) return true
+        if (previous.isEmpty() || earlyAlphabetStub(previous)) return true
         val previousShows = previous.count { it.kind == RetroChannelKind.SERIES }
         val nextShows = next.count { it.kind == RetroChannelKind.SERIES }
         if (nextShows > previousShows) return true

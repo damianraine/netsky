@@ -110,13 +110,16 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.ZapStop
 import tv.netsky.core.catalog.Bonfire
@@ -124,8 +127,7 @@ import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.HouseLook
-import tv.netsky.core.catalog.Whoosh
-import tv.netsky.core.catalog.WhooshBurst
+import tv.netsky.core.catalog.OnDemandCatalog
 import tv.netsky.core.jellyfin.PlaybackReportKind
 import tv.netsky.app.data.explain
 import tv.netsky.app.data.previewGuide
@@ -285,7 +287,7 @@ private fun DemandScreen(
         }
         return
     }
-    val snapshot = home
+    val snapshot = home?.copy(rows = OnDemandCatalog.arrange(home?.rows.orEmpty(), settings.onDemand.homeOrder))
     if (snapshot == null) {
         StatusLine(error ?: "Updating your libraries")
         return
@@ -323,7 +325,7 @@ private fun DemandScreen(
                 items = row.items,
                 container = container,
                 preview = preview,
-                seriesFace = row.id == "nextup" || row.id == "resume",
+                seriesFace = row.id == "nextup" || row.id == "resume" || row.id in SEASONAL_ROWS,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -353,7 +355,7 @@ private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 6.dp, vertical = 3.dp)
             .drawBehind {
                 if (selected || focused) {
-                    drawRect(Color.White, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                    drawRect(FocusRing, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
                 }
             },
     )
@@ -376,7 +378,7 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .padding(bottom = 8.dp)
             .drawBehind {
                 if (lit) {
-                    drawRect(Color.White, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                    drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
                 }
             },
     )
@@ -602,11 +604,6 @@ private fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    val listState = rememberLazyListState()
-    var burst by remember { mutableStateOf<WhooshBurst?>(null) }
-    var lastIndex by remember { mutableStateOf(0) }
-    var flying by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
         Text(
             if (title == "Christmas") "Christmas" else title,
@@ -615,8 +612,8 @@ private fun PosterRow(
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
-        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.id }) { item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
@@ -625,31 +622,6 @@ private fun PosterRow(
                     onClick = { onOpen(item) },
                     modifier = Modifier.fillMaxWidth().height(200.dp),
                     shape = RoundedCornerShape(4.dp),
-                    onFocus = {
-                        if (flying) {
-                            lastIndex = index
-                        } else {
-                            val direction = when {
-                                index > lastIndex -> 1
-                                index < lastIndex -> -1
-                                else -> 0
-                            }
-                            lastIndex = index
-                            if (direction != 0) {
-                                val next = Whoosh.burst(burst, direction, System.currentTimeMillis())
-                                burst = next
-                                val stride = Whoosh.stride(next)
-                                if (stride > 1) {
-                                    val target = (index + direction * (stride - 1)).coerceIn(0, items.lastIndex)
-                                    flying = true
-                                    scope.launch {
-                                        listState.animateScrollToItem(target)
-                                        flying = false
-                                    }
-                                }
-                            }
-                        }
-                    },
                 ) {
                     val urls = if (preview) {
                         emptyList()
@@ -671,6 +643,7 @@ private fun PosterRow(
 @Composable
 private fun SeriesPage(container: AppContainer, navigator: Navigator, series: MediaItem, preview: Boolean, focusEpisodeId: String? = null) {
     val scope = rememberCoroutineScope()
+    ThemeBed(container, series.id, enabled = !preview)
     val saved = remember(series.id) { if (preview) null else container.series.peek(series.id) }
     val clicked = focusEpisodeId?.let { container.cache.get(it) }?.takeIf { it.seriesId == null || it.seriesId == series.id }
     var seasons by remember(series.id) { mutableStateOf(saved?.seasons.orEmpty()) }
@@ -771,15 +744,23 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 }
                 val episodesLeft = episodes.count { !it.played }
                 Text(
-                    buildString {
-                        append("Seasons (${numbers.size.coerceAtLeast(seasons.size)})")
-                        if (episodes.isNotEmpty()) append("  ·  ").append(if (episodesLeft == 0) "watched" else "$episodesLeft left")
-                    },
+                    "Seasons (${numbers.size.coerceAtLeast(seasons.size)})",
                     color = Mist,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+                    modifier = Modifier.padding(top = 22.dp),
                 )
+                if (episodes.isNotEmpty()) {
+                    Text(
+                        if (episodesLeft == 0) "All watched" else "$episodesLeft left",
+                        color = Color.White,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                    )
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.height(250.dp)) {
                     items(numbers, key = { it }) { number ->
                         val season = seasons.firstOrNull { it.seasonNumber == number }
@@ -802,13 +783,29 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                         fontSize = 13.sp,
                                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
                                     )
+                                    if (inThisSeason.isNotEmpty() && left > 0) {
+                                        Text(
+                                            "$left left",
+                                            color = Color.Black,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 18.sp,
+                                            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                                                .background(Color.White, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
                             }
-                            Text(current.title, color = Mist, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                            Text(current.title, color = Mist, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
                             Text(
-                                listOfNotNull(year?.toString(), if (inThisSeason.isEmpty()) null else if (left == 0) "watched" else "$left left").joinToString("  ·  "),
-                                color = Dim,
-                                fontSize = 12.sp,
+                                when {
+                                    inThisSeason.isEmpty() -> year?.toString().orEmpty()
+                                    left == 0 -> "Watched"
+                                    else -> "$left left"
+                                },
+                                color = if (left > 0) Color.White else Dim,
+                                fontSize = if (left > 0) 16.sp else 13.sp,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
                         }
@@ -834,7 +831,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                 .padding(bottom = 8.dp)
                                 .drawBehind {
                                     if (selected) {
-                                        drawRect(Color.White, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                                        drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
                                     }
                                 },
                         )
@@ -1201,6 +1198,35 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, 
 }
 
 @Composable
+private fun ThemeBed(container: AppContainer, itemId: String, enabled: Boolean) {
+    if (!enabled || itemId.isBlank()) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(itemId) {
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+            val request = withContext(Dispatchers.IO) {
+                runCatching { container.backend.themeAudio(itemId) }.getOrNull()
+            } ?: return@launch
+            val (url, headers) = request
+            val source = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(headers)
+            val player = ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+                .build()
+            player.volume = 0.45f
+            player.repeatMode = Player.REPEAT_MODE_ONE
+            player.setMediaItem(ExoItem.fromUri(url))
+            player.prepare()
+            player.play()
+            try {
+                suspendCancellableCoroutine<Unit> { }
+            } finally {
+                player.release()
+            }
+        }
+        onDispose { job.cancel() }
+    }
+}
+
+@Composable
 private fun MoviePage(
     container: AppContainer,
     navigator: Navigator,
@@ -1215,6 +1241,7 @@ private fun MoviePage(
     onCancelDownload: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    ThemeBed(container, item.id, enabled = !preview)
     val urls = if (preview) emptyList() else container.backend.backdropUrls(item)
     val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val resume = item.resumePositionMs ?: 0L
@@ -1647,28 +1674,42 @@ private fun RetroScreen(
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
     val savedSurf = remember { if (preview || offline) emptyList() else container.shelves.retro() }
-    val staleSurf = remember { tv.netsky.core.catalog.SurfCatalogue.oneLetterStub(savedSurf) }
+    val staleSurf = remember { tv.netsky.core.catalog.SurfCatalogue.earlyAlphabetStub(savedSurf) }
     var channels by remember { mutableStateOf(if (staleSurf) emptyList() else savedSurf) }
     var error by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var seenEpoch by remember { mutableStateOf(settings.retro.surfEpochMs) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(preview, offline) {
+    LaunchedEffect(preview, offline, settings.retro.surfEpochMs) {
         if (offline) return@LaunchedEffect
         if (preview) {
             channels = previewRetro(settings)
             container.playback.surfChannels = channels
             return@LaunchedEffect
         }
+        val epoch = settings.retro.surfEpochMs
+        if (epoch != seenEpoch) {
+            seenEpoch = epoch
+            channels = emptyList()
+            error = null
+            status = "Loading every show"
+        }
         while (isActive) {
-            runCatching { container.backend.retro() }
+            if (status == null) status = "Loading every show"
+            runCatching { container.backend.retro { status = it } }
                 .onSuccess {
                     error = null
+                    status = null
                     if (tv.netsky.core.catalog.SurfCatalogue.worthKeeping(channels, it)) {
                         channels = it
                         container.playback.surfChannels = it
                         container.shelves.saveRetro(it)
                     }
                 }
-                .onFailure { if (channels.isEmpty()) error = explain(it) }
+                .onFailure {
+                    status = null
+                    if (channels.isEmpty()) error = explain(it)
+                }
             delay(15 * 60_000L)
         }
     }
@@ -1681,7 +1722,7 @@ private fun RetroScreen(
         return
     }
     if (channels.isEmpty()) {
-        StatusLine(error ?: if (staleSurf) "Loading every show" else "Updating the channels")
+        StatusLine(error ?: status ?: if (staleSurf) "Loading every show" else "Updating the channels")
         return
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1728,8 +1769,13 @@ private fun RetroScreen(
             color = Gold,
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
-            modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 2.dp),
         )
+        if (status != null) {
+            Text(status.orEmpty(), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 28.dp, bottom = 6.dp))
+        } else {
+            Spacer(Modifier.height(6.dp))
+        }
         Row(Modifier.padding(horizontal = 12.dp)) {
             Spacer(Modifier.width(channelWidth))
             Box(Modifier.weight(1f).horizontalScroll(scroll)) {
@@ -1768,10 +1814,14 @@ private fun RetroScreen(
                                 val width = (timelineWidth * ((rightMs - leftMs).toFloat() / SurfSchedule.BLOCK_MS.toFloat())).coerceAtLeast(88.dp)
                                 val current = now in slot.startEpochMs until slot.endEpochMs
                                 val title = slot.item.seriesName?.takeIf { slot.item.type == MediaType.EPISODE } ?: slot.item.title
-                                FocusCard(
-                                    onClick = { playSlot(channel, slot) },
-                                    modifier = Modifier.offset(x = left).width(width).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
-                                    shape = RoundedCornerShape(8.dp),
+                                Box(
+                                    Modifier
+                                        .offset(x = left)
+                                        .width(width)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (current) Panel else InkDeep),
                                 ) {
                                     Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
                                         Text(
@@ -1792,6 +1842,44 @@ private fun RetroScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ThemeChoice(
+    container: AppContainer,
+    current: tv.netsky.core.model.ThemeStyle,
+    style: tv.netsky.core.model.ThemeStyle,
+    title: String,
+    caption: String,
+    ink: Color,
+    mark: Color,
+) {
+    val scope = rememberCoroutineScope()
+    val selected = current == style
+    FocusCard(onClick = {
+        scope.launch { container.settings.update { it.copy(theme = style) } }
+    }, modifier = Modifier.width(240.dp).height(92.dp), shape = RoundedCornerShape(8.dp)) {
+        Box(Modifier.fillMaxSize().background(ink).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(mark))
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(if (selected) "Selected" else caption, color = Color(0xFFB3B3B3), fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+private suspend fun moveHomeRow(container: AppContainer, ids: List<String>, index: Int, delta: Int) {
+    val next = ids.toMutableList()
+    val target = index + delta
+    if (target !in next.indices) return
+    val moved = next.removeAt(index)
+    next.add(target, moved)
+    container.settings.update { current ->
+        current.copy(onDemand = current.onDemand.copy(homeOrder = next))
     }
 }
 
@@ -1846,17 +1934,53 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         item {
+            Text("Look", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Two colour themes. The holly stays either way.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.CINEMA, "Cinema", "Black and white", Color(0xFF141414), Color.White)
+                ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.HARBOUR, "Harbour", "Blue and cyan", Color(0xFF07111C), Color(0xFF5CE1FF))
+            }
+        }
+        item {
+            Text("Home rows", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Text("Move a row up or down. That includes Movies, Shows, and the seasonal rows.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            val savedRows = container.shelves.home()?.rows.orEmpty()
+            val ordered = OnDemandCatalog.arrange(savedRows, settings.onDemand.homeOrder)
+            if (ordered.isEmpty()) {
+                Text("Open Home once and the rows show up here.", color = Dim, fontSize = 14.sp)
+            } else {
+                ordered.forEachIndexed { index, row ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                        Text(row.title, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        if (index > 0) {
+                            Pill("Up") {
+                                scope.launch { moveHomeRow(container, ordered.map { it.id }, index, -1) }
+                            }
+                        }
+                        if (index < ordered.lastIndex) {
+                            Spacer(Modifier.width(8.dp))
+                            Pill("Down") {
+                                scope.launch { moveHomeRow(container, ordered.map { it.id }, index, 1) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
             var surfNote by remember { mutableStateOf<String?>(null) }
             Pill("Reset Surf") {
                 scope.launch {
+                    container.shelves.forgetRetro()
+                    container.playback.surfChannels = emptyList()
                     container.settings.update { current ->
                         current.copy(retro = current.retro.copy(surfEpochMs = System.currentTimeMillis()))
                     }
-                    surfNote = "Surf starts again from now, in a new order."
+                    surfNote = "Cleared. Open Surf and it loads every show, then shuffles them."
                 }
             }
             Text(
-                surfNote ?: "Throws the guide away and shuffles every channel.",
+                surfNote ?: "Clears the saved channels, loads every show again, and shuffles the guide.",
                 color = Dim,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 8.dp),

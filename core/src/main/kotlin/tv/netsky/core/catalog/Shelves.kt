@@ -2,6 +2,7 @@ package tv.netsky.core.catalog
 
 import tv.netsky.core.model.HomeRow
 import tv.netsky.core.model.MediaItem
+import tv.netsky.core.model.MediaType
 
 /**
  * Genre rows built only from titles the server already handed over.
@@ -119,7 +120,11 @@ object Christmas {
     }
 
     fun row(items: List<MediaItem>, year: Int? = null): HomeRow? {
-        val festive = items.filter { matches(it) && (year == null || it.lastPlayedYear != year) }.distinctBy { it.id }
+        val festive = items
+            .filter { matches(it) && (year == null || it.lastPlayedYear != year) }
+            .distinctBy { item ->
+                if (item.type == MediaType.EPISODE) item.seriesId?.takeIf { it.isNotBlank() } ?: item.id else item.id
+            }
         if (festive.isEmpty()) return null
         return HomeRow(id = "christmas", title = "Christmas", items = festive)
     }

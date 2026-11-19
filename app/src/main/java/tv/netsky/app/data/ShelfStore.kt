@@ -39,6 +39,10 @@ class ShelfStore(context: Context) {
     fun saveRetro(channels: List<RetroChannel>) =
         write("retro.json", channels, ListSerializer(RetroChannel.serializer()))
 
+    fun forgetRetro() {
+        File(dir, "retro.json").delete()
+    }
+
     private fun <T> read(name: String, serial: KSerializer<T>): T? {
         val file = File(dir, name)
         if (!file.exists() || file.length() == 0L) return null

@@ -479,7 +479,7 @@ class Backend(
         if (HouseCalendar.showBonfire(month, day)) {
             SeasonalShelves.row("bonfire", "Bonfire Night", dressed, year, Bonfire::matches)?.let { lead += it }
         }
-        rows = lead + rows
+        rows = OnDemandCatalog.arrange(lead + rows, settings.homeOrder)
         val movieGenres = runCatching {
             JellyfinParsing.parseNames(get(JellyfinUrls.genreList(session.baseUrl, session.userId, "Movie"), headers))
         }.getOrDefault(emptyList())
@@ -521,6 +521,22 @@ class Backend(
                 JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name, 80), headers)).items
         }
         fetched.distinctBy { it.id }
+    }
+
+    /** Theme song on the detail screen. Jellyfin's theme audio, then any audio file in the folder. */
+    fun themeAudio(itemId: String): Pair<String, Map<String, String>>? {
+        val stored = session.vault.value.jellyfin ?: return null
+        if (stored.accessToken.isNullOrBlank() || itemId.isBlank()) return null
+        val headers = jellyfinHeaders(stored.accessToken)
+        val fromTheme = runCatching {
+            JellyfinParsing.themeSongId(get(JellyfinUrls.themeMedia(stored.baseUrl, itemId, stored.userId), headers))
+        }.getOrNull()
+        val audioId = fromTheme ?: runCatching {
+            JellyfinParsing.parseItems(get(JellyfinUrls.folderAudio(stored.baseUrl, stored.userId, itemId), headers)).items
+                .firstOrNull { it.id.isNotBlank() }?.id
+        }.getOrNull()
+        if (audioId.isNullOrBlank()) return null
+        return JellyfinUrls.audioPlayback(stored.baseUrl, audioId) to headers
     }
 
     suspend fun fetchItem(itemId: String): MediaItem? = withContext(Dispatchers.IO) {
@@ -788,7 +804,7 @@ class Backend(
         )
     }
 
-    suspend fun retro(): List<RetroChannel> = withContext(Dispatchers.IO) {
+    suspend fun retro(onProgress: (String) -> Unit = {}): List<RetroChannel> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         val headers = jellyfinHeaders(stored.accessToken)
         val libraries = JellyfinParsing.parseLibraries(get(JellyfinUrls.views(stored.baseUrl, stored.userId), headers))
@@ -797,10 +813,10 @@ class Backend(
         libraries.forEach { library ->
             val collected = when (library.kind) {
                 CollectionKind.MOVIES -> allLibraryItems(stored, headers, library.id, "Movie")
-                CollectionKind.SHOWS -> episodesForEveryShow(stored, headers, library.id)
+                CollectionKind.SHOWS -> episodesForEveryShow(stored, headers, library.id, onProgress)
                 else -> {
                     val movies = allLibraryItems(stored, headers, library.id, "Movie")
-                    val shows = episodesForEveryShow(stored, headers, library.id)
+                    val shows = episodesForEveryShow(stored, headers, library.id, onProgress)
                     (movies + shows).distinctBy { it.id }
                 }
             }
@@ -861,31 +877,49 @@ class Backend(
      * Episodes grouped by show, then shared out so a show at the end of the alphabet is not dropped
      * to make room for the A's. One failed show is skipped. The rest of the library still airs.
      */
-    private fun episodesForEveryShow(
+    private suspend fun episodesForEveryShow(
         stored: StoredJellyfin,
         headers: Map<String, String>,
         libraryId: String,
+        onProgress: (String) -> Unit,
     ): List<MediaItem> {
-        val series = allLibraryItems(stored, headers, libraryId, "Series", cap = 2_000)
-            .filter { it.id.isNotBlank() }
-            .distinctBy { it.id }
-        val perShow = ArrayList<List<MediaItem>>(series.size)
-        for (show in series) {
-            val raw = runCatching {
-                JellyfinParsing.parseItems(
-                    get(JellyfinUrls.seriesEpisodes(stored.baseUrl, stored.userId, show.id), headers),
-                ).items
-            }.getOrDefault(emptyList())
-            if (raw.isEmpty()) continue
-            perShow += raw.map { episode ->
-                val named = if (episode.seriesName.isNullOrBlank()) episode.copy(seriesName = show.title) else episode
-                val withSeries = if (named.seriesId.isNullOrBlank()) named.copy(seriesId = show.id) else named
-                val extra = show.genres.filter { genre -> withSeries.genres.none { it.equals(genre, ignoreCase = true) } }
-                val tagged = if (extra.isEmpty()) withSeries else withSeries.copy(genres = withSeries.genres + extra)
-                tagged.copy(overview = null, people = emptyList())
-            }
+        val series = tv.netsky.core.catalog.SurfCatalogue.byLetter(
+            allLibraryItems(stored, headers, libraryId, "Series", cap = 2_000)
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id },
+        )
+        if (series.isEmpty()) return emptyList()
+        withContext(Dispatchers.Main) { onProgress("Loading shows 0 of ${series.size}") }
+        val perShow = MutableList<List<MediaItem>?>(series.size) { null }
+        val gate = Semaphore(4)
+        val done = java.util.concurrent.atomic.AtomicInteger()
+        coroutineScope {
+            series.mapIndexed { index, show ->
+                async {
+                    gate.withPermit {
+                        val raw = runCatching {
+                            JellyfinParsing.parseItems(
+                                get(JellyfinUrls.seriesEpisodes(stored.baseUrl, stored.userId, show.id), headers),
+                            ).items
+                        }.getOrDefault(emptyList())
+                        if (raw.isNotEmpty()) {
+                            perShow[index] = raw.map { episode ->
+                                val named = if (episode.seriesName.isNullOrBlank()) episode.copy(seriesName = show.title) else episode
+                                val withSeries = if (named.seriesId.isNullOrBlank()) named.copy(seriesId = show.id) else named
+                                val extra = show.genres.filter { genre -> withSeries.genres.none { it.equals(genre, ignoreCase = true) } }
+                                val tagged = if (extra.isEmpty()) withSeries else withSeries.copy(genres = withSeries.genres + extra)
+                                tagged.copy(overview = null, people = emptyList())
+                            }
+                        }
+                        val count = done.incrementAndGet()
+                        if (count == 1 || count == series.size || count % 8 == 0) {
+                            withContext(Dispatchers.Main) { onProgress("Loading shows $count of ${series.size}") }
+                        }
+                    }
+                }
+            }.awaitAll()
         }
-        return tv.netsky.core.catalog.SurfCatalogue.fairEpisodes(perShow)
+        return tv.netsky.core.catalog.SurfCatalogue.fairEpisodes(perShow.filterNotNull())
     }
 
     /** Walks a Jellyfin library until the server runs out, instead of the first page. */
@@ -898,6 +932,7 @@ class Backend(
     ): List<MediaItem> {
         val pageSize = 200
         val found = mutableListOf<MediaItem>()
+        val seen = HashSet<String>()
         var start = 0
         while (found.size < cap) {
             val limit = minOf(pageSize, cap - found.size)
@@ -916,13 +951,12 @@ class Backend(
             }.getOrNull() ?: break
             val page = JellyfinParsing.page(raw, start)
             if (page.items.isEmpty()) break
-            found += page.items
+            val fresh = page.items.filter { it.id.isNotBlank() && seen.add(it.id) }
+            if (fresh.isEmpty()) break
+            found += fresh
             if (found.size >= cap) break
-            if (page.total > found.size) {
-                start += page.items.size
-                continue
-            }
-            if (page.items.size < limit) break
+            val more = page.total > start + page.items.size
+            if (!more && page.items.size < limit) break
             start += page.items.size
         }
         return found

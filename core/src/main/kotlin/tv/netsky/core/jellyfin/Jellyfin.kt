@@ -295,6 +295,24 @@ object JellyfinParsing {
         }
     }
 
+    /** First audio id from Jellyfin's theme-media payload. Soundtrack is the fallback. */
+    fun themeSongId(raw: String): String? {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return null
+        }
+        val obj = element as? JsonObject ?: return null
+        listOf("ThemeSongsResult", "SoundtrackSongsResult").forEach { key ->
+            val items = (obj[key] as? JsonObject)?.get("Items") as? JsonArray ?: return@forEach
+            val id = items.firstNotNullOfOrNull { node ->
+                ((node as? JsonObject)?.get("Id") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            }
+            if (id != null) return id
+        }
+        return null
+    }
+
     fun page(raw: String, start: Int): LibraryPage {
         val parsed = parseItems(raw)
         return LibraryPage(parsed.items, parsed.total, start)
@@ -484,7 +502,19 @@ object JellyfinUrls {
     /** One show's episodes, without cast or media-source blobs, so a whole library can be walked. */
     fun seriesEpisodes(baseUrl: String, userId: String, seriesId: String): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
-            "?UserId=${FormEncoding.encode(userId)}&Limit=1000&Fields=${fields()}"
+            "?UserId=${FormEncoding.encode(userId)}&Limit=60&Fields=${fields()}"
+
+    fun themeMedia(baseUrl: String, itemId: String, userId: String): String =
+        "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/ThemeMedia" +
+            "?UserId=${FormEncoding.encode(userId)}&InheritFromParent=true"
+
+    fun folderAudio(baseUrl: String, userId: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?ParentId=${FormEncoding.encode(itemId)}&IncludeItemTypes=Audio&Recursive=true&Limit=8"
+
+    /** mp3 so a theme song in the folder plays on the television even when the file is not mp3. */
+    fun audioPlayback(baseUrl: String, itemId: String): String =
+        "${baseUrl.trimEnd('/')}/Audio/${FormEncoding.encode(itemId)}/stream.mp3?audioCodec=mp3&maxStreamingBitrate=192000"
 
     fun seasons(baseUrl: String, userId: String, seriesId: String): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Seasons" +

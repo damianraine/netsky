@@ -16,6 +16,10 @@ enum class ChannelSort { NUMBER, NAME }
 
 enum class PosterStyle { POSTER, THUMB }
 
+/** Cinema is black and white. Harbour is the deep blue look with a cyan mark. */
+@Serializable
+enum class ThemeStyle { CINEMA, HARBOUR }
+
 @Serializable
 enum class RetroChannelKind { LIBRARY, GENRE, DECADE, SERIES, SHORTS, EPICS, SURPRISE }
 
@@ -257,6 +261,8 @@ data class OnDemandSettings(
     val posterStyle: PosterStyle = PosterStyle.POSTER,
     val hiddenLibraryIds: List<String> = emptyList(),
     val resumeThresholdMs: Long = 15_000,
+    /** Home row ids, top to bottom. Empty keeps Continue Watching, Next Up, then the libraries. */
+    val homeOrder: List<String> = emptyList(),
 )
 
 @Serializable
@@ -327,6 +333,7 @@ data class NetSkySettings(
     val discovery: DiscoverySettings = DiscoverySettings(),
     val allowInsecureHttp: Boolean = true,
     val hour12: Boolean = false,
+    val theme: ThemeStyle = ThemeStyle.CINEMA,
 )
 
 data class RetroOptions(

@@ -25,19 +25,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
+import tv.netsky.core.model.ThemeStyle
 
-val Ink = Color(0xFF141414)
-val InkDeep = Color(0xFF000000)
-val Panel = Color(0xFF1A1A1A)
-val Line = Color(0xFF2A2A2A)
-val Sky = Color(0xFFE5E5E5)
+/** The chosen look. Composables read the colours below, so a change repaints the screens. */
+object ThemeGate {
+    val style = androidx.compose.runtime.mutableStateOf(ThemeStyle.CINEMA)
+    val harbour: Boolean get() = style.value == ThemeStyle.HARBOUR
+}
+
+val Ink: Color get() = if (ThemeGate.harbour) Color(0xFF07111C) else Color(0xFF141414)
+val InkDeep: Color get() = if (ThemeGate.harbour) Color(0xFF03070E) else Color(0xFF000000)
+val Panel: Color get() = if (ThemeGate.harbour) Color(0xFF102033) else Color(0xFF1A1A1A)
+val Line: Color get() = if (ThemeGate.harbour) Color(0xFF2C4664) else Color(0xFF2A2A2A)
+val Sky: Color get() = if (ThemeGate.harbour) Color(0xFF5CE1FF) else Color(0xFFE5E5E5)
 val Gold = Color(0xFFF2C14E)
 val Coral = Color(0xFFE50914)
-val Mist = Color(0xFFFFFFFF)
-val Dim = Color(0xFFB3B3B3)
+val Mist: Color get() = if (ThemeGate.harbour) Color(0xFFF4F7FB) else Color(0xFFFFFFFF)
+val Dim: Color get() = if (ThemeGate.harbour) Color(0xFF9AABC0) else Color(0xFFB3B3B3)
 val Good = Color(0xFF7DFFB3)
 val Ember = Color(0xFFFF6A2A)
 val Pine = Color(0xFF9DFFC8)
+val FocusRing: Color get() = if (ThemeGate.harbour) Sky else Color.White
+val ButtonFill: Color get() = if (ThemeGate.harbour) Sky else Color.White
+val ButtonInk: Color get() = if (ThemeGate.harbour) Color(0xFF07111C) else Color.Black
 
 fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = Ink
 
@@ -71,9 +81,10 @@ fun ActionButton(
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
     val shape = RoundedCornerShape(4.dp)
     val fill = when {
-        primary || focused -> Color.White
-        else -> Color(0xFF333333)
+        primary || focused -> ButtonFill
+        else -> if (ThemeGate.harbour) Color(0xFF163044) else Color(0xFF333333)
     }
+    val labelColor = if (primary || focused) ButtonInk else Color.White
     Box(
         modifier
             .scale(scale)
@@ -87,7 +98,7 @@ fun ActionButton(
             )
             .padding(horizontal = 22.dp, vertical = 10.dp),
     ) {
-        Text(label, color = if (primary || focused) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(label, color = labelColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 
@@ -105,12 +116,12 @@ fun FocusCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
     Box(
         modifier
             .scale(scale)
             .clip(shape)
-            .border(if (focused) 3.dp else 0.dp, Color.White, shape)
+            .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
             .background(Panel)
             .onFocusChanged {
                 focused = it.isFocused

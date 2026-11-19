@@ -18,6 +18,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +89,8 @@ class Navigator : ViewModel() {
 
 @Composable
 fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
+    val settings by container.settings.settings.collectAsStateWithLifecycle()
+    SideEffect { ThemeGate.style.value = settings.theme }
     val opening by container.playStatus.opening.collectAsStateWithLifecycle()
     val failure by container.playStatus.error.collectAsStateWithLifecycle()
     var confirmExit by remember { mutableStateOf(false) }

@@ -11,6 +11,7 @@ import tv.netsky.core.catalog.WatchedThisYear
 import tv.netsky.core.catalog.Whoosh
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
+import tv.netsky.core.model.HomeRow
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
@@ -399,6 +400,19 @@ class CoreLogicTest {
         assertTrue(SurfCatalogue.oneLetterStub(stub))
         assertFalse(SurfCatalogue.oneLetterStub(listOf("ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO", "FOXTROT").map { marathon(it) }))
         assertTrue(SurfCatalogue.worthKeeping(stub, listOf(marathon("ALPHA"), marathon("ZOO"))))
+        val early = ('A'..'B').flatMap { letter -> (1..5).map { marathon("$letter SHOW $it") } }
+        assertTrue(SurfCatalogue.earlyAlphabetStub(early))
+        assertEquals(
+            listOf("A", "M", "Z", "A2"),
+            SurfCatalogue.byLetter(listOf(movie("1", "A"), movie("2", "A2"), movie("3", "M"), movie("4", "Z"))).map { it.title },
+        )
+        val resume = HomeRow("resume", "Continue Watching", emptyList())
+        val films = HomeRow("lib-films", "Films", emptyList())
+        val showRow = HomeRow("lib-shows", "Shows", emptyList())
+        assertEquals(
+            listOf("Films", "Continue Watching", "Shows"),
+            OnDemandCatalog.arrange(listOf(resume, films, showRow), listOf("lib-films", "resume")).map { it.title },
+        )
         val festiveInput = input.copy(
             itemsByLibrary = mapOf(
                 "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),
