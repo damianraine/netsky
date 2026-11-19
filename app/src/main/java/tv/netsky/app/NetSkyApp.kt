@@ -125,17 +125,19 @@ private class AuthInterceptor(private val auth: AuthHolder) : Interceptor {
         val request = chain.request()
         val host = request.url.host
         val port = request.url.port
+        val onLibrary = auth.jellyfinHost.equals(host, ignoreCase = true) && auth.jellyfinPort == port
         val header = when {
             auth.tvhHost.equals(host, ignoreCase = true) && auth.tvhPort == port -> auth.tvhHeader
-            auth.jellyfinHost.equals(host, ignoreCase = true) && auth.jellyfinPort == port -> auth.jellyfinHeader
+            onLibrary -> auth.jellyfinHeader
             else -> null
         }
-        val next = if (header != null && request.header("Authorization") == null) {
-            request.newBuilder().header("Authorization", header).build()
-        } else {
-            request
+        val builder = request.newBuilder()
+        if (header != null && request.header("Authorization") == null) builder.header("Authorization", header)
+        val emby = auth.embyToken
+        if (onLibrary && !emby.isNullOrBlank() && request.header("X-Emby-Token") == null) {
+            builder.header("X-Emby-Token", emby)
         }
-        return chain.proceed(next)
+        return chain.proceed(builder.build())
     }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -81,7 +82,7 @@ fun ArrivalScreen(container: AppContainer, navigator: Navigator) {
         Wordmark(if (wide) 64.sp else 42.sp)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Online uses Jellyfin and TVHeadend. Offline plays what is already saved on this device.",
+            "Online uses Jellyfin, Emby, or Plex, and TVHeadend for live TV. Offline plays what is already saved on this device.",
             color = Dim,
             fontSize = if (wide) 18.sp else 16.sp,
             modifier = Modifier.fillMaxWidth(if (wide) 0.6f else 1f),
@@ -101,38 +102,58 @@ fun ArrivalScreen(container: AppContainer, navigator: Navigator) {
 fun SetupScreen(container: AppContainer, navigator: Navigator) {
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("looking around the living room") }
-    var servers by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
-    var jellyUrl by remember { mutableStateOf(vault.jellyfin?.baseUrl.orEmpty()) }
-    var jellyUser by remember { mutableStateOf(vault.jellyfin?.username.orEmpty()) }
-    var jellyPassword by remember { mutableStateOf("") }
-    var jellyRemember by remember { mutableStateOf(true) }
-    var jellyBusy by remember { mutableStateOf(false) }
-    var jellyError by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf("Pick a server, then sign in.") }
+    var kind by remember {
+        mutableStateOf(
+            when (vault.jellyfin?.product) {
+                "emby" -> ServerKind.EMBY
+                "plex" -> ServerKind.PLEX
+                else -> ServerKind.JELLYFIN
+            },
+        )
+    }
+    var url by remember { mutableStateOf(vault.jellyfin?.baseUrl.orEmpty()) }
+    var user by remember { mutableStateOf(vault.jellyfin?.username.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var rememberMe by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var tvhUrl by remember { mutableStateOf(vault.tvheadend?.baseUrl.orEmpty()) }
     var tvhUser by remember { mutableStateOf(vault.tvheadend?.username.orEmpty()) }
     var tvhPassword by remember { mutableStateOf(vault.tvheadend?.password.orEmpty()) }
     var tvhRemember by remember { mutableStateOf(true) }
     var tvhBusy by remember { mutableStateOf(false) }
     var tvhError by remember { mutableStateOf<String?>(null) }
-    val jellyIn = !vault.jellyfin?.accessToken.isNullOrBlank()
-    val tvhIn = vault.tvheadend != null
+    val product = vault.jellyfin?.product ?: "jellyfin"
+    val libraryIn = !vault.jellyfin?.accessToken.isNullOrBlank() && when (kind) {
+        ServerKind.EMBY -> product == "emby"
+        ServerKind.PLEX -> product == "plex"
+        ServerKind.JELLYFIN -> product == "jellyfin"
+        else -> false
+    }
+    val title = when (kind) {
+        ServerKind.EMBY -> "Emby"
+        ServerKind.PLEX -> "Plex"
+        ServerKind.TVHEADEND -> "Live TV"
+        else -> "Jellyfin"
+    }
+    val detail = when (kind) {
+        ServerKind.EMBY -> "same shelves and playback as Jellyfin. address is usually http://the-computer:8096"
+        ServerKind.PLEX -> "same shelves and playback. leave the address blank to use the server on your account, or type http://the-computer:32400"
+        ServerKind.TVHEADEND -> "live channels. this stays even when you change the library server"
+        else -> "films and shows. address is usually http://the-computer:8096"
+    }
 
     LaunchedEffect(Unit) {
-        val remembered = container.backend.remembered()
-        if (remembered.isNotEmpty()) {
-            servers = remembered
-            status = "servers from last time are listed. looking again."
-        }
+        val remembered = runCatching { container.backend.remembered() }.getOrDefault(emptyList())
         runCatching { container.backend.discover { status = it } }
             .onSuccess { found ->
-                servers = (remembered + found).distinctBy { it.kind to it.baseUrl }
-                status = if (servers.isEmpty()) "nobody answered. type both addresses." else "found ${servers.size}. sign in, then you are in."
-                if (jellyUrl.isBlank()) {
-                    found.firstOrNull { it.kind == ServerKind.JELLYFIN }?.let { jellyUrl = it.baseUrl }
-                }
-                if (tvhUrl.isBlank()) {
-                    found.firstOrNull { it.kind == ServerKind.TVHEADEND }?.let { tvhUrl = it.baseUrl }
+                found.firstOrNull { it.kind == ServerKind.JELLYFIN }?.let { if (url.isBlank()) url = it.baseUrl }
+                found.firstOrNull { it.kind == ServerKind.TVHEADEND }?.let { if (tvhUrl.isBlank()) tvhUrl = it.baseUrl }
+                status = if (found.isEmpty() && remembered.isEmpty()) {
+                    "Nothing answered. Type the address."
+                } else {
+                    "Nearby servers are filled in when they answer."
                 }
             }
             .onFailure { status = explain(it) }
@@ -145,33 +166,101 @@ fun SetupScreen(container: AppContainer, navigator: Navigator) {
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Wordmark(36.sp)
-            Spacer(Modifier.width(16.dp))
-            Text(status, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            if (jellyIn || tvhIn) {
-                Pill(if (jellyIn && tvhIn) "both signed in, come in" else "come in") {
-                    navigator.replace(Route.Home(Section.HOME))
-                }
-            }
+        Wordmark(40.sp)
+        Text(
+            "One library at a time: Jellyfin, Emby, or Plex. Live TV is separate and stays put.",
+            color = Dim,
+            fontSize = 16.sp,
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill("Jellyfin") { kind = ServerKind.JELLYFIN }
+            Pill("Emby") { kind = ServerKind.EMBY }
+            Pill("Plex") { kind = ServerKind.PLEX }
+            Pill("Live TV") { kind = ServerKind.TVHEADEND }
         }
-        Spacer(Modifier.height(10.dp))
-        val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 800
-        if (wide) {
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ServerPanes(container, servers, jellyUrl, { jellyUrl = it }, jellyUser, { jellyUser = it }, jellyPassword, { jellyPassword = it }, jellyRemember, { jellyRemember = !jellyRemember }, jellyBusy, jellyError, { jellyBusy = true; jellyError = null; scope.launch { runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }.onFailure { jellyError = explain(it) }; jellyBusy = false } }, tvhUrl, { tvhUrl = it }, tvhUser, { tvhUser = it }, tvhPassword, { tvhPassword = it }, tvhRemember, { tvhRemember = !tvhRemember }, tvhBusy, tvhError, { tvhBusy = true; tvhError = null; scope.launch { runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }.onFailure { tvhError = explain(it) }; tvhBusy = false } })
-            }
+        Text(status, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+        if (kind == ServerKind.TVHEADEND) {
+            LoginPane(
+                title = "Live TV",
+                detail = detail,
+                signedIn = vault.tvheadend != null,
+                signedInAs = vault.tvheadend?.baseUrl,
+                choices = emptyList(),
+                address = tvhUrl,
+                onAddress = { tvhUrl = it },
+                user = tvhUser,
+                onUser = { tvhUser = it },
+                password = tvhPassword,
+                onPassword = { tvhPassword = it },
+                remember = tvhRemember,
+                onRemember = { tvhRemember = !tvhRemember },
+                busy = tvhBusy,
+                error = tvhError,
+                onSubmit = {
+                    tvhBusy = true
+                    tvhError = null
+                    scope.launch {
+                        runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, tvhRemember) }
+                            .onSuccess {
+                                status = "live TV is ${it.serverName}"
+                                navigator.replace(Route.Home(Section.LIVE))
+                            }
+                            .onFailure { tvhError = explain(it) }
+                        tvhBusy = false
+                    }
+                },
+                scroll = false,
+            )
         } else {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ServerPanesStacked(container, servers, jellyUrl, { jellyUrl = it }, jellyUser, { jellyUser = it }, jellyPassword, { jellyPassword = it }, jellyRemember, { jellyRemember = !jellyRemember }, jellyBusy, jellyError, { jellyBusy = true; jellyError = null; scope.launch { runCatching { container.backend.connectJellyfin(jellyUrl, jellyUser, jellyPassword, true) }.onFailure { jellyError = explain(it) }; jellyBusy = false } }, tvhUrl, { tvhUrl = it }, tvhUser, { tvhUser = it }, tvhPassword, { tvhPassword = it }, tvhRemember, { tvhRemember = !tvhRemember }, tvhBusy, tvhError, { tvhBusy = true; tvhError = null; scope.launch { runCatching { container.backend.connectTvHeadend(tvhUrl, tvhUser, tvhPassword, true) }.onFailure { tvhError = explain(it) }; tvhBusy = false } })
-            }
+            LoginPane(
+                title = title,
+                detail = detail,
+                signedIn = libraryIn,
+                signedInAs = vault.jellyfin?.let { "${it.serverName} · ${it.username}" },
+                choices = emptyList(),
+                address = url,
+                onAddress = { url = it },
+                user = user,
+                onUser = { user = it },
+                password = password,
+                onPassword = { password = it },
+                remember = rememberMe,
+                onRemember = { rememberMe = !rememberMe },
+                busy = busy,
+                error = error,
+                onSubmit = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        val result = runCatching {
+                            when (kind) {
+                                ServerKind.EMBY -> container.backend.connectEmby(url, user, password, rememberMe)
+                                ServerKind.PLEX -> container.backend.connectPlex(url, user, password, rememberMe)
+                                else -> container.backend.connectJellyfin(url, user, password, rememberMe)
+                            }
+                        }
+                        result.onSuccess {
+                            status = "signed in to ${it.serverName}"
+                            navigator.replace(Route.Home(Section.HOME))
+                        }.onFailure { error = explain(it) }
+                        busy = false
+                    }
+                },
+                scroll = false,
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        Pill("just show me the interface") {
-            container.session.update { it.copy(preview = true, offline = false) }
-            navigator.replace(Route.Home(Section.HOME))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!vault.jellyfin?.accessToken.isNullOrBlank() || vault.tvheadend != null) {
+                Pill("Come in") { navigator.replace(Route.Home(Section.HOME)) }
+            }
+            Pill("Preview") {
+                container.session.update { it.copy(preview = true, offline = false) }
+                navigator.replace(Route.Home(Section.HOME))
+            }
         }
     }
 }

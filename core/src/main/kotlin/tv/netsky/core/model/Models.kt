@@ -2,7 +2,7 @@ package tv.netsky.core.model
 
 import kotlinx.serialization.Serializable
 
-enum class ServerKind { JELLYFIN, TVHEADEND }
+enum class ServerKind { JELLYFIN, EMBY, PLEX, TVHEADEND }
 
 enum class MediaType { MOVIE, SERIES, EPISODE, SEASON, COLLECTION, LIBRARY, OTHER }
 
@@ -16,9 +16,9 @@ enum class ChannelSort { NUMBER, NAME }
 
 enum class PosterStyle { POSTER, THUMB }
 
-/** Cinema is black and white. Harbour is the deep blue look with a cyan mark. */
+/** Cinema is black and white. Harbour is deep blue. Ember is a warm dark room. */
 @Serializable
-enum class ThemeStyle { CINEMA, HARBOUR }
+enum class ThemeStyle { CINEMA, HARBOUR, EMBER }
 
 @Serializable
 enum class RetroChannelKind { LIBRARY, GENRE, DECADE, SERIES, SHORTS, EPICS, SURPRISE }
@@ -213,6 +213,8 @@ data class StoredJellyfin(
     val username: String,
     val accessToken: String? = null,
     val remember: Boolean = true,
+    /** jellyfin, emby, or plex. Older saved servers are Jellyfin. */
+    val product: String = "jellyfin",
 ) {
     override fun toString(): String {
         val tokenState = if (accessToken.isNullOrBlank()) "absent" else "stored"

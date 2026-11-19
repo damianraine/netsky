@@ -38,6 +38,9 @@ import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.guide.GuideSources
 import tv.netsky.core.guide.Xmltv
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
+import tv.netsky.core.plex.PlexHeaders
+import tv.netsky.core.plex.PlexParsing
+import tv.netsky.core.plex.PlexUrls
 import tv.netsky.core.jellyfin.JellyfinDiscovery
 import tv.netsky.core.jellyfin.JellyfinParsing
 import tv.netsky.core.jellyfin.JellyfinPlayback
@@ -109,6 +112,7 @@ class AuthHolder {
     @Volatile var jellyfinHost: String? = null
     @Volatile var jellyfinPort: Int = -1
     @Volatile var jellyfinHeader: String? = null
+    @Volatile var embyToken: String? = null
     @Volatile var tvhHost: String? = null
     @Volatile var tvhPort: Int = -1
     @Volatile var tvhHeader: String? = null
@@ -242,6 +246,7 @@ class Session(private val vaultStore: VaultStore, private val auth: AuthHolder) 
         auth.jellyfinHeader = vault.jellyfin?.accessToken?.let { token ->
             JellyfinAuthHeader.build(vault.deviceId, token = token)
         }
+        auth.embyToken = vault.jellyfin?.accessToken?.takeIf { vault.jellyfin?.product == "emby" }
         val tv = vault.tvheadend
         if (tv != null) {
             auth.prepareTv(tv.baseUrl, tv.username.orEmpty(), tv.password.orEmpty())
@@ -370,30 +375,85 @@ class Backend(
     }
 
     suspend fun connectJellyfin(baseUrl: String, username: String, password: String, remember: Boolean): StoredJellyfin =
+        connectLibrary(baseUrl, username, password, remember, product = "jellyfin")
+
+    suspend fun connectEmby(baseUrl: String, username: String, password: String, remember: Boolean): StoredJellyfin =
+        connectLibrary(baseUrl, username, password, remember, product = "emby")
+
+    suspend fun connectPlex(baseUrl: String, username: String, password: String, remember: Boolean): StoredJellyfin =
         withContext(Dispatchers.IO) {
-            val base = ServerAddress.normalizeBaseUrl(baseUrl, allowHttp = settings.settings.value.allowInsecureHttp)
-                ?: throw FriendlyException("That address does not look usable.")
             val name = SignInText.clean(username)
             val secret = SignInText.clean(password)
-            val raw = post(
-                JellyfinUrls.authenticate(base),
-                """{"Username":${jsonString(name)},"Pw":${jsonString(secret)}}""",
-                jellyfinHeaders(null) + mapOf("Content-Type" to "application/json"),
-            )
-            val login = JellyfinParsing.parseLogin(raw) ?: throw FriendlyException("Jellyfin did not hand over a session.")
-            val info = runCatching { JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base))) }.getOrNull()
+            if (name.isBlank() || secret.isBlank()) throw FriendlyException("Plex needs the account name and password.")
+            val device = session.deviceId()
+            val raw = postForm(PlexUrls.signIn(), PlexHeaders.signInBody(name, secret), PlexHeaders.signIn(device))
+            val login = PlexParsing.parseSignIn(raw)
+                ?: throw FriendlyException("Plex did not hand over a session. Check the account name and password.")
+            val typed = baseUrl.trim()
+            val base = if (typed.isEmpty()) {
+                val found = runCatching {
+                    PlexParsing.parseResources(get(PlexUrls.resources(), PlexHeaders.api(device, login.token)))
+                }.getOrDefault(emptyList())
+                found.firstOrNull()?.uri
+                    ?: throw FriendlyException("Plex signed in, but no media server was found. Type the server address, usually http://the-computer:32400.")
+            } else {
+                ServerAddress.normalizeBaseUrl(typed, 32400, settings.settings.value.allowInsecureHttp)
+                    ?: throw FriendlyException("That address does not look usable.")
+            }
+            val headers = PlexHeaders.api(device, login.token)
+            val machine = runCatching { PlexParsing.machineId(get(PlexUrls.identity(base), headers)) }.getOrNull()
+                ?: throw FriendlyException("Plex signed in, but $base did not answer. Check the address and that the server is switched on.")
             val stored = StoredJellyfin(
                 baseUrl = base,
-                serverName = info?.name ?: "Jellyfin",
-                serverId = info?.id ?: login.serverId,
+                serverName = "Plex",
+                serverId = machine,
                 userId = login.userId,
                 username = login.username.ifBlank { name },
-                accessToken = login.accessToken,
+                accessToken = login.token,
                 remember = remember,
+                product = "plex",
             )
             session.update { it.copy(jellyfin = stored, preview = false, offline = false) }
             stored
         }
+
+    private suspend fun connectLibrary(
+        baseUrl: String,
+        username: String,
+        password: String,
+        remember: Boolean,
+        product: String,
+    ): StoredJellyfin = withContext(Dispatchers.IO) {
+        val base = ServerAddress.normalizeBaseUrl(baseUrl, allowHttp = settings.settings.value.allowInsecureHttp)
+            ?: throw FriendlyException("That address does not look usable.")
+        val name = SignInText.clean(username)
+        val secret = SignInText.clean(password)
+        val label = if (product == "emby") "Emby" else "Jellyfin"
+        val headers = jellyfinHeaders(null).toMutableMap()
+        headers["Content-Type"] = "application/json"
+        if (product == "emby") {
+            headers["X-Emby-Authorization"] = headers.getValue("Authorization").replace("MediaBrowser", "Emby")
+        }
+        val raw = post(
+            JellyfinUrls.authenticate(base),
+            """{"Username":${jsonString(name)},"Pw":${jsonString(secret)}}""",
+            headers,
+        )
+        val login = JellyfinParsing.parseLogin(raw) ?: throw FriendlyException("$label did not hand over a session.")
+        val info = runCatching { JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base), headers)) }.getOrNull()
+        val stored = StoredJellyfin(
+            baseUrl = base,
+            serverName = info?.name ?: label,
+            serverId = info?.id ?: login.serverId,
+            userId = login.userId,
+            username = login.username.ifBlank { name },
+            accessToken = login.accessToken,
+            remember = remember,
+            product = product,
+        )
+        session.update { it.copy(jellyfin = stored, preview = false, offline = false) }
+        stored
+    }
 
     suspend fun connectTvHeadend(baseUrl: String, username: String, password: String, remember: Boolean): StoredTvHeadend =
         withContext(Dispatchers.IO) {
@@ -444,6 +504,7 @@ class Backend(
 
     suspend fun onDemand(): OnDemandHome = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
+        if (session.product == "plex") return@withContext plexHome(session)
         val settings = settings.settings.value.onDemand
         val headers = jellyfinHeaders(session.accessToken)
         val libraries = JellyfinParsing.parseLibraries(get(JellyfinUrls.views(session.baseUrl, session.userId), headers))
@@ -498,6 +559,7 @@ class Backend(
 
     suspend fun collection(name: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext plexSearch(stored, name)
         val headers = jellyfinHeaders(stored.accessToken)
         val fetched = when {
             name.equals("Christmas", ignoreCase = true) -> festive(stored, headers)
@@ -526,7 +588,7 @@ class Backend(
     /** Theme song on the detail screen. Jellyfin's theme audio, then any audio file in the folder. */
     fun themeAudio(itemId: String): Pair<String, Map<String, String>>? {
         val stored = session.vault.value.jellyfin ?: return null
-        if (stored.accessToken.isNullOrBlank() || itemId.isBlank()) return null
+        if (stored.product == "plex" || stored.accessToken.isNullOrBlank() || itemId.isBlank()) return null
         val headers = jellyfinHeaders(stored.accessToken)
         val fromTheme = runCatching {
             JellyfinParsing.themeSongId(get(JellyfinUrls.themeMedia(stored.baseUrl, itemId, stored.userId), headers))
@@ -541,11 +603,19 @@ class Backend(
 
     suspend fun fetchItem(itemId: String): MediaItem? = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") {
+            return@withContext PlexParsing.metadata(get(PlexUrls.metadata(stored.baseUrl, itemId), plexHeaders(stored))).firstOrNull()
+        }
         JellyfinParsing.parseItem(get(JellyfinUrls.item(stored.baseUrl, stored.userId, itemId), jellyfinHeaders(stored.accessToken)))
     }
 
     suspend fun setPlayed(item: MediaItem, played: Boolean): MediaItem = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") {
+            runCatching { get(PlexUrls.scrobble(stored.baseUrl, item.id, played), plexHeaders(stored)) }
+            val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            return@withContext item.copy(played = played, lastPlayedYear = if (played) year else null, resumePositionMs = if (played) null else item.resumePositionMs)
+        }
         val url = JellyfinUrls.played(stored.baseUrl, stored.userId, item.id)
         val headers = jellyfinHeaders(stored.accessToken)
         if (played) post(url, "{}", headers) else delete(url, headers)
@@ -555,6 +625,16 @@ class Backend(
 
     suspend fun setFavorite(item: MediaItem, favorite: Boolean): MediaItem = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") {
+            val flag = if (favorite) "1" else "0"
+            runCatching {
+                putEmpty(
+                    "${stored.baseUrl.trimEnd('/')}/library/metadata/${tv.netsky.core.net.FormEncoding.encode(item.id)}?favorite=$flag",
+                    plexHeaders(stored),
+                )
+            }
+            return@withContext item.copy(favorite = favorite)
+        }
         val url = JellyfinUrls.favorite(stored.baseUrl, stored.userId, item.id)
         val headers = jellyfinHeaders(stored.accessToken)
         if (favorite) post(url, "{}", headers) else delete(url, headers)
@@ -563,6 +643,7 @@ class Backend(
 
     suspend fun openItem(item: MediaItem, startMs: Long): PlaybackSpec = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext plexPlay(stored, item, startMs)
         val playback = settings.settings.value.playback
         val direct = playback.preferDirectPlay
         val headers = jellyfinHeaders(stored.accessToken)
@@ -671,6 +752,24 @@ class Backend(
         val itemId = spec.itemId ?: return
         if (spec.localFile != null) return
         val stored = session.vault.value.jellyfin ?: return
+        if (stored.product == "plex") {
+            val state = when {
+                kind == PlaybackReportKind.STOP -> "stopped"
+                paused -> "paused"
+                else -> "playing"
+            }
+            val key = tv.netsky.core.net.FormEncoding.encode("/library/metadata/$itemId")
+            val url = stored.baseUrl.trimEnd('/') +
+                "/:/timeline?ratingKey=${tv.netsky.core.net.FormEncoding.encode(itemId)}" +
+                "&key=$key&state=$state&time=$positionMs&duration=${spec.runtimeMs ?: 0L}"
+            withContext(Dispatchers.IO) {
+                runCatching { get(url, plexHeaders(stored)) }
+                if (kind == PlaybackReportKind.STOP && WatchedThisYear.finished(positionMs, spec.runtimeMs)) {
+                    runCatching { get(PlexUrls.scrobble(stored.baseUrl, itemId, true), plexHeaders(stored)) }
+                }
+            }
+            return
+        }
         val sessionId = spec.playSessionId ?: return
         val body = JellyfinPlaybackReport.body(
             itemId = itemId,
@@ -735,6 +834,11 @@ class Backend(
 
     suspend fun seasons(seriesId: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
+        if (session.product == "plex") {
+            return@withContext PlexParsing.metadata(get(PlexUrls.children(session.baseUrl, seriesId), plexHeaders(session)))
+                .filter { it.type == MediaType.SEASON }
+                .sortedBy { it.seasonNumber ?: 0 }
+        }
         JellyfinParsing.parseItems(
             get(JellyfinUrls.seasons(session.baseUrl, session.userId, seriesId), jellyfinHeaders(session.accessToken)),
         ).items.sortedBy { it.seasonNumber ?: 0 }
@@ -742,6 +846,10 @@ class Backend(
 
     suspend fun episodes(seriesId: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
+        if (session.product == "plex") {
+            return@withContext PlexParsing.metadata(get(PlexUrls.leaves(session.baseUrl, seriesId), plexHeaders(session)))
+                .filter { it.type == MediaType.EPISODE }
+        }
         JellyfinParsing.parseItems(
             get(JellyfinUrls.episodes(session.baseUrl, session.userId, seriesId), jellyfinHeaders(session.accessToken)),
         ).items
@@ -749,6 +857,7 @@ class Backend(
 
     suspend fun shelf(kind: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext plexShelf(stored, kind)
         JellyfinParsing.parseItems(
             get(JellyfinUrls.byType(stored.baseUrl, stored.userId, kind, 400), jellyfinHeaders(stored.accessToken)),
         ).items
@@ -756,6 +865,7 @@ class Backend(
 
     suspend fun favorites(): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext plexFavorites(stored)
         JellyfinParsing.parseItems(
             get(JellyfinUrls.favorites(stored.baseUrl, stored.userId), jellyfinHeaders(stored.accessToken)),
         ).items
@@ -773,6 +883,7 @@ class Backend(
 
     suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
+        if (session.product == "plex") return@withContext plexSearch(session, query)
         JellyfinParsing.parseItems(
             get(JellyfinUrls.search(session.baseUrl, session.userId, query), jellyfinHeaders(session.accessToken)),
         ).items
@@ -806,6 +917,7 @@ class Backend(
 
     suspend fun retro(onProgress: (String) -> Unit = {}): List<RetroChannel> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext plexRetro(stored, onProgress)
         val headers = jellyfinHeaders(stored.accessToken)
         val libraries = JellyfinParsing.parseLibraries(get(JellyfinUrls.views(stored.baseUrl, stored.userId), headers))
             .filter { it.kind.isVideo }
@@ -964,6 +1076,10 @@ class Backend(
 
     fun downloadRequest(item: MediaItem): Pair<String, Map<String, String>> {
         val stored = requireJellyfinBlocking()
+        if (stored.product == "plex") {
+            val part = item.mediaSourceId ?: throw FriendlyException("Plex did not give a file for this title.")
+            return PlexUrls.stream(stored.baseUrl, part, stored.accessToken.orEmpty()) to plexHeaders(stored)
+        }
         val url = JellyfinUrls.stream(
             StreamRequest(stored.baseUrl, item.id, item.mediaSourceId, startMs = 0, compatible = false),
         )
@@ -1031,28 +1147,155 @@ class Backend(
     }
 
     fun posterUrls(item: MediaItem): List<String> {
-        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
-        return Pictures.posters(base, item)
+        val stored = session.vault.value.jellyfin ?: return emptyList()
+        if (stored.product == "plex") return plexArt(stored, item.primaryTag)
+        return Pictures.posters(stored.baseUrl, item)
     }
 
     fun showPosterUrls(item: MediaItem): List<String> {
-        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
-        return Pictures.showPoster(base, item)
+        val stored = session.vault.value.jellyfin ?: return emptyList()
+        if (stored.product == "plex") return plexArt(stored, item.seriesPrimaryTag ?: item.primaryTag)
+        return Pictures.showPoster(stored.baseUrl, item)
     }
 
     fun showBackdropUrls(item: MediaItem): List<String> {
-        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
-        return Pictures.showBackdrop(base, item)
+        val stored = session.vault.value.jellyfin ?: return emptyList()
+        if (stored.product == "plex") return plexArt(stored, item.backdropTag ?: item.seriesPrimaryTag)
+        return Pictures.showBackdrop(stored.baseUrl, item)
     }
 
     fun backdropUrls(item: MediaItem): List<String> {
-        val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
-        return Pictures.backdrops(base, item)
+        val stored = session.vault.value.jellyfin ?: return emptyList()
+        if (stored.product == "plex") return plexArt(stored, item.backdropTag ?: item.primaryTag)
+        return Pictures.backdrops(stored.baseUrl, item)
+    }
+
+    private fun plexArt(stored: StoredJellyfin, path: String?): List<String> =
+        listOfNotNull(PlexUrls.image(stored.baseUrl, path, stored.accessToken.orEmpty()))
+
+    private fun plexHeaders(stored: StoredJellyfin): Map<String, String> =
+        PlexHeaders.api(session.deviceId(), stored.accessToken.orEmpty())
+
+    private fun plexHome(stored: StoredJellyfin): OnDemandHome {
+        val headers = plexHeaders(stored)
+        val libraries = PlexParsing.sections(get(PlexUrls.sections(stored.baseUrl), headers))
+        val deck = runCatching { PlexParsing.metadata(get(PlexUrls.onDeck(stored.baseUrl), headers)) }.getOrDefault(emptyList())
+        val resume = deck.filter { (it.resumePositionMs ?: 0L) > 15_000 }
+        val next = deck.filter { it.type == MediaType.EPISODE && (it.resumePositionMs ?: 0L) <= 15_000 }
+        val latest = libraries.associate { library ->
+            val type = if (library.kind == tv.netsky.core.model.CollectionKind.MOVIES) 1 else 2
+            library.id to runCatching {
+                PlexParsing.metadata(get(PlexUrls.page(stored.baseUrl, library.id, type, 0, 20), headers))
+            }.getOrDefault(emptyList())
+        }
+        val rows = OnDemandCatalog.build(libraries, resume, next, latest, settings.settings.value.onDemand)
+        return OnDemandHome(stored.serverName, libraries, rows, preview = false)
+    }
+
+    private fun plexShelf(stored: StoredJellyfin, kind: String): List<MediaItem> {
+        val type = if (kind.equals("Movie", ignoreCase = true)) 1 else 2
+        return plexLibraries(stored).flatMap { library ->
+            if ((type == 1 && library.kind != tv.netsky.core.model.CollectionKind.MOVIES) ||
+                (type == 2 && library.kind != tv.netsky.core.model.CollectionKind.SHOWS)
+            ) {
+                emptyList()
+            } else {
+                plexCollect(stored, library.id, type, 800)
+            }
+        }.distinctBy { it.id }
+    }
+
+    private fun plexFavorites(stored: StoredJellyfin): List<MediaItem> =
+        plexLibraries(stored).flatMap { library ->
+            val type = if (library.kind == tv.netsky.core.model.CollectionKind.MOVIES) 1 else 2
+            runCatching {
+                PlexParsing.metadata(
+                    get(PlexUrls.page(stored.baseUrl, library.id, type, 0, 80) + "&favorite=1", plexHeaders(stored)),
+                )
+            }.getOrDefault(emptyList())
+        }.distinctBy { it.id }
+
+    private fun plexSearch(stored: StoredJellyfin, query: String): List<MediaItem> {
+        if (query.isBlank()) return emptyList()
+        return runCatching {
+            PlexParsing.searchHits(get(PlexUrls.search(stored.baseUrl, query), plexHeaders(stored)))
+        }.getOrDefault(emptyList())
+    }
+
+    private fun plexPlay(stored: StoredJellyfin, item: MediaItem, startMs: Long): PlaybackSpec {
+        val fresh = runCatching {
+            PlexParsing.metadata(get(PlexUrls.metadata(stored.baseUrl, item.id), plexHeaders(stored))).firstOrNull()
+        }.getOrNull() ?: item
+        val part = fresh.mediaSourceId ?: item.mediaSourceId
+            ?: throw FriendlyException("Plex did not give a file for this title.")
+        val upNext = if (fresh.type == MediaType.EPISODE) {
+            val seriesId = fresh.seriesId
+            if (seriesId.isNullOrBlank()) null else runCatching {
+                val leaves = PlexParsing.metadata(get(PlexUrls.leaves(stored.baseUrl, seriesId), plexHeaders(stored)))
+                    .filter { it.type == MediaType.EPISODE }
+                val index = leaves.indexOfFirst { it.id == fresh.id }
+                if (index < 0) leaves.firstOrNull() else leaves.getOrNull(index + 1)
+            }.getOrNull()
+        } else {
+            null
+        }
+        val (headline, line) = playbackNames(fresh)
+        return PlaybackSpec(
+            title = headline,
+            subtitle = line,
+            url = PlexUrls.stream(stored.baseUrl, part, stored.accessToken.orEmpty()),
+            headers = plexHeaders(stored),
+            startMs = startMs,
+            kind = PlayKind.ON_DEMAND,
+            itemId = fresh.id,
+            mediaSourceId = part,
+            directPlay = true,
+            runtimeMs = fresh.runtimeMs,
+            upNext = upNext,
+            playSessionId = "plex",
+        )
+    }
+
+    private suspend fun plexRetro(stored: StoredJellyfin, onProgress: (String) -> Unit): List<RetroChannel> {
+        val libraries = plexLibraries(stored)
+        val items = linkedMapOf<String, List<MediaItem>>()
+        libraries.forEachIndexed { index, library ->
+            withContext(Dispatchers.Main) { onProgress("Loading ${library.name} (${index + 1} of ${libraries.size})") }
+            val type = if (library.kind == tv.netsky.core.model.CollectionKind.MOVIES) 1 else 4
+            items[library.id] = plexCollect(stored, library.id, type, 2_000)
+        }
+        return RetroPlanner.build(
+            RetroInput(
+                libraries = libraries,
+                itemsByLibrary = items,
+                options = settings.settings.value.retro.toOptions(),
+            ),
+        )
+    }
+
+    private fun plexLibraries(stored: StoredJellyfin): List<tv.netsky.core.model.Library> =
+        PlexParsing.sections(get(PlexUrls.sections(stored.baseUrl), plexHeaders(stored)))
+
+    private fun plexCollect(stored: StoredJellyfin, section: String, type: Int, cap: Int): List<MediaItem> {
+        val found = mutableListOf<MediaItem>()
+        var start = 0
+        while (found.size < cap) {
+            val raw = runCatching {
+                get(PlexUrls.page(stored.baseUrl, section, type, start, 200), plexHeaders(stored))
+            }.getOrNull() ?: break
+            val page = PlexParsing.metadata(raw)
+            if (page.isEmpty()) break
+            found += page
+            start += page.size
+            val total = PlexParsing.total(raw)
+            if (page.size < 200 || (total > 0 && start >= total) || found.size >= cap) break
+        }
+        return found.distinctBy { it.id }
     }
 
     private fun requireJellyfin(): StoredJellyfin {
-        val stored = session.vault.value.jellyfin ?: throw FriendlyException("Jellyfin is not connected.")
-        if (stored.accessToken.isNullOrBlank()) throw FriendlyException("Sign in to Jellyfin again. The key was not kept.")
+        val stored = session.vault.value.jellyfin ?: throw FriendlyException("No library server is connected.")
+        if (stored.accessToken.isNullOrBlank()) throw FriendlyException("Sign in again. The key was not kept.")
         return stored
     }
 
@@ -1342,8 +1585,12 @@ class Backend(
         if (message.contains("400") || message.contains("404") || message.contains("403")) null else throw error
     }
 
-    private fun jellyfinHeaders(token: String?): Map<String, String> =
-        mapOf("Authorization" to JellyfinAuthHeader.build(session.deviceId(), token = token))
+    private fun jellyfinHeaders(token: String?): Map<String, String> {
+        val headers = mutableMapOf("Authorization" to JellyfinAuthHeader.build(session.deviceId(), token = token))
+        val stored = session.vault.value.jellyfin
+        if (stored?.product == "emby" && !token.isNullOrBlank()) headers["X-Emby-Token"] = token
+        return headers
+    }
 
     private fun tvhHeaders(username: String?, password: String?): Map<String, String> {
         if (username.isNullOrBlank()) return emptyMap()
@@ -1359,6 +1606,16 @@ class Backend(
             headers,
             http,
         )
+
+    private fun postForm(url: String, body: String, headers: Map<String, String>): String =
+        execute(
+            Request.Builder().url(url).post(body.toRequestBody("application/x-www-form-urlencoded".toMediaType())),
+            headers,
+            http,
+        )
+
+    private fun putEmpty(url: String, headers: Map<String, String>): String =
+        execute(Request.Builder().url(url).put(ByteArray(0).toRequestBody(null)), headers, http)
 
     private fun delete(url: String, headers: Map<String, String>): String =
         execute(Request.Builder().url(url).delete(), headers, http)

@@ -274,6 +274,7 @@ private fun DemandScreen(
         }
     }
     if (offline) {
+        container.offline.tryDirectory(settings.playback.downloadDirectory)
         val saved = container.offline.saved()
         if (saved.isEmpty()) {
             StatusLine("Nothing saved on this device yet.")
@@ -294,21 +295,22 @@ private fun DemandScreen(
     }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
+            container.offline.tryDirectory(settings.playback.downloadDirectory)
             val saved = container.offline.saved()
             if (saved.isNotEmpty()) {
                 PosterRow("On this device", saved, container, preview = true) { item ->
-                    val file = container.offline.video(item.id)
+                    val path = container.offline.location(item.id)
                     playAndOpen(
                         container,
                         navigator,
                         tv.netsky.app.data.PlaybackSpec(
                             title = item.title,
                             subtitle = "On this device",
-                            url = file.toURI().toString(),
+                            url = path,
                             headers = emptyMap(),
                             startMs = 0,
                             kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
-                            localFile = file.absolutePath,
+                            localFile = path,
                         ),
                     )
                 }
@@ -751,13 +753,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     modifier = Modifier.padding(top = 22.dp),
                 )
                 if (episodes.isNotEmpty()) {
-                    Text(
-                        if (episodesLeft == 0) "All watched" else "$episodesLeft left",
-                        color = Color.White,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
-                    )
+                    WatchMeter(done = episodes.size - episodesLeft, total = episodes.size, compact = false)
                 } else {
                     Spacer(Modifier.height(10.dp))
                 }
@@ -783,31 +779,14 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                                         fontSize = 13.sp,
                                         modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
                                     )
-                                    if (inThisSeason.isNotEmpty() && left > 0) {
-                                        Text(
-                                            "$left left",
-                                            color = Color.Black,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 18.sp,
-                                            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                                                .background(Color.White, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
                                 }
                             }
                             Text(current.title, color = Mist, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                            Text(
-                                when {
-                                    inThisSeason.isEmpty() -> year?.toString().orEmpty()
-                                    left == 0 -> "Watched"
-                                    else -> "$left left"
-                                },
-                                color = if (left > 0) Color.White else Dim,
-                                fontSize = if (left > 0) 16.sp else 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
+                            if (inThisSeason.isNotEmpty()) {
+                                WatchMeter(done = inThisSeason.size - left, total = inThisSeason.size, compact = true)
+                            } else if (year != null) {
+                                Text(year.toString(), color = Dim, fontSize = 13.sp, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -1052,18 +1031,18 @@ private fun airedLabel(iso: String?): String? {
 }
 
 private fun playSaved(container: AppContainer, navigator: Navigator, item: MediaItem) {
-    val file = container.offline.video(item.id)
+    val path = container.offline.location(item.id)
     playAndOpen(
         container,
         navigator,
         tv.netsky.app.data.PlaybackSpec(
             title = item.title,
             subtitle = "On this device",
-            url = file.toURI().toString(),
+            url = path,
             headers = emptyMap(),
             startMs = 0,
             kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
-            localFile = file.absolutePath,
+            localFile = path,
         ),
     )
 }
@@ -1846,6 +1825,42 @@ private fun RetroScreen(
 }
 
 @Composable
+private fun WatchMeter(done: Int, total: Int, compact: Boolean) {
+    if (total <= 0) return
+    val left = (total - done).coerceAtLeast(0)
+    val fraction = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    Column(Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 8.dp, bottom = if (compact) 0.dp else 10.dp)) {
+        Text(
+            when {
+                left == 0 -> "All watched"
+                compact -> "$left to watch"
+                else -> "$left still to watch"
+            },
+            color = Mist,
+            fontSize = if (compact) 13.sp else 16.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        if (!compact) {
+            Text("$done of $total", color = Dim, fontSize = 13.sp)
+        }
+        Box(
+            Modifier
+                .padding(top = 6.dp)
+                .fillMaxWidth()
+                .height(if (compact) 4.dp else 6.dp)
+                .background(Line, RoundedCornerShape(99.dp)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction)
+                    .background(FocusRing, RoundedCornerShape(99.dp)),
+            )
+        }
+    }
+}
+
+@Composable
 private fun ThemeChoice(
     container: AppContainer,
     current: tv.netsky.core.model.ThemeStyle,
@@ -1892,11 +1907,29 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
     var xmltv by remember(settings.live.xmltvUrl) { mutableStateOf(settings.live.xmltvUrl) }
     var folder by remember(settings.playback.downloadDirectory) { mutableStateOf(settings.playback.downloadDirectory) }
     var folderNote by remember { mutableStateOf<String?>(null) }
+    val folderContext = androidx.compose.ui.platform.LocalContext.current
+    val browseFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { folderContext.contentResolver.takePersistableUriPermission(uri, flags) }
+        folder = uri.toString()
+        val problem = container.offline.tryDirectory(folder)
+        folderNote = problem ?: "Saving into the folder you picked."
+        if (problem == null) {
+            scope.launch {
+                container.settings.update { current ->
+                    current.copy(playback = current.playback.copy(downloadDirectory = folder))
+                }
+            }
+        }
+    }
     LazyColumn(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("Settings", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
             Text(
-                "Jellyfin: ${vault.jellyfin?.serverName ?: "not connected"}    TVHeadend: ${vault.tvheadend?.serverName ?: "not connected"}",
+                "${when (vault.jellyfin?.product) { "emby" -> "Emby"; "plex" -> "Plex"; else -> "Jellyfin" }}: ${vault.jellyfin?.serverName ?: "not connected"}    TVHeadend: ${vault.tvheadend?.serverName ?: "not connected"}",
                 color = Dim,
                 fontFamily = FontFamily.Monospace,
             )
@@ -1935,10 +1968,11 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
         }
         item {
             Text("Look", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("Two colour themes. The holly stays either way.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Three looks. The holly stays either way.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.CINEMA, "Cinema", "Black and white", Color(0xFF141414), Color.White)
                 ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.HARBOUR, "Harbour", "Blue and cyan", Color(0xFF07111C), Color(0xFF5CE1FF))
+                ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.EMBER, "Ember", "Warm amber", Color(0xFF16110E), Color(0xFFE8A54B))
             }
         }
         item {
@@ -1997,6 +2031,9 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         item { Field("download folder, leave blank for app storage", folder) { folder = it } }
+        item {
+            Pill("browse for a folder") { browseFolder.launch(null) }
+        }
         item {
             Pill("use this download folder") {
                 val problem = container.offline.tryDirectory(folder)
@@ -2117,7 +2154,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 .build()
         }
         val item = if (spec.localFile != null) {
-            ExoItem.fromUri(android.net.Uri.fromFile(java.io.File(spec.localFile)))
+            val path = spec.localFile
+            val uri = if (path.startsWith("content:")) android.net.Uri.parse(path) else android.net.Uri.fromFile(java.io.File(path))
+            ExoItem.fromUri(uri)
         } else {
             ExoItem.Builder().setUri(spec.url).setSubtitleConfigurations(subtitles).build()
         }

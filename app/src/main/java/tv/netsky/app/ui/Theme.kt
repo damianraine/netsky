@@ -30,24 +30,29 @@ import tv.netsky.core.model.ThemeStyle
 /** The chosen look. Composables read the colours below, so a change repaints the screens. */
 object ThemeGate {
     val style = androidx.compose.runtime.mutableStateOf(ThemeStyle.CINEMA)
-    val harbour: Boolean get() = style.value == ThemeStyle.HARBOUR
 }
 
-val Ink: Color get() = if (ThemeGate.harbour) Color(0xFF07111C) else Color(0xFF141414)
-val InkDeep: Color get() = if (ThemeGate.harbour) Color(0xFF03070E) else Color(0xFF000000)
-val Panel: Color get() = if (ThemeGate.harbour) Color(0xFF102033) else Color(0xFF1A1A1A)
-val Line: Color get() = if (ThemeGate.harbour) Color(0xFF2C4664) else Color(0xFF2A2A2A)
-val Sky: Color get() = if (ThemeGate.harbour) Color(0xFF5CE1FF) else Color(0xFFE5E5E5)
+private fun <T> look(cinema: T, harbour: T, ember: T): T = when (ThemeGate.style.value) {
+    ThemeStyle.HARBOUR -> harbour
+    ThemeStyle.EMBER -> ember
+    ThemeStyle.CINEMA -> cinema
+}
+
+val Ink: Color get() = look(Color(0xFF141414), Color(0xFF07111C), Color(0xFF16110E))
+val InkDeep: Color get() = look(Color(0xFF000000), Color(0xFF03070E), Color(0xFF0C0907))
+val Panel: Color get() = look(Color(0xFF1A1A1A), Color(0xFF102033), Color(0xFF261910))
+val Line: Color get() = look(Color(0xFF2A2A2A), Color(0xFF2C4664), Color(0xFF4A3428))
+val Sky: Color get() = look(Color(0xFFE5E5E5), Color(0xFF5CE1FF), Color(0xFFE8A54B))
 val Gold = Color(0xFFF2C14E)
 val Coral = Color(0xFFE50914)
-val Mist: Color get() = if (ThemeGate.harbour) Color(0xFFF4F7FB) else Color(0xFFFFFFFF)
-val Dim: Color get() = if (ThemeGate.harbour) Color(0xFF9AABC0) else Color(0xFFB3B3B3)
+val Mist: Color get() = look(Color(0xFFFFFFFF), Color(0xFFF4F7FB), Color(0xFFF8F1E7))
+val Dim: Color get() = look(Color(0xFFB3B3B3), Color(0xFF9AABC0), Color(0xFFC4B5A2))
 val Good = Color(0xFF7DFFB3)
 val Ember = Color(0xFFFF6A2A)
 val Pine = Color(0xFF9DFFC8)
-val FocusRing: Color get() = if (ThemeGate.harbour) Sky else Color.White
-val ButtonFill: Color get() = if (ThemeGate.harbour) Sky else Color.White
-val ButtonInk: Color get() = if (ThemeGate.harbour) Color(0xFF07111C) else Color.Black
+val FocusRing: Color get() = look(Color.White, Color(0xFF5CE1FF), Color(0xFFE8A54B))
+val ButtonFill: Color get() = FocusRing
+val ButtonInk: Color get() = look(Color.Black, Color(0xFF07111C), Color(0xFF1A1008))
 
 fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = Ink
 
@@ -82,7 +87,7 @@ fun ActionButton(
     val shape = RoundedCornerShape(4.dp)
     val fill = when {
         primary || focused -> ButtonFill
-        else -> if (ThemeGate.harbour) Color(0xFF163044) else Color(0xFF333333)
+        else -> look(Color(0xFF333333), Color(0xFF163044), Color(0xFF3A2418))
     }
     val labelColor = if (primary || focused) ButtonInk else Color.White
     Box(

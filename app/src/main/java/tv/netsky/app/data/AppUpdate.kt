@@ -3,10 +3,13 @@ package tv.netsky.app.data
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -58,7 +61,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
             try {
                 download.newCall(request).execute().use { response ->
                     if (response.code == 404 || response.code == 401 || response.code == 403) {
-                        report("This television cannot fetch the file while the GitHub repository is private. Make the repository public, then press Update again.")
+                        report("This device cannot fetch the file while the GitHub repository is private. Make the repository public, then press Update again.")
                         return@withContext
                     }
                     if (!response.isSuccessful) {
@@ -89,7 +92,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
                     }
                 }
             } catch (_: Exception) {
-                report("The download did not finish. Check the television's internet connection and press Update again.")
+                report("The download did not finish. Check this device's internet connection and press Update again.")
                 return@withContext
             }
             if (!looksLikeApk(file)) {
@@ -97,7 +100,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
                 report("The file that arrived is not an app. The GitHub repository has to be public.")
                 return@withContext
             }
-            report("Opening the installer. Confirm it on the television.")
+            report("Opening the installer. Confirm it on this device.")
             withContext(Dispatchers.Main) {
                 onStatus(launchInstaller(file))
             }
@@ -134,9 +137,14 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
     }
 
     private fun launchInstaller(file: File): String {
+        if (sameCertificate(file) == false) {
+            openUninstall()
+            return "This copy of NetSky was signed with a different key, so Android will not update it in place. Uninstall it once. The next update installs over the top."
+        }
+        if (!television()) return openPackageView(file)
         return try {
             commit(file)
-            "Confirm the install on the television. If it says the app was not installed, uninstall NetSky once and install this file."
+            "Confirm the install on this device. If it says the app was not installed, uninstall NetSky once and press Update again."
         } catch (error: SecurityException) {
             openUnknownSources()
             "Allow NetSky to install unknown apps, then press Update again."
@@ -145,10 +153,63 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         }
     }
 
+    private fun television(): Boolean {
+        val manager = context.packageManager
+        return manager.hasSystemFeature("android.software.leanback") || manager.hasSystemFeature("amazon.hardware.fire_tv")
+    }
+
+    private fun sameCertificate(file: File): Boolean? {
+        val manager = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val installed = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                manager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                manager.getPackageInfo(context.packageName, flags)
+            }
+        }.getOrNull()
+        val incoming = if (Build.VERSION.SDK_INT >= 33) {
+            manager.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            manager.getPackageArchiveInfo(file.absolutePath, flags)
+        }
+        val mine = certificateDigests(installed)
+        val theirs = certificateDigests(incoming)
+        if (mine.isEmpty() || theirs.isEmpty()) return null
+        return mine.intersect(theirs).isNotEmpty()
+    }
+
+    private fun certificateDigests(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val signatures = if (Build.VERSION.SDK_INT >= 28) {
+            val signing = info.signingInfo ?: return emptySet()
+            if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        return signatures.orEmpty().map { sha256(it.toByteArray()) }.toSet()
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun openUninstall() {
+        val uninstall = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))
+        uninstall.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(uninstall) }
+    }
+
     private fun commit(file: File) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(file.length())
+        params.setAppPackageName(context.packageName)
         val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)
         try {
@@ -182,15 +243,22 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
 
     private fun openPackageView(file: File): String {
         val uri = androidx.core.content.FileProvider.getUriForFile(context, "tv.netsky.app.files", file)
+        listOf(
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+        ).forEach { installer ->
+            runCatching { context.grantUriPermission(installer, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
         val install = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return try {
             context.startActivity(install)
-            "Confirm the install. If it says the app was not installed, uninstall NetSky once and install this file."
+            "Confirm the install on this device. If Android says the signatures do not match, uninstall NetSky once. Later updates then install over the top."
         } catch (_: Exception) {
-            "The television would not open the installer. Allow apps from unknown sources, then press Update again."
+            "This device would not open the installer. Allow apps from unknown sources, then press Update again."
         }
     }
 

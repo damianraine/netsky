@@ -20,6 +20,9 @@ import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
 import tv.netsky.core.catalog.TeletextPages
 import tv.netsky.core.catalog.VirtualBroadcast
+import tv.netsky.core.plex.PlexHeaders
+import tv.netsky.core.plex.PlexParsing
+import tv.netsky.core.plex.PlexUrls
 import tv.netsky.core.jellyfin.ImageKind
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
 import tv.netsky.core.jellyfin.JellyfinDiscovery
@@ -780,6 +783,38 @@ class CoreLogicTest {
         )
         assertEquals(80, page.total)
         assertEquals("One", TvHeadendParsing.channelsFrom(page.entries).single().name)
+    }
+
+    @Test
+    fun plexSignInSectionsAndEpisodeMap() {
+        val login = PlexParsing.parseSignIn(
+            """{"user":{"id":42,"username":"ada","authToken":"tok"}}""",
+        )
+        assertEquals("42", login?.userId)
+        assertEquals("ada", login?.username)
+        assertEquals("tok", login?.token)
+        val servers = PlexParsing.parseResources(
+            """[{"name":"Player","product":"Plex for Android","provides":"client","connections":[{"uri":"http://nope"}]},{"name":"Lounge","product":"Plex Media Server","provides":"server","clientIdentifier":"m1","connections":[{"uri":"https://relay.example","local":false},{"uri":"http://192.168.0.20:32400","local":true}]}]""",
+        )
+        assertEquals("http://192.168.0.20:32400", servers.single().uri)
+        val libraries = PlexParsing.sections(
+            """{"MediaContainer":{"Directory":[{"key":"1","title":"Films","type":"movie"},{"key":"2","title":"Photos","type":"photo"}]}}""",
+        )
+        assertEquals(CollectionKind.MOVIES, libraries.single().kind)
+        val episode = PlexParsing.metadata(
+            """{"MediaContainer":{"Metadata":[{"ratingKey":"9","type":"episode","title":"The Bell","index":4,"parentIndex":2,"grandparentTitle":"Friends","grandparentRatingKey":"3","grandparentThumb":"/library/metadata/3/thumb/1","thumb":"/library/metadata/9/thumb/1","duration":1440000,"viewOffset":60000,"Media":[{"Part":[{"key":"/library/parts/9/file.mkv"}]}]}]}}""",
+        ).single()
+        assertEquals(MediaType.EPISODE, episode.type)
+        assertEquals(2, episode.seasonNumber)
+        assertEquals(4, episode.episodeNumber)
+        assertEquals("Friends", episode.seriesName)
+        assertEquals(60_000L, episode.resumePositionMs)
+        assertEquals("/library/parts/9/file.mkv", episode.mediaSourceId)
+        assertEquals(
+            "http://plex:32400/library/parts/9/file.mkv?X-Plex-Token=tok",
+            PlexUrls.stream("http://plex:32400", episode.mediaSourceId!!, "tok"),
+        )
+        assertTrue(PlexHeaders.signInBody("ada", "secret words").contains("user[login]=ada"))
     }
 
     private fun movie(
