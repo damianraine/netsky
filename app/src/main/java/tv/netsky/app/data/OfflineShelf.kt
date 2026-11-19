@@ -117,11 +117,17 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
         headers: Map<String, String>,
         client: OkHttpClient,
         type: MediaType = MediaType.MOVIE,
+        overview: String? = null,
+        year: Int? = null,
+        runtimeMs: Long? = null,
+        seriesName: String? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val picked = tree
         if (picked != null && resolver != null) {
-            downloadTree(picked, resolver, id, title, url, headers, client, type, onProgress)
+            downloadTree(picked, resolver, id, title, url, headers, client, type, overview, year, runtimeMs, seriesName, seasonNumber, episodeNumber, onProgress)
             return@withContext
         }
         dir.mkdirs()
@@ -150,7 +156,7 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
                 partial.copyTo(target, overwrite = true)
                 partial.delete()
             }
-            File(dir, safe(id) + ".txt").writeText(noteText(title, id, type))
+            File(dir, safe(id) + ".txt").writeText(noteText(title, id, type, overview, year, runtimeMs, seriesName, seasonNumber, episodeNumber))
             onProgress(1f)
         } catch (error: IOException) {
             partial.delete()
@@ -170,6 +176,12 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
         headers: Map<String, String>,
         client: OkHttpClient,
         type: MediaType,
+        overview: String?,
+        year: Int?,
+        runtimeMs: Long?,
+        seriesName: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
         onProgress: (Float) -> Unit,
     ) {
         val parent = parentOf(picked)
@@ -198,7 +210,9 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
             }
             val note = DocumentsContract.createDocument(documents, parent, "text/plain", noteName)
                 ?: throw FriendlyException("The film saved, but the note beside it did not.")
-            documents.openOutputStream(note)?.use { it.write(noteText(title, id, type).toByteArray()) }
+            documents.openOutputStream(note)?.use {
+                it.write(noteText(title, id, type, overview, year, runtimeMs, seriesName, seasonNumber, episodeNumber).toByteArray())
+            }
             onProgress(1f)
         } catch (error: IOException) {
             runCatching { DocumentsContract.deleteDocument(documents, created) }
@@ -226,7 +240,27 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
         }
     }
 
-    private fun noteText(title: String, id: String, type: MediaType): String = title + "\n" + id + "\n" + type.name
+    private fun noteText(
+        title: String,
+        id: String,
+        type: MediaType,
+        overview: String?,
+        year: Int?,
+        runtimeMs: Long?,
+        seriesName: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+    ): String = listOf(
+        title.replace("\n", " "),
+        id,
+        type.name,
+        overview?.replace("\n", " ")?.take(900).orEmpty(),
+        year?.toString().orEmpty(),
+        runtimeMs?.toString().orEmpty(),
+        seriesName?.replace("\n", " ").orEmpty(),
+        seasonNumber?.toString().orEmpty(),
+        episodeNumber?.toString().orEmpty(),
+    ).joinToString("\n")
 
     private fun noteToItem(raw: String): MediaItem? {
         val lines = raw.lines()
@@ -234,7 +268,18 @@ class OfflineShelf(private val fallback: File, private val resolver: ContentReso
         val id = lines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
         if (!has(id)) return null
         val type = lines.getOrNull(2)?.let { runCatching { MediaType.valueOf(it) }.getOrNull() } ?: MediaType.MOVIE
-        return MediaItem(id = id, title = title, type = type, artworkSeed = title.hashCode())
+        return MediaItem(
+            id = id,
+            title = title,
+            type = type,
+            overview = lines.getOrNull(3)?.takeIf { it.isNotBlank() },
+            year = lines.getOrNull(4)?.toIntOrNull(),
+            runtimeMs = lines.getOrNull(5)?.toLongOrNull(),
+            seriesName = lines.getOrNull(6)?.takeIf { it.isNotBlank() },
+            seasonNumber = lines.getOrNull(7)?.toIntOrNull(),
+            episodeNumber = lines.getOrNull(8)?.toIntOrNull(),
+            artworkSeed = title.hashCode(),
+        )
     }
 
     private fun parentOf(treeUri: Uri): Uri =

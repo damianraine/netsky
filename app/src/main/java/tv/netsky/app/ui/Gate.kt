@@ -38,8 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.explain
 import tv.netsky.core.model.DiscoveredServer
@@ -50,11 +52,21 @@ fun BootScreen(container: AppContainer, navigator: Navigator) {
     var line by remember { mutableStateOf("warming the aerial") }
     LaunchedEffect(Unit) {
         val vault = container.session.vault.value
-        delay(700)
-        when {
-            vault.jellyfin?.accessToken != null || vault.tvheadend != null -> navigator.replace(Route.Home(Section.HOME))
-            vault.offline || vault.preview -> navigator.replace(Route.Home(Section.HOME))
-            else -> navigator.replace(Route.Arrival)
+        val saved = !vault.jellyfin?.accessToken.isNullOrBlank() || vault.tvheadend != null
+        delay(400)
+        if (!saved) {
+            navigator.replace(Route.Setup)
+            return@LaunchedEffect
+        }
+        line = "checking the saved servers"
+        val up = withContext(Dispatchers.IO) {
+            runCatching { container.backend.savedServersAnswer() }.getOrDefault(false)
+        }
+        if (up) {
+            container.session.update { it.copy(offline = false, preview = false) }
+            navigator.replace(Route.Home(Section.HOME))
+        } else {
+            navigator.replace(Route.Reach)
         }
     }
     Column(
@@ -94,6 +106,55 @@ fun ArrivalScreen(container: AppContainer, navigator: Navigator) {
                 container.session.update { it.copy(offline = true, preview = false) }
                 navigator.replace(Route.Home(Section.HOME))
             }
+        }
+    }
+}
+
+@Composable
+fun ReachScreen(container: AppContainer, navigator: Navigator) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("The saved servers did not answer.") }
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 720
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Ink)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(if (wide) 72.dp else 24.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Wordmark(if (wide) 54.sp else 40.sp)
+        Spacer(Modifier.height(16.dp))
+        Text(note, color = Mist, fontSize = if (wide) 20.sp else 17.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Try them again, or watch what is already downloaded on this device.",
+            color = Dim,
+            fontSize = 16.sp,
+        )
+        Spacer(Modifier.height(24.dp))
+        Pill(if (busy) "Trying the saved servers" else "Try to connect to saved servers") {
+            if (busy) return@Pill
+            busy = true
+            scope.launch {
+                val up = withContext(Dispatchers.IO) {
+                    runCatching { container.backend.savedServersAnswer() }.getOrDefault(false)
+                }
+                busy = false
+                if (up) {
+                    container.session.update { it.copy(offline = false, preview = false) }
+                    navigator.replace(Route.Home(Section.HOME))
+                } else {
+                    note = "Still no answer from the saved servers."
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Pill("Go offline") {
+            container.session.update { it.copy(offline = true, preview = false) }
+            navigator.replace(Route.Home(Section.HOME))
         }
     }
 }

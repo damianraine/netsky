@@ -46,6 +46,7 @@ sealed interface Route {
     data object Boot : Route
     data object Arrival : Route
     data object Setup : Route
+    data object Reach : Route
     data class Home(val section: Section) : Route
     data class Detail(val itemId: String, val episodeId: String? = null) : Route
     data class Collection(val name: String) : Route
@@ -109,6 +110,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
             Route.Boot -> BootScreen(container, navigator)
             Route.Arrival -> ArrivalScreen(container, navigator)
             Route.Setup -> SetupScreen(container, navigator)
+            Route.Reach -> ReachScreen(container, navigator)
             is Route.Home -> HomeScreen(container, navigator, route.section)
             is Route.Detail -> DetailScreen(container, navigator, route.itemId, route.episodeId)
             is Route.Collection -> CollectionScreen(container, navigator, route.name)

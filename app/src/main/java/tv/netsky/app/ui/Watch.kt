@@ -157,7 +157,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val wide = LocalConfiguration.current.screenWidthDp >= 720
-    val offlineMode = vault.offline && vault.jellyfin?.accessToken.isNullOrBlank()
+    val offlineMode = vault.offline
     Column(
         Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding(),
     ) {
@@ -277,13 +277,45 @@ private fun DemandScreen(
         container.offline.tryDirectory(settings.playback.downloadDirectory)
         val saved = container.offline.saved()
         if (saved.isEmpty()) {
-            StatusLine("Nothing saved on this device yet.")
+            Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+                Text("Nothing downloaded yet.", color = Mist, fontSize = 22.sp)
+                Text(
+                    "Connect when the servers answer, then download a film or an episode. It will be here next time.",
+                    color = Dim,
+                    fontSize = 16.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Spacer(Modifier.height(16.dp))
+                ActionButton("Try the saved servers") { navigator.push(Route.Reach) }
+            }
             return
         }
+        val movies = saved.filter { it.type == MediaType.MOVIE }
+        val shows = saved.filter { it.type != MediaType.MOVIE }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             item {
-                Text("Offline", color = Dim, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 28.dp, top = 8.dp))
-                PosterRow("On this device", saved, container, preview = true) { item -> playSaved(container, navigator, item) }
+                Column(Modifier.padding(start = 36.dp, top = 12.dp, end = 24.dp)) {
+                    Text("On this device", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                    Text("Downloaded films and episodes. They play without the servers.", color = Dim, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
+                    Spacer(Modifier.height(12.dp))
+                    ActionButton("Try the saved servers") { navigator.push(Route.Reach) }
+                }
+            }
+            if (movies.isNotEmpty()) {
+                item {
+                    PosterRow("Movies", movies, container, preview = false) { item ->
+                        container.cache.remember(listOf(item))
+                        navigator.push(Route.Detail(item.id))
+                    }
+                }
+            }
+            if (shows.isNotEmpty()) {
+                item {
+                    PosterRow("Shows", shows, container, preview = false) { item ->
+                        container.cache.remember(listOf(item))
+                        navigator.push(Route.Detail(item.id))
+                    }
+                }
             }
         }
         return
@@ -432,7 +464,13 @@ private fun BrowseScreen(
             (genre == "All" || item.genres.any { it.equals(genre, ignoreCase = true) })
     }
     if (library.isEmpty()) {
-        StatusLine(error ?: if (movies) "Updating the films" else "Updating the shows")
+        StatusLine(
+            error ?: when {
+                offline -> "Nothing downloaded in this section."
+                movies -> "Updating the films"
+                else -> "Updating the shows"
+            },
+        )
         return
     }
     Row(Modifier.fillMaxSize()) {
@@ -466,9 +504,10 @@ private fun BrowseScreen(
                     gridItems(shown, key = { it.id }) { item ->
                         Column(Modifier.fillMaxWidth()) {
                             FocusCard(onClick = {
-                                if (offline) playSaved(container, navigator, item) else navigator.push(Route.Detail(item.id))
+                                container.cache.remember(listOf(item))
+                                navigator.push(Route.Detail(item.id))
                             }, modifier = Modifier.fillMaxWidth().height(168.dp), shape = RoundedCornerShape(4.dp)) {
-                                val urls = if (preview || offline) emptyList() else container.backend.posterUrls(item)
+                                val urls = if (preview) emptyList() else container.backend.posterUrls(item)
                                 ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
                             }
                             Text(
@@ -526,7 +565,7 @@ fun SearchScreen(container: AppContainer, navigator: Navigator) {
             } else {
                 results = runCatching {
                     when {
-                        vault.offline && vault.jellyfin?.accessToken.isNullOrBlank() ->
+                        vault.offline ->
                             container.offline.saved().filter { it.title.contains(query, ignoreCase = true) }
                         vault.preview -> ShowcaseCatalog.search(query)
                         else -> container.backend.search(query)
@@ -557,7 +596,8 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
     val resume = item.resumePositionMs ?: 0L
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    Box(Modifier.fillMaxWidth().height(340.dp)) {
+    val wideHeroBox = LocalConfiguration.current.screenWidthDp >= 720
+    Box(Modifier.fillMaxWidth().height(if (wideHeroBox) 340.dp else 280.dp)) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
         Box(
             Modifier.fillMaxSize().background(
@@ -566,17 +606,25 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
                 ),
             ),
         )
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 48.dp, vertical = 28.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wideHeroBox) 48.dp else 16.dp, vertical = if (wideHeroBox) 28.dp else 16.dp)) {
             if (look != HouseLook.ORDINARY) Text(look.label, color = houseAccent(look), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
             Text(
                 if (show) item.seriesName ?: item.title else item.title,
                 color = Mist,
-                fontSize = 48.sp,
+                fontSize = if (wideHeroBox) 48.sp else 28.sp,
                 fontWeight = FontWeight.Black,
                 maxLines = 1,
             )
             if (show) Text(episodeCaption(item), color = Dim, fontSize = 16.sp)
-            Text(item.overview.orEmpty().take(140), color = Mist.copy(alpha = 0.9f), fontSize = 16.sp, maxLines = 2)
+            val wideHero = LocalConfiguration.current.screenWidthDp >= 720
+            Text(
+                if (wideHero) item.overview.orEmpty().take(140) else item.overview.orEmpty(),
+                color = Mist.copy(alpha = 0.9f),
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                maxLines = if (wideHero) 2 else 6,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(if (resume > 15_000) "Resume" else "Play", primary = true) {
@@ -703,16 +751,26 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
             ?: pool.first().id
     }
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
     val backdrop = if (preview) emptyList() else container.backend.backdropUrls(current)
     val logos = if (preview) emptyList() else container.backend.logoUrls(current)
     Box(Modifier.fillMaxSize().background(Ink)) {
-        ServerImage(backdrop, current.artworkSeed, current.title, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        if (wide) {
+            ServerImage(backdrop, current.artworkSeed, current.title, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        } else {
+            ServerImage(backdrop, current.artworkSeed, current.title, Modifier.fillMaxWidth().height(200.dp))
+        }
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 36.dp, top = 22.dp, end = 36.dp, bottom = 28.dp),
+                .padding(
+                    start = if (wide) 36.dp else 16.dp,
+                    top = if (wide) 22.dp else 212.dp,
+                    end = if (wide) 36.dp else 16.dp,
+                    bottom = 28.dp,
+                ),
         ) {
             if (openSeason == null) {
                 SeriesHeading(logos, current)
@@ -819,10 +877,10 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 SeriesMark(logos, current)
                 val episode = focused
                 if (episode != null) {
-                    Text(episode.title, color = Mist, fontSize = 30.sp, fontWeight = FontWeight.Black, maxLines = 2, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.72f))
+                    Text(episode.title, color = Mist, fontSize = if (wide) 30.sp else 24.sp, fontWeight = FontWeight.Black, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(if (wide) 0.72f else 1f))
                     Text(episodeMeta(episode, openSeason), color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     FactChips(episode)
-                    Text(episode.overview.orEmpty(), color = Mist, fontSize = 15.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.7f))
+                    Synopsis(episode.overview, tvLines = 3)
                 }
                 val episodeRow = rememberLazyListState()
                 val episodeFocus = remember { FocusRequester() }
@@ -923,13 +981,27 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
 }
 
 @Composable
+private fun Synopsis(text: String?, tvLines: Int) {
+    val body = text?.trim().orEmpty()
+    if (body.isEmpty()) return
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    Text(
+        body,
+        color = Mist,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        maxLines = if (wide) tvLines else 18,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 10.dp).fillMaxWidth(if (wide) 0.62f else 1f),
+    )
+}
+
+@Composable
 private fun SeriesHeading(logos: List<String>, current: MediaItem) {
     SeriesMark(logos, current)
     val genres = genreLine(current.genres)
     if (genres.isNotBlank()) Text(genres, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
-    if (!current.overview.isNullOrBlank()) {
-        Text(current.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 3, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.62f))
-    }
+    Synopsis(current.overview, tvLines = 4)
 }
 
 @Composable
@@ -937,7 +1009,8 @@ private fun SeriesMark(logos: List<String>, current: MediaItem) {
     if (logos.isNotEmpty()) {
         ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(84.dp))
     } else {
-        Text(current.title, color = Mist, fontSize = 40.sp, fontWeight = FontWeight.Black, maxLines = 2)
+        val wide = LocalConfiguration.current.screenWidthDp >= 720
+        Text(current.title, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 3)
     }
 }
 
@@ -1104,16 +1177,18 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, 
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var current by remember(itemId) {
-        val stored = if (vault.preview) null else container.series.peek(itemId)?.series
+        val stored = if (vault.preview || vault.offline) null else container.series.peek(itemId)?.series
+        val local = if (vault.offline) container.offline.saved().firstOrNull { it.id == itemId } else null
         mutableStateOf(
-            container.cache.get(itemId)
+            local
+                ?: container.cache.get(itemId)
                 ?: stored
                 ?: seriesPlaceholder(container, itemId, episodeId)
                 ?: if (vault.preview) ShowcaseCatalog.item(itemId) else null,
         )
     }
-    LaunchedEffect(itemId, vault.preview) {
-        if (vault.preview) return@LaunchedEffect
+    LaunchedEffect(itemId, vault.preview, vault.offline) {
+        if (vault.preview || vault.offline) return@LaunchedEffect
         val fresh = runCatching { container.backend.fetchItem(itemId) }.getOrNull() ?: return@LaunchedEffect
         current = fresh
         container.cache.remember(listOf(fresh))
@@ -1135,6 +1210,7 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, 
         navigator = navigator,
         item = item,
         preview = vault.preview,
+        offline = vault.offline,
         saved = saved,
         download = download,
         downloading = downloadJob != null,
@@ -1159,7 +1235,20 @@ fun DetailScreen(container: AppContainer, navigator: Navigator, itemId: String, 
             downloadJob = scope.launch {
                 val (url, headers) = container.backend.downloadRequest(item)
                 runCatching {
-                    container.offline.download(item.id, item.title, url, headers, container.http, item.type) { fraction ->
+                    container.offline.download(
+                        item.id,
+                        item.title,
+                        url,
+                        headers,
+                        container.http,
+                        item.type,
+                        item.overview,
+                        item.year,
+                        item.runtimeMs,
+                        item.seriesName,
+                        item.seasonNumber,
+                        item.episodeNumber,
+                    ) { fraction ->
                         download = "Saving ${(fraction * 100).toInt()}%"
                     }
                 }.onSuccess { download = null }
@@ -1211,6 +1300,7 @@ private fun MoviePage(
     navigator: Navigator,
     item: MediaItem,
     preview: Boolean,
+    offline: Boolean,
     saved: Boolean,
     download: String?,
     downloading: Boolean,
@@ -1220,18 +1310,28 @@ private fun MoviePage(
     onCancelDownload: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    ThemeBed(container, item.id, enabled = !preview)
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    ThemeBed(container, item.id, enabled = !preview && !offline)
     val urls = if (preview) emptyList() else container.backend.backdropUrls(item)
     val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val resume = item.resumePositionMs ?: 0L
     Box(Modifier.fillMaxSize().background(Ink)) {
-        ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        if (wide) {
+            ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha = 0.96f), Ink.copy(alpha = 0.72f), Color.Transparent))))
+        } else {
+            ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxWidth().height(220.dp))
+        }
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 36.dp, top = 28.dp, end = 36.dp, bottom = 28.dp),
+                .padding(
+                    start = if (wide) 36.dp else 16.dp,
+                    top = if (wide) 28.dp else 232.dp,
+                    end = if (wide) 36.dp else 16.dp,
+                    bottom = 28.dp,
+                ),
         ) {
             if (preview) Text("PREVIEW  ·  art is a plate, not a poster", color = Gold, fontFamily = FontFamily.Monospace)
             SeriesMark(logos, item)
@@ -1245,27 +1345,28 @@ private fun MoviePage(
             ).joinToString("  ·  ")
             if (meta.isNotBlank()) Text(meta, color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             FactChips(item)
-            if (!item.overview.isNullOrBlank()) {
-                Text(item.overview.orEmpty(), color = Mist, fontSize = 16.sp, maxLines = 4, modifier = Modifier.padding(top = 10.dp).fillMaxWidth(0.62f))
-            }
+            Synopsis(item.overview, tvLines = 4)
             if (!preview) {
                 Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DetailDisc(Icons.Filled.PlayArrow, if (resume > 15_000) "Resume" else "Play") {
-                        scope.openAndPlay(container, navigator) { container.backend.openItem(item, if (resume > 15_000) resume else 0L) }
+                    DetailDisc(Icons.Filled.PlayArrow, if (offline) "Play" else if (resume > 15_000) "Resume" else "Play") {
+                        if (offline) playSaved(container, navigator, item)
+                        else scope.openAndPlay(container, navigator) { container.backend.openItem(item, if (resume > 15_000) resume else 0L) }
                     }
-                    if (resume > 15_000) {
+                    if (!offline && resume > 15_000) {
                         DetailDisc(Icons.Filled.Replay, "From start") {
                             scope.openAndPlay(container, navigator) { container.backend.openItem(item, 0) }
                         }
                     }
-                    DetailDisc(Icons.Filled.Visibility, if (item.played) "Mark unplayed" else "Mark watched") {
-                        onPlayed(!item.played)
-                    }
-                    DetailDisc(if (item.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (item.favorite) "Remove favorite" else "Favorite") {
-                        onFavorite(!item.favorite)
+                    if (!offline) {
+                        DetailDisc(Icons.Filled.Visibility, if (item.played) "Mark unplayed" else "Mark watched") {
+                            onPlayed(!item.played)
+                        }
+                        DetailDisc(if (item.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, if (item.favorite) "Remove favorite" else "Favorite") {
+                            onFavorite(!item.favorite)
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp)) {
+                if (!offline) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 14.dp)) {
                     if (saved) {
                         ActionButton("Play offline") { playSaved(container, navigator, item) }
                     } else if (downloading) {
@@ -1402,7 +1503,7 @@ private fun LiveScreen(
         Column(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.Center) {
             Text("Live needs TVHeadend.", color = Mist, fontSize = 22.sp)
             Spacer(Modifier.height(16.dp))
-            ActionButton("Online") { navigator.push(Route.Setup) }
+            ActionButton("Try the saved servers") { navigator.push(Route.Reach) }
         }
         return
     }
@@ -1694,9 +1795,9 @@ private fun RetroScreen(
     }
     if (offline) {
         Column(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.Center) {
-            Text("Surf is built from Jellyfin.", color = Mist, fontSize = 22.sp)
+            Text("Surf needs the library server.", color = Mist, fontSize = 22.sp)
             Spacer(Modifier.height(16.dp))
-            ActionButton("Online") { navigator.push(Route.Setup) }
+            ActionButton("Try the saved servers") { navigator.push(Route.Reach) }
         }
         return
     }

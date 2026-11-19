@@ -2,7 +2,7 @@
 
 the living room, rewired.
 
-[![version 1.7.18](https://img.shields.io/badge/version-1.7.18-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
+[![version 1.7.19](https://img.shields.io/badge/version-1.7.19-5CE1FF?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![download netsky.apk](https://img.shields.io/badge/download-netsky.apk-F2C14E?style=flat-square)](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)
 [![license Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-F6F3EA?style=flat-square)](LICENSE)
 [![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-7DFFB3?style=flat-square)](#requirements)
@@ -18,7 +18,7 @@ The installable build is published by GitHub Actions. It is not stored in git.
 
 **[Download netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk)**
 
-That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.18` also publishes a numbered release, marked latest, with the same asset name.
+That address stays put. Every push to `main` rebuilds the file and replaces it on the prerelease tag `continuous`. A tag such as `v1.7.19` also publishes a numbered release, marked latest, with the same asset name.
 
 The APK is signed with the public sideload key in `app/netsky-sideload.jks` (password `netsky-sideload`). It is not an Amazon Appstore signature. Builds before 1.7.1 used a new key each time, and a phone copy signed with a different key cannot be updated in place. Android then says the app cannot be installed. NetSky opens uninstall when the signatures do not match. Uninstall once, then install this file. Later updates install over the top. If the link answers 404, the workflow is still running.
 
@@ -51,7 +51,7 @@ On first boot, with nothing saved, you pick Jellyfin, Emby, Plex, or live TV, th
 
 **Search.** Its own page. It is not a box sitting on Home.
 
-**A title.** Resume, play from the start, mark watched or unwatched, favourite, go to the series, and the episodes of a show. Download a copy of your own file for later, and cancel it if you change your mind. Settings can browse to a folder, or you can type a path. Blank means the app's private storage.
+**A title.** Resume, play from the start, mark watched or unwatched, favourite, go to the series, and the episodes of a show. On a phone the synopsis sits under the picture, across the width of the screen, instead of a few faded lines. Download a copy of your own file for later, and cancel it if you change your mind. Settings can browse to a folder, or you can type a path. Blank means the app's private storage. When NetSky opens it asks the saved servers. If they do not answer, you can try again or go offline. Offline shows the films and episodes already on the device, in Movies and Shows rows, and they play without the server. If nothing has been signed in, it asks you to connect to a server.
 
 **Playback.** Tap the picture, or press up, and a bar comes up: play, pause, skip back, skip on, audio, subtitles, speed, and Stats. Stats lists the stream and every audio and video track, including ones this television cannot decode. The bar leaves on its own. It does not sit on the film. Left and right, while the bar is hidden, skip ten seconds, and another press in the same moment jumps further. If Jellyfin has marked an intro, recap, or credits, a skip button appears for that stretch. When an episode finishes and you do not press anything, the next episode starts. Progress is reported back to Jellyfin.
 
@@ -89,7 +89,7 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 
 | | |
 | --- | --- |
-| App | 1.7.18 (versionCode 27) |
+| App | 1.7.19 (versionCode 28) |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 

@@ -1362,6 +1362,23 @@ class Backend(
         return hosts.toList()
     }
 
+    /** True when a saved library server answers. If there is no library, live TV is enough. */
+    fun savedServersAnswer(): Boolean {
+        val library = session.vault.value.jellyfin?.takeIf { !it.accessToken.isNullOrBlank() }
+        if (library != null) {
+            return if (library.product == "plex") {
+                runCatching {
+                    PlexParsing.machineId(get(PlexUrls.identity(library.baseUrl), plexHeaders(library), probe)) != null
+                }.getOrDefault(false)
+            } else {
+                probeJellyfin(library.baseUrl, probe) != null
+            }
+        }
+        val tv = session.vault.value.tvheadend ?: return false
+        val code = runCatching { probeCode(TvHeadendUrls.serverInfo(tv.baseUrl), emptyMap(), probe) }.getOrNull()
+        return code == 200 || code == 401 || code == 400
+    }
+
     private fun probeJellyfin(base: String, client: OkHttpClient = probe): DiscoveredServer? {
         return try {
             val info = JellyfinParsing.parsePublicInfo(get(JellyfinUrls.publicInfo(base), client = client)) ?: return null
