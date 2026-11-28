@@ -1788,7 +1788,10 @@ private fun RetroScreen(
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
     val savedSurf = remember { if (preview || offline) emptyList() else container.shelves.retro() }
-    val staleSurf = remember { tv.netsky.core.catalog.SurfCatalogue.earlyAlphabetStub(savedSurf) }
+    val staleSurf = remember {
+        tv.netsky.core.catalog.SurfCatalogue.legacySavedLineup(savedSurf) ||
+            tv.netsky.core.catalog.SurfCatalogue.earlyAlphabetStub(savedSurf)
+    }
     var channels by remember { mutableStateOf(if (staleSurf) emptyList() else savedSurf) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -1814,7 +1817,7 @@ private fun RetroScreen(
                 .onSuccess {
                     error = null
                     status = null
-                    if (tv.netsky.core.catalog.SurfCatalogue.worthKeeping(channels, it)) {
+                    if (tv.netsky.core.catalog.SurfCatalogue.acceptAfterReset(channels, it)) {
                         channels = it
                         container.playback.surfChannels = it
                         container.shelves.saveRetro(it)
@@ -2238,6 +2241,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val scope = rememberCoroutineScope()
+    val surfLinear = !tv.netsky.core.catalog.SurfPlayback.allowsUserSeek(spec.kind)
     val player = remember(spec.url, spec.localFile) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
         val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
@@ -2458,6 +2462,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     fun seekBy(deltaMs: Long) {
+        if (surfLinear) return
         val at = runCatching { player.currentPosition }.getOrDefault(0L)
         val duration = runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0 && it != C.TIME_UNSET }
         val target = if (duration != null) (at + deltaMs).coerceIn(0L, duration) else (at + deltaMs).coerceAtLeast(0L)
@@ -2466,6 +2471,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         whoosh = if (deltaMs < 0) "◀  ${seconds}s" else "▶  ${seconds}s"
     }
     fun seekToFraction(fraction: Float) {
+        if (surfLinear) return
         val start = spec.liveStartSec
         val end = spec.liveEndSec
         if (spec.kind == tv.netsky.core.model.PlayKind.LIVE && start != null && end != null && end > start) {
@@ -2522,13 +2528,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             }
             android.view.KeyEvent.KEYCODE_DPAD_LEFT,
             android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
-            -> if (showing) false else {
+            -> if (showing || surfLinear) false else {
                 seekBy(-10_000)
                 true
             }
             android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
             android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-            -> if (showing) false else {
+            -> if (showing || surfLinear) false else {
                 seekBy(30_000)
                 true
             }
@@ -2567,13 +2573,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                     }
                     Key.DirectionLeft -> {
-                        if (chrome || picking) false else {
+                        if (chrome || picking || surfLinear) false else {
                             seekBy(-10_000)
                             true
                         }
                     }
                     Key.DirectionRight -> {
-                        if (chrome || picking) false else {
+                        if (chrome || picking || surfLinear) false else {
                             seekBy(30_000)
                             true
                         }
@@ -2629,7 +2635,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(Color.White))
             }
         }
-        if (skip != null && !credits && !chrome) {
+        if (!surfLinear && skip != null && !credits && !chrome) {
             ActionButton("Skip ${skip.type.lowercase()}", modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp)) {
                 player.seekTo(skip.endMs)
             }
@@ -2672,52 +2678,57 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         fontSize = 14.sp,
                         modifier = Modifier.width(if (liveBar) 52.dp else 72.dp),
                     )
+                    val seekBarModifier = Modifier
+                        .weight(1f)
+                        .height(28.dp)
+                        .then(if (surfLinear) Modifier else Modifier.focusable())
                     BoxWithConstraints(
-                        Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .focusable()
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionLeft -> {
-                                        seekBy(-30_000)
-                                        poke()
-                                        true
+                        if (surfLinear) {
+                            seekBarModifier
+                        } else {
+                            seekBarModifier
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionLeft -> {
+                                            seekBy(-30_000)
+                                            poke()
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            seekBy(30_000)
+                                            poke()
+                                            true
+                                        }
+                                        else -> false
                                     }
-                                    Key.DirectionRight -> {
-                                        seekBy(30_000)
+                                }
+                                .pointerInput(spec.url, liveStart, liveEnd, duration) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            scrub = (start.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            poke()
+                                        },
+                                        onDragEnd = {
+                                            scrub?.let { seekToFraction(it) }
+                                            scrub = null
+                                            poke()
+                                        },
+                                        onDragCancel = { scrub = null },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            scrub = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        },
+                                    )
+                                }
+                                .pointerInput(spec.url, liveStart, liveEnd, duration) {
+                                    detectTapGestures { tap ->
+                                        val picked = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        seekToFraction(picked)
                                         poke()
-                                        true
                                     }
-                                    else -> false
                                 }
-                            }
-                            .pointerInput(spec.url, liveStart, liveEnd, duration) {
-                                detectDragGestures(
-                                    onDragStart = { start ->
-                                        scrub = (start.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                        poke()
-                                    },
-                                    onDragEnd = {
-                                        scrub?.let { seekToFraction(it) }
-                                        scrub = null
-                                        poke()
-                                    },
-                                    onDragCancel = { scrub = null },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        scrub = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    },
-                                )
-                            }
-                            .pointerInput(spec.url, liveStart, liveEnd, duration) {
-                                detectTapGestures { tap ->
-                                    val picked = (tap.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    seekToFraction(picked)
-                                    poke()
-                                }
-                            },
+                        },
                     ) {
                         Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
                         Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(4.dp).background(Color(0xFFE4D4FF)))
@@ -2790,14 +2801,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         closePickers(); speedOpen = open; poke()
                     }
                     Spacer(Modifier.weight(1f))
-                    if (spec.chapters.isNotEmpty()) {
+                    if (!surfLinear && spec.chapters.isNotEmpty()) {
                         PlayerDisc(Icons.Filled.SkipPrevious, "Previous chapter") {
                             val previous = spec.chapters.lastOrNull { it.startMs + 2_000 < position }
                             player.seekTo(previous?.startMs ?: 0L)
                             poke()
                         }
                     }
-                    PlayerDisc(Icons.Filled.FastRewind, "Back 10 seconds") { seekBy(-10_000); poke() }
+                    if (!surfLinear) {
+                        PlayerDisc(Icons.Filled.FastRewind, "Back 10 seconds") { seekBy(-10_000); poke() }
+                    }
                     PlayerDisc(
                         if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         "Pause",
@@ -2807,8 +2820,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         if (player.isPlaying) player.pause() else player.play()
                         poke()
                     }
-                    PlayerDisc(Icons.Filled.FastForward, "Forward 30 seconds") { seekBy(30_000); poke() }
-                    if (spec.chapters.isNotEmpty()) {
+                    if (!surfLinear) {
+                        PlayerDisc(Icons.Filled.FastForward, "Forward 30 seconds") { seekBy(30_000); poke() }
+                    }
+                    if (!surfLinear && spec.chapters.isNotEmpty()) {
                         PlayerDisc(Icons.Filled.SkipNext, "Next chapter") {
                             val next = spec.chapters.firstOrNull { it.startMs > position + 2_000 }
                             if (next != null) player.seekTo(next.startMs)
@@ -2885,7 +2900,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                     }
                 }
-                if (speedOpen) {
+                if (speedOpen && !surfLinear) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(1f, 1.25f, 1.5f, 2f).forEach { rate ->
@@ -2897,7 +2912,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                     }
                 }
-                if (chaptersOpen) {
+                if (speedOpen && surfLinear) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Surf plays at live speed — no skipping.", color = Color.White, fontSize = 14.sp)
+                }
+                if (chaptersOpen && !surfLinear) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         spec.chapters.forEach { chapter ->

@@ -99,13 +99,23 @@ data class RetroInput(
 )
 
 /**
- * Builds the virtual teletext channels NetSky airs from a Jellyfin library.
- * Movie libraries, genres, decades, and series marathons each become a station.
+ * Builds themed Surf channels from Jellyfin library metadata — comedies, seasons, genres, decades, kids, Friends.
  */
 object RetroPlanner {
     const val INDEX_PAGE = 100
     const val MAX_PAGE = 899
     const val CHANNEL_LIMIT = 8_000
+
+    private val DECADE_ORDER = listOf("1990s", "1980s", "2000s", "1970s", "2010s", "1960s")
+    private val GENRE_STATIONS = listOf(
+        "Action" to "High stakes, all night",
+        "Sci-Fi" to "Strange worlds and what-ifs",
+        "Drama" to "Stories with weight",
+        "Crime" to "Cases, clues, and double-crosses",
+        "Horror" to "Lights low, volume up",
+        "Documentary" to "True tales from the library",
+        "Sitcoms" to "Living rooms and one-liners",
+    )
 
     fun build(input: RetroInput): List<RetroChannel> {
         val options = input.options
@@ -122,6 +132,8 @@ object RetroPlanner {
             items: List<MediaItem>,
             preserveOrder: Boolean,
             limit: Int = cap,
+            minItems: Int = SurfCatalogue.MIN_CHANNEL_ITEMS,
+            minShows: Int = SurfCatalogue.MIN_SHOWS,
         ) {
             val page = INDEX_PAGE + channels.size + 1
             if (page > MAX_PAGE) return
@@ -130,10 +142,11 @@ object RetroPlanner {
                 .filter { it.type == MediaType.MOVIE || it.type == MediaType.EPISODE }
                 .filter { it.id.isNotBlank() }
                 .distinctBy { it.id }
-                .let { sequence -> if (preserveOrder) sequence else sequence.sortedBy { it.title.lowercase() } }
-                .take(limit.coerceIn(1, CHANNEL_LIMIT))
                 .toList()
-            if (cleaned.isEmpty()) return
+            if (!SurfCatalogue.enoughForChannel(cleaned, minItems = minItems, minShows = minShows)) return
+            val lined = if (preserveOrder) cleaned else SurfCatalogue.interleaveByShow(cleaned)
+            val capped = lined.take(limit.coerceIn(1, CHANNEL_LIMIT))
+            if (capped.isEmpty()) return
             channels += RetroChannel(
                 number = channels.size + 1,
                 page = page,
@@ -141,35 +154,108 @@ object RetroPlanner {
                 tagline = tagline.uppercase(),
                 kind = kind,
                 color = color,
-                items = cleaned,
+                items = capped,
             )
         }
 
-        val pool = input.itemsByLibrary.values.flatten()
+        val pool = input.itemsByLibrary.values.flatten().distinctBy { it.id }
+        val episodes = pool.filter { it.type == MediaType.EPISODE }
+        val movies = pool.filter { it.type == MediaType.MOVIE }
+
+        add(
+            "Comedy",
+            "Sitcoms and laughter",
+            RetroChannelKind.GENRE,
+            TeletextColor.YELLOW,
+            pool.filter { SurfShows.comedy(it) },
+            preserveOrder = false,
+            limit = CHANNEL_LIMIT,
+        )
+
         if ("Christmas" in input.seasons) {
-            add("Christmas", "Christmas shows and films", RetroChannelKind.GENRE, TeletextColor.GREEN, pool.filter { Christmas.matches(it) }, false)
+            val festiveMovies = Christmas.orderedMovies(pool)
+            val festiveTv = Christmas.orderedTv(pool)
+            add("Xmas Movies", "Festive films", RetroChannelKind.GENRE, TeletextColor.GREEN, festiveMovies, preserveOrder = true)
+            add("Xmas TV", "British Christmas specials", RetroChannelKind.GENRE, TeletextColor.GREEN, festiveTv, preserveOrder = true)
         }
         if ("Halloween" in input.seasons) {
-            add("Halloween", "Halloween", RetroChannelKind.GENRE, TeletextColor.MAGENTA, pool.filter { Halloween.matches(it) }, false)
+            add("Halloween", "Halloween", RetroChannelKind.GENRE, TeletextColor.MAGENTA, pool.filter { Halloween.matches(it) }, preserveOrder = false)
         }
         if ("Bonfire Night" in input.seasons) {
-            add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, false)
+            add("Bonfire Night", "Bonfire night", RetroChannelKind.GENRE, TeletextColor.RED, pool.filter { Bonfire.matches(it) }, preserveOrder = false)
         }
 
-        val episodes = pool.filter { it.type == MediaType.EPISODE }
+        if (options.groupByDecade) {
+            val byDecade = linkedMapOf<String, MutableList<MediaItem>>()
+            pool.forEach { item ->
+                if (item.type != MediaType.MOVIE && item.type != MediaType.EPISODE) return@forEach
+                val label = decadeLabel(item.year) ?: return@forEach
+                byDecade.getOrPut(label) { mutableListOf() }.add(item)
+            }
+            val decadeKeys = (DECADE_ORDER + byDecade.keys.sorted()).distinct()
+            decadeKeys.forEach { label ->
+                val items = byDecade[label].orEmpty()
+                add(
+                    name = "The $label",
+                    tagline = "Broadcast from the $label",
+                    kind = RetroChannelKind.DECADE,
+                    color = TeletextColor.GREEN,
+                    items = items,
+                    preserveOrder = false,
+                    minItems = SurfCatalogue.MIN_DECADE_ITEMS,
+                )
+            }
+        }
+
+        if (options.groupByGenre) {
+            val claimed = HashSet<String>()
+            GENRE_STATIONS.forEach { (label, tagline) ->
+                val items = pool.filter { item ->
+                    if (item.type != MediaType.MOVIE && item.type != MediaType.EPISODE) return@filter false
+                    if (claimed.contains(item.id)) return@filter false
+                    SurfShows.surfGenre(item, label)
+                }
+                if (items.isEmpty()) return@forEach
+                add(label, tagline, RetroChannelKind.GENRE, TeletextColor.YELLOW, items, preserveOrder = false)
+                items.forEach { claimed += it.id }
+            }
+            val extras = linkedMapOf<String, MutableList<MediaItem>>()
+            pool.forEach { item ->
+                if (item.type != MediaType.MOVIE && item.type != MediaType.EPISODE) return@forEach
+                if (claimed.contains(item.id)) return@forEach
+                item.genres.forEach { genre ->
+                    val key = genre.trim()
+                    if (key.isEmpty() || key.equals("Comedy", ignoreCase = true)) return@forEach
+                    extras.getOrPut(key) { mutableListOf() }.add(item)
+                }
+            }
+            extras.entries
+                .sortedByDescending { it.value.size }
+                .take(options.maxGenreChannels.coerceIn(0, 24))
+                .forEach { (genre, items) ->
+                    if (GENRE_STATIONS.any { it.first.equals(genre, ignoreCase = true) }) return@forEach
+                    if (items.none { it.id !in claimed }) return@forEach
+                    val fresh = items.filter { it.id !in claimed }
+                    add(genre, "A night of $genre", RetroChannelKind.GENRE, TeletextColor.YELLOW, fresh, preserveOrder = false)
+                    fresh.forEach { claimed += it.id }
+                }
+        }
+
+        addKidsChannels(pool, ::add)
+
         fun orderedShow(match: (String) -> Boolean): List<MediaItem> = episodes
             .filter { match(it.seriesName.orEmpty()) }
             .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }))
-        add("Friends", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::friends), true, CHANNEL_LIMIT)
-        add("Inbetweeners", "Every episode", RetroChannelKind.SERIES, TeletextColor.MAGENTA, orderedShow(SurfShows::inbetweeners), true, CHANNEL_LIMIT)
         add(
-            "Comedy",
-            "Comedy shows",
-            RetroChannelKind.GENRE,
-            TeletextColor.YELLOW,
-            episodes.filter { SurfShows.comedy(it) },
-            false,
-            CHANNEL_LIMIT,
+            "Friends",
+            "Every episode",
+            RetroChannelKind.SERIES,
+            TeletextColor.MAGENTA,
+            orderedShow(SurfShows::friends),
+            preserveOrder = true,
+            limit = CHANNEL_LIMIT,
+            minItems = 1,
+            minShows = 1,
         )
 
         if (options.groupByLibrary) {
@@ -184,54 +270,6 @@ object RetroPlanner {
                 )
             }
         }
-
-        if (options.groupByGenre) {
-            val byGenre = linkedMapOf<String, MutableList<MediaItem>>()
-            pool.forEach { item ->
-                if (item.type != MediaType.MOVIE && item.type != MediaType.EPISODE) return@forEach
-                item.genres.forEach { genre ->
-                    val key = genre.trim()
-                    if (key.isNotEmpty()) byGenre.getOrPut(key) { mutableListOf() }.add(item)
-                }
-            }
-            byGenre.entries
-                .sortedByDescending { it.value.size }
-                .take(options.maxGenreChannels.coerceIn(0, 24))
-                .forEach { (genre, items) ->
-                    if (genre.equals("Comedy", ignoreCase = true)) return@forEach
-                    add(genre, "A night of $genre", RetroChannelKind.GENRE, TeletextColor.YELLOW, items, false)
-                }
-        }
-        if (options.groupByDecade) {
-            val decades = java.util.TreeMap<String, MutableList<MediaItem>>()
-            pool.forEach { item ->
-                if (item.type != MediaType.MOVIE) return@forEach
-                val label = decadeLabel(item.year) ?: return@forEach
-                decades.getOrPut(label) { mutableListOf() }.add(item)
-            }
-            decades.forEach { (label, items) ->
-                add(label, "Broadcast from the $label", RetroChannelKind.DECADE, TeletextColor.GREEN, items, false)
-            }
-        }
-        if (options.seriesMarathons) {
-            val minimum = options.minEpisodesForMarathon.coerceIn(1, 20)
-            val shows = java.util.TreeMap<String, MutableList<MediaItem>>(String.CASE_INSENSITIVE_ORDER)
-            pool.forEach { item ->
-                if (item.type != MediaType.EPISODE) return@forEach
-                val show = item.seriesName?.trim().orEmpty()
-                if (show.isEmpty()) return@forEach
-                shows.getOrPut(show) { mutableListOf() }.add(item)
-            }
-            shows.forEach { (show, episodes) ->
-                if (SurfShows.friends(show) || SurfShows.inbetweeners(show)) return@forEach
-                if (episodes.size < minimum) return@forEach
-                val ordered = episodes.sortedWith(
-                    compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.title }),
-                )
-                add(show, "Marathon", RetroChannelKind.SERIES, TeletextColor.MAGENTA, ordered, true)
-            }
-        }
-        val movies = pool.filter { it.type == MediaType.MOVIE }
         if (options.includeShorts) {
             add(
                 "Night Light",
@@ -239,7 +277,7 @@ object RetroPlanner {
                 RetroChannelKind.SHORTS,
                 TeletextColor.WHITE,
                 movies.filter { (it.runtimeMs ?: Long.MAX_VALUE) < 90 * 60_000L },
-                false,
+                preserveOrder = false,
             )
         }
         if (options.includeEpics) {
@@ -249,14 +287,67 @@ object RetroPlanner {
                 RetroChannelKind.EPICS,
                 TeletextColor.RED,
                 movies.filter { (it.runtimeMs ?: 0L) >= 140 * 60_000L },
-                false,
+                preserveOrder = false,
             )
         }
         if (options.includeSurprise) {
             val shuffled = movies.shuffled(Random(input.shuffleSeed))
-            add("Surprise", "Shuffled from your libraries", RetroChannelKind.SURPRISE, TeletextColor.BLUE, shuffled, true)
+            add("Surprise", "Shuffled from your libraries", RetroChannelKind.SURPRISE, TeletextColor.BLUE, shuffled, preserveOrder = true)
         }
         return channels
+    }
+
+    private fun addKidsChannels(
+        pool: List<MediaItem>,
+        add: (
+            name: String,
+            tagline: String,
+            kind: RetroChannelKind,
+            color: TeletextColor,
+            items: List<MediaItem>,
+            preserveOrder: Boolean,
+            limit: Int,
+            minItems: Int,
+        ) -> Unit,
+    ) {
+        val safe = pool.filter { SurfShows.childSafe(it) }
+        val animation = safe.filter { SurfShows.animation(it) && !SurfShows.adultRated(it) }
+        val littleOnes = safe.filter { item ->
+            SurfShows.youngKids(item) && !SurfShows.animationOnly(item)
+        }
+        val family = safe.filter { item ->
+            SurfShows.familyKids(item) && !SurfShows.animationOnly(item) && !SurfShows.youngKids(item)
+        }
+        add(
+            "Cartoon Carnival",
+            "Colourful animation",
+            RetroChannelKind.GENRE,
+            TeletextColor.CYAN,
+            animation,
+            false,
+            CHANNEL_LIMIT,
+            SurfCatalogue.MIN_CHANNEL_ITEMS,
+        )
+        add(
+            "Little Legends",
+            "Stories for the smallest",
+            RetroChannelKind.GENRE,
+            TeletextColor.CYAN,
+            littleOnes,
+            false,
+            CHANNEL_LIMIT,
+            SurfCatalogue.MIN_CHANNEL_ITEMS,
+        )
+        add(
+            "Saturday Morning",
+            "Cartoons and weekend shows",
+            RetroChannelKind.GENRE,
+            TeletextColor.CYAN,
+            (family + animation).distinctBy { it.id },
+            false,
+            CHANNEL_LIMIT,
+            SurfCatalogue.MIN_CHANNEL_ITEMS,
+        )
     }
 
     fun zap(channels: List<RetroChannel>, currentNumber: Int, delta: Int): RetroChannel? {
@@ -274,6 +365,15 @@ object RetroPlanner {
 object SurfCatalogue {
     /** Enough episodes for a long guide, without letting the start of the alphabet fill the memory. */
     const val EPISODE_CEILING = 12_000
+    const val MIN_CHANNEL_ITEMS = 8
+    const val MIN_SHOWS = 3
+    const val MIN_DECADE_ITEMS = 6
+
+    fun enoughForChannel(items: List<MediaItem>, minItems: Int = MIN_CHANNEL_ITEMS, minShows: Int = MIN_SHOWS): Boolean {
+        if (items.size < minItems) return false
+        val shows = items.mapNotNull { it.seriesName?.trim()?.takeIf { name -> name.isNotEmpty() } }.distinct()
+        return if (shows.isEmpty()) items.size >= minItems else shows.size >= minShows
+    }
 
     /**
      * Keeps every show. A single SortName walk fills a ceiling with the A's and never reaches the rest.
@@ -348,17 +448,75 @@ object SurfCatalogue {
         return out
     }
 
+    /**
+     * Saved Surf lists from older builds — single-show marathons, merged Christmas, or comedy not leading the guide.
+     */
+    fun legacySavedLineup(channels: List<RetroChannel>): Boolean {
+        if (channels.isEmpty()) return false
+        if (earlyAlphabetStub(channels) || oneLetterStub(channels)) return true
+        if (channels.any { it.name == "INBETWEENERS" }) return true
+        if (channels.any { it.name == "CHRISTMAS" } && channels.none { it.name == "XMAS MOVIES" || it.name == "XMAS TV" }) {
+            return true
+        }
+        val strayMarathons = channels.filter { channel ->
+            channel.kind == RetroChannelKind.SERIES && channel.name != "FRIENDS"
+        }
+        if (strayMarathons.isNotEmpty()) return true
+        if (channels.any { it.name == "COMEDY" } && channels.first().name != "COMEDY") return true
+        return false
+    }
+
     fun worthKeeping(previous: List<RetroChannel>, next: List<RetroChannel>): Boolean {
         if (next.isEmpty()) return false
-        if (previous.isEmpty() || earlyAlphabetStub(previous)) return true
-        val previousShows = previous.count { it.kind == RetroChannelKind.SERIES }
-        val nextShows = next.count { it.kind == RetroChannelKind.SERIES }
-        if (nextShows > previousShows) return true
+        if (previous.isEmpty() || legacySavedLineup(previous)) return true
+        if (themedLineupLooksValid(next)) return true
         return next.sumOf { it.items.size } > previous.sumOf { it.items.size }
+    }
+
+    fun themedLineupLooksValid(channels: List<RetroChannel>): Boolean {
+        if (channels.isEmpty()) return false
+        if (channels.first().name != "COMEDY") return false
+        val series = channels.filter { it.kind == RetroChannelKind.SERIES }
+        return series.all { it.name == "FRIENDS" }
+    }
+
+    /** After Reset Surf or an upgrade, always take a freshly built themed list over stale state. */
+    fun acceptAfterReset(previous: List<RetroChannel>, next: List<RetroChannel>): Boolean = worthKeeping(previous, next)
+
+    /** Round-robin across shows so the same series is less likely to play back-to-back inside a channel. */
+    fun interleaveByShow(items: List<MediaItem>): List<MediaItem> {
+        if (items.size < 2) return items
+        val buckets = items.groupBy { item ->
+            when (item.type) {
+                MediaType.EPISODE -> item.seriesName?.trim().orEmpty().ifBlank { item.title }
+                else -> item.title
+            }.lowercase()
+        }
+        val keys = buckets.keys.sorted()
+        val out = ArrayList<MediaItem>(items.size)
+        var round = 0
+        while (out.size < items.size) {
+            var grew = false
+            for (key in keys) {
+                val bucket = buckets.getValue(key)
+                if (round < bucket.size) {
+                    out += bucket[round]
+                    grew = true
+                }
+            }
+            if (!grew) break
+            round++
+        }
+        return out
     }
 }
 
 object SurfShows {
+    private val KID_GENRES = listOf("kids", "children", "family", "animation", "animated", "pre-school", "preschool")
+    private val YOUNG_RATINGS = setOf("u", "g", "tv-y", "tv-y7", "tv-g", "e", "all")
+    private val FAMILY_RATINGS = setOf("u", "pg", "g", "tv-y", "tv-y7", "tv-g", "tv-pg", "e", "all")
+    private val ADULT_RATINGS = setOf("18", "r", "nc-17", "nc17", "tv-ma", "ma", "15", "16")
+
     fun friends(name: String): Boolean {
         val cleaned = name.trim().lowercase()
         return cleaned == "friends" || cleaned.startsWith("friends (") || cleaned.startsWith("friends:")
@@ -369,8 +527,70 @@ object SurfShows {
         return "inbetweeners" in cleaned
     }
 
-    fun comedy(item: MediaItem): Boolean =
-        item.type == MediaType.EPISODE && item.genres.any { it.contains("comedy", ignoreCase = true) }
+    fun comedy(item: MediaItem): Boolean {
+        if (item.genres.none { it.contains("comedy", ignoreCase = true) }) return false
+        return item.type == MediaType.EPISODE || item.type == MediaType.MOVIE
+    }
+
+    fun surfGenre(item: MediaItem, label: String): Boolean = when (label.lowercase()) {
+        "sci-fi" -> item.genres.any { genre ->
+            val name = genre.lowercase()
+            name.contains("sci") || name.contains("science fiction")
+        }
+        "sitcoms" -> {
+            item.type == MediaType.EPISODE && item.genres.any { genre ->
+                val name = genre.lowercase()
+                name.contains("sitcom") || name.contains("comedy")
+            }
+        }
+        else -> item.genres.any { it.equals(label, ignoreCase = true) || it.contains(label, ignoreCase = true) }
+    }
+
+    fun normalizedRating(raw: String?): String? = raw
+        ?.trim()
+        ?.lowercase()
+        ?.removePrefix("uk-")
+        ?.removePrefix("gb-")
+        ?.removePrefix("us-")
+
+    fun adultRated(item: MediaItem): Boolean {
+        val rating = normalizedRating(item.officialRating) ?: return false
+        if (rating in ADULT_RATINGS) return true
+        if (rating.contains("18")) return true
+        return rating == "ma" || rating.endsWith("-ma")
+    }
+
+    fun childSafe(item: MediaItem): Boolean {
+        if (adultRated(item)) return false
+        if (item.genres.any { genre -> KID_GENRES.any { kid -> genre.contains(kid, ignoreCase = true) } }) return true
+        val rating = normalizedRating(item.officialRating) ?: return false
+        if (rating in FAMILY_RATINGS) return true
+        if (rating.startsWith("tv-y")) return true
+        return false
+    }
+
+    fun animation(item: MediaItem): Boolean =
+        item.genres.any { it.contains("animation", ignoreCase = true) || it.contains("animated", ignoreCase = true) }
+
+    fun animationOnly(item: MediaItem): Boolean = animation(item) &&
+        item.genres.none { genre -> genre.contains("family", ignoreCase = true) || genre.contains("kids", ignoreCase = true) }
+
+    fun youngKids(item: MediaItem): Boolean {
+        val rating = normalizedRating(item.officialRating)
+        if (rating != null && rating in YOUNG_RATINGS) return true
+        return item.genres.any { genre ->
+            val name = genre.lowercase()
+            name.contains("kids") || name.contains("children") || name.contains("pre-school") || name.contains("preschool")
+        }
+    }
+
+    fun familyKids(item: MediaItem): Boolean {
+        if (!childSafe(item)) return false
+        return item.genres.any { genre ->
+            val name = genre.lowercase()
+            name.contains("family") || name.contains("kids") || name.contains("children")
+        }
+    }
 }
 
 object VirtualBroadcast {

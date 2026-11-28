@@ -15,6 +15,7 @@ import tv.netsky.core.model.HomeRow
 import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
+import tv.netsky.core.catalog.SurfPlayback
 import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
@@ -39,6 +40,7 @@ import tv.netsky.core.model.Library
 import tv.netsky.core.model.LiveChannel
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
+import tv.netsky.core.model.PlayKind
 import tv.netsky.core.model.NetSkySettings
 import tv.netsky.core.model.OnDemandSettings
 import tv.netsky.core.model.RetroChannel
@@ -330,6 +332,14 @@ class CoreLogicTest {
     fun retroPlannerBuildsStableChannelsAndWrapsZapping() {
         val movies = Library("movies", "Films", CollectionKind.MOVIES)
         val shows = Library("shows", "Series", CollectionKind.SHOWS)
+        val comedyEpisodes = (1..4).flatMap { show ->
+            (1..3).map { index ->
+                episode("c$show-$index", "Comedy Show $show", 1, index).copy(genres = listOf("Comedy"))
+            }
+        }
+        val dramaEpisodes = (1..4).map { index ->
+            episode("d$index", "Drama Show $index", 1, index).copy(genres = listOf("Drama"))
+        }
         val input = RetroInput(
             libraries = listOf(movies, shows),
             itemsByLibrary = mapOf(
@@ -337,8 +347,13 @@ class CoreLogicTest {
                     movie("m1", "Neon Harbor", year = 2024, minutes = 118, genres = listOf("Science Fiction")),
                     movie("m2", "Night Bus", year = 1998, minutes = 80, genres = listOf("Thriller")),
                     movie("m3", "Glass Orchard", year = 2008, minutes = 150, genres = listOf("Drama")),
-                ),
-                "shows" to listOf(
+                    movie("m4", "Laugh Riot", year = 1994, minutes = 95, genres = listOf("Comedy")),
+                ) + (1..6).map { index ->
+                    movie("90$index", "Nineties Pic $index", year = 1991 + index % 8, genres = listOf("Drama"))
+                } + (1..10).map { index ->
+                    movie("sf$index", "Star Tale $index", year = 2010, genres = listOf("Science Fiction"))
+                },
+                "shows" to comedyEpisodes + dramaEpisodes + listOf(
                     episode("e1", "Harbor & Co.", 1, 2),
                     episode("e2", "Harbor & Co.", 1, 1),
                 ),
@@ -349,13 +364,11 @@ class CoreLogicTest {
         val channels = RetroPlanner.build(input)
         assertEquals(101, channels.first().page)
         assertEquals(channels.map { it.page }.distinct().size, channels.size)
+        assertEquals("COMEDY", channels.first().name)
         assertTrue(channels.any { it.name == "FILMS" })
-        assertTrue(channels.any { it.name == "SCIENCE FICTION" })
-        assertTrue(channels.any { it.name == "1990S" })
-        assertTrue(channels.any { it.name == "NIGHT LIGHT" })
-        assertTrue(channels.any { it.name == "DOUBLE FEATURE" })
-        val marathon = channels.first { it.name == "HARBOR & CO." }
-        assertEquals(listOf("e2", "e1"), marathon.items.map { it.id })
+        assertTrue(channels.any { it.name == "SCI-FI" })
+        assertTrue(channels.any { it.name == "THE 1990S" })
+        assertTrue(channels.none { it.name == "HARBOR & CO." })
         assertEquals(channels.first().number, RetroPlanner.zap(channels, channels.last().number, 1)?.number)
         assertNull(RetroPlanner.byPage(channels, RetroPlanner.INDEX_PAGE))
         assertEquals(channels.first(), RetroPlanner.byPage(channels, 101))
@@ -370,13 +383,14 @@ class CoreLogicTest {
             includeEpics = false,
             includeSurprise = false,
         )))
-        assertTrue(quiet.isEmpty())
+        assertEquals("COMEDY", quiet.first().name)
         val many = (1..50).map { movie("m$it", "Title $it", minutes = 100) }
         val full = RetroPlanner.build(
             RetroInput(
                 libraries = listOf(Library("movies", "Films", CollectionKind.MOVIES)),
                 itemsByLibrary = mapOf("movies" to many),
                 options = RetroOptions(
+                    groupByLibrary = false,
                     groupByGenre = false,
                     groupByDecade = false,
                     seriesMarathons = false,
@@ -386,7 +400,7 @@ class CoreLogicTest {
                 ),
             ),
         )
-        assertEquals(50, full.first { it.name == "FILMS" }.items.size)
+        assertTrue(full.isEmpty())
         val spread = SurfCatalogue.fairEpisodes(
             listOf(
                 (1..100).map { episode("a$it", "Abbott", 1, it) },
@@ -418,7 +432,14 @@ class CoreLogicTest {
         )
         val festiveInput = input.copy(
             itemsByLibrary = mapOf(
-                "movies" to listOf(movie("xmas", "Elf", genres = listOf("Christmas"))),
+                "movies" to (1..8).map { index ->
+                    movie("xmas$index", "Festive Film $index", genres = listOf("Christmas", "Holiday"))
+                } + movie("cm", "Christmas Comedy", genres = listOf("Comedy")),
+                "shows" to (1..4).flatMap { show ->
+                    (1..3).map { index ->
+                        episode("fx$show-$index", "Festive Comedy $show", 1, index).copy(genres = listOf("Comedy"))
+                    }
+                },
             ),
             options = RetroOptions(
                 groupByLibrary = false,
@@ -431,9 +452,10 @@ class CoreLogicTest {
             ),
         )
         val festive = RetroPlanner.build(festiveInput)
-        assertEquals(listOf("CHRISTMAS"), festive.map { it.name })
+        assertEquals("COMEDY", festive.first().name)
+        assertTrue(festive.any { it.name == "XMAS MOVIES" })
         val outOfSeason = RetroPlanner.build(festiveInput.copy(seasons = emptySet()))
-        assertTrue(outOfSeason.none { it.name == "CHRISTMAS" })
+        assertTrue(outOfSeason.none { it.name == "XMAS MOVIES" || it.name == "XMAS TV" })
     }
 
     @Test
@@ -455,7 +477,22 @@ class CoreLogicTest {
     }
 
     @Test
-    fun surfPinsFriendsInbetweenersAndComedyShows() {
+    fun surfThemedLineupFriendsKidsAndDecades() {
+        val kidsCartoon = listOf("Toon Town", "Jelly Jam", "Rocket Pups").flatMap { show ->
+            (1..3).map { index ->
+                episode("kid-$show-$index", show, 1, index).copy(
+                    genres = listOf("Animation", "Kids"),
+                    officialRating = "TV-Y7",
+                )
+            }
+        }
+        val adultCartoon = episode("adult", "Midnight Toons", 1, 1).copy(
+            genres = listOf("Animation"),
+            officialRating = "TV-MA",
+        )
+        val nineties = (1..8).map { index ->
+            movie("90$index", "Nineties $index", year = 1994, genres = listOf("Drama"))
+        }
         val input = RetroInput(
             libraries = emptyList(),
             itemsByLibrary = mapOf(
@@ -464,14 +501,23 @@ class CoreLogicTest {
                     episode("f2", "Friends", 1, 1).copy(genres = listOf("Comedy")),
                     episode("i1", "The Inbetweeners", 2, 1).copy(genres = listOf("Comedy")),
                     episode("c1", "Parks and Recreation", 1, 1).copy(genres = listOf("Comedy")),
+                    episode("c1b", "Parks and Recreation", 1, 2).copy(genres = listOf("Comedy")),
+                    episode("c1c", "Parks and Recreation", 1, 3).copy(genres = listOf("Comedy")),
+                    episode("c2", "Arrested Development", 1, 2).copy(genres = listOf("Comedy")),
+                    episode("c2b", "Arrested Development", 1, 3).copy(genres = listOf("Comedy")),
+                    episode("c2c", "Arrested Development", 1, 4).copy(genres = listOf("Comedy")),
+                    episode("c3", "Frasier", 1, 3).copy(genres = listOf("Comedy")),
+                    episode("c3b", "Frasier", 1, 4).copy(genres = listOf("Comedy")),
+                    episode("c3c", "Frasier", 1, 5).copy(genres = listOf("Comedy")),
                     episode("d1", "The Wire", 1, 1).copy(genres = listOf("Drama")),
                     movie("m", "Comedy Movie", genres = listOf("Comedy")),
-                ),
+                ) + kidsCartoon + listOf(adultCartoon),
+                "movies" to nineties,
             ),
             options = RetroOptions(
                 groupByLibrary = false,
                 groupByGenre = true,
-                groupByDecade = false,
+                groupByDecade = true,
                 seriesMarathons = true,
                 includeShorts = false,
                 includeEpics = false,
@@ -480,17 +526,57 @@ class CoreLogicTest {
         )
         val channels = RetroPlanner.build(input)
         val names = channels.map { it.name }
+        assertEquals("COMEDY", names.first())
         assertEquals(1, names.count { it == "FRIENDS" })
-        assertTrue(names.contains("INBETWEENERS"))
-        assertEquals(1, names.count { it == "COMEDY" })
+        assertTrue(names.none { it == "INBETWEENERS" })
+        assertTrue(channels.none { it.kind == RetroChannelKind.SERIES && it.name != "FRIENDS" })
         assertEquals(listOf("f2", "f1"), channels.first { it.name == "FRIENDS" }.items.map { it.id })
         val comedy = channels.first { it.name == "COMEDY" }
-        assertTrue(comedy.items.none { it.type == MediaType.MOVIE })
-        assertTrue(comedy.items.any { it.id == "c1" })
-        assertTrue(comedy.items.none { it.id == "d1" || it.id == "m" })
+        assertTrue(comedy.items.any { it.id == "m" })
+        assertTrue(comedy.items.any { it.id == "c1" || it.id == "c1b" })
+        assertTrue(comedy.items.none { it.id == "d1" })
+        assertTrue(names.contains("THE 1990S"))
+        val cartoon = channels.firstOrNull { it.name == "CARTOON CARNIVAL" }
+        assertNotNull(cartoon)
+        assertTrue(cartoon.items.none { it.id == "adult" })
         assertTrue(SurfShows.friends("Friends (1994)"))
         assertFalse(SurfShows.friends("Friends with Benefits"))
-        assertTrue(SurfShows.inbetweeners("The Inbetweeners"))
+        assertTrue(SurfShows.adultRated(adultCartoon))
+        assertTrue(SurfShows.adultRated(adultCartoon.copy(officialRating = "18")))
+        val interleaved = SurfCatalogue.interleaveByShow(
+            listOf(
+                episode("a1", "Alpha", 1, 1),
+                episode("a2", "Alpha", 1, 2),
+                episode("b1", "Bravo", 1, 1),
+            ),
+        )
+        assertNotEquals("Alpha", interleaved[1].seriesName)
+    }
+
+    @Test
+    fun surfPlaybackBlocksUserSeekButNotOnDemand() {
+        assertFalse(SurfPlayback.allowsUserSeek(PlayKind.RETRO))
+        assertTrue(SurfPlayback.allowsUserSeek(PlayKind.ON_DEMAND))
+        assertTrue(SurfPlayback.allowsUserSeek(PlayKind.LIVE))
+    }
+
+    @Test
+    fun surfResetAcceptsThemedLineupOverLegacySavedChannels() {
+        fun marathon(name: String) = RetroChannel(1, 101, name, "", RetroChannelKind.SERIES, TeletextColor.MAGENTA, emptyList())
+        val legacy = listOf(
+            marathon("FRIENDS"),
+            marathon("INBETWEENERS"),
+            marathon("ALPHA SHOW"),
+            marathon("ALPHA TOO"),
+        )
+        assertTrue(SurfCatalogue.legacySavedLineup(legacy))
+        val themed = listOf(
+            RetroChannel(1, 101, "COMEDY", "", RetroChannelKind.GENRE, TeletextColor.YELLOW, listOf(movie("a"))),
+            RetroChannel(2, 102, "FRIENDS", "", RetroChannelKind.SERIES, TeletextColor.MAGENTA, listOf(movie("b"))),
+        )
+        assertTrue(SurfCatalogue.acceptAfterReset(legacy, themed))
+        assertTrue(SurfCatalogue.acceptAfterReset(emptyList(), themed))
+        assertTrue(SurfCatalogue.acceptAfterReset(legacy, emptyList()).not())
     }
 
     @Test
