@@ -1,5 +1,6 @@
 package tv.netsky.core
 
+import tv.netsky.core.catalog.EndSeasonWarning
 import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.net.SignInText
@@ -974,6 +975,83 @@ class CoreLogicTest {
             PlexUrls.stream("http://plex:32400", episode.mediaSourceId!!, "tok"),
         )
         assertTrue(PlexHeaders.signInBody("ada", "secret words").contains("user[login]=ada"))
+    }
+
+    @Test
+    fun endSeasonWarningPenultimate() {
+        val episodes = listOf(
+            episode("e1", "Show", 1, 1),
+            episode("e2", "Show", 1, 2),
+            episode("e3", "Show", 1, 3),
+        )
+        val level = EndSeasonWarning.level(episodes[1], emptyList(), episodes, "Continuing", 0L)
+        assertEquals(EndSeasonWarning.Level.PENULTIMATE, level)
+    }
+
+    @Test
+    fun endSeasonWarningLastEpisodeOfSeasonNotFinalSeason() {
+        val episodes = listOf(
+            episode("s1e1", "Show", 1, 1),
+            episode("s1e2", "Show", 1, 2),
+            episode("s2e1", "Show", 2, 1),
+            episode("s2e2", "Show", 2, 2),
+        )
+        val level = EndSeasonWarning.level(episodes[1], emptyList(), episodes, "Continuing", 5_000L)
+        assertEquals(EndSeasonWarning.Level.SEASON_FINALE, level)
+    }
+
+    @Test
+    fun endSeasonWarningSeriesFinaleWhenEnded() {
+        val episodes = listOf(
+            episode("s1e1", "Show", 1, 1),
+            episode("s2e1", "Show", 2, 1),
+            episode("s2e2", "Show", 2, 2),
+        )
+        val level = EndSeasonWarning.level(episodes.last(), emptyList(), episodes, "Ended", 0L)
+        assertEquals(EndSeasonWarning.Level.SERIES_FINALE, level)
+    }
+
+    @Test
+    fun endSeasonWarningContinuingShowNeverSeriesFinale() {
+        val episodes = listOf(
+            episode("s1e1", "Show", 1, 1),
+            episode("s2e1", "Show", 2, 1),
+        )
+        val last = EndSeasonWarning.level(episodes.last(), emptyList(), episodes, "Continuing", 0L)
+        assertEquals(EndSeasonWarning.Level.SEASON_FINALE, last)
+    }
+
+    @Test
+    fun endSeasonWarningSingleEpisodeSeason() {
+        val episodes = listOf(episode("only", "Mini", 1, 1))
+        val level = EndSeasonWarning.level(episodes[0], emptyList(), episodes, "Ended", 0L)
+        assertNotEquals(EndSeasonWarning.Level.PENULTIMATE, level)
+        assertEquals(EndSeasonWarning.Level.SERIES_FINALE, level)
+    }
+
+    @Test
+    fun endSeasonWarningIgnoresSpecials() {
+        val episodes = listOf(
+            episode("sp", "Show", 0, 1),
+            episode("s1e1", "Show", 1, 1),
+            episode("s1e2", "Show", 1, 2),
+        )
+        assertNull(EndSeasonWarning.level(episodes[0], emptyList(), episodes, "Ended", 0L))
+        assertEquals(
+            EndSeasonWarning.Level.SEASON_FINALE,
+            EndSeasonWarning.level(episodes[2], emptyList(), episodes, "Continuing", 0L),
+        )
+    }
+
+    @Test
+    fun endSeasonWarningSkippedAfterStartWindow() {
+        val episodes = listOf(episode("e1", "Show", 1, 1), episode("e2", "Show", 1, 2))
+        assertNull(EndSeasonWarning.level(episodes.last(), emptyList(), episodes, "Ended", 15_000L))
+    }
+
+    @Test
+    fun endSeasonWarningMovieAndNonEpisode() {
+        assertNull(EndSeasonWarning.level(movie("m1"), emptyList(), emptyList(), "Ended", 0L))
     }
 
     private fun movie(

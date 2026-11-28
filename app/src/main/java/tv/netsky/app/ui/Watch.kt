@@ -38,6 +38,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -52,6 +57,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -123,6 +129,7 @@ import kotlinx.coroutines.withContext
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.ZapStop
 import tv.netsky.core.catalog.Bonfire
+import tv.netsky.core.catalog.EndSeasonWarning
 import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
@@ -2338,6 +2345,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var audioDecoder by remember(spec.url) { mutableStateOf<String?>(null) }
     val pauseFocus = remember { FocusRequester() }
     var whoosh by remember { mutableStateOf<String?>(null) }
+    var showEndSeasonWarning by remember(spec.url) { mutableStateOf(spec.endSeasonWarning != null) }
+    LaunchedEffect(spec.url, spec.endSeasonWarning) {
+        val level = spec.endSeasonWarning ?: return@LaunchedEffect
+        showEndSeasonWarning = true
+        kotlinx.coroutines.delay(EndSeasonWarning.DISPLAY_MS)
+        showEndSeasonWarning = false
+    }
     var nextHold by remember(spec.url) { mutableStateOf(false) }
     var ended by remember(spec.url) { mutableStateOf(false) }
     var segments by remember(spec.itemId) { mutableStateOf<List<tv.netsky.core.jellyfin.SegmentMark>>(emptyList()) }
@@ -2956,6 +2970,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.45f)).padding(24.dp),
             )
         }
+        if (showEndSeasonWarning && spec.endSeasonWarning != null) {
+            EndSeasonWarningOverlay(
+                level = spec.endSeasonWarning,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
         playbackError?.let { message ->
             Column(
                 Modifier.align(Alignment.Center).padding(32.dp).background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp)).padding(24.dp),
@@ -2964,6 +2984,91 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Text("Could not play this", color = Coral, fontSize = 28.sp, fontWeight = FontWeight.Black)
                 Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
                 ActionButton("Back", primary = true) { navigator.back() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Modifier = Modifier) {
+    val message = EndSeasonWarning.message(level)
+    val pulse = rememberInfiniteTransition(label = "endSeasonPulse").animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(700), repeatMode = RepeatMode.Reverse),
+        label = "endSeasonAlpha",
+    )
+    val widthFrac = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 0.62f
+        EndSeasonWarning.Level.SEASON_FINALE -> 0.78f
+        EndSeasonWarning.Level.SERIES_FINALE -> 0.94f
+    }
+    val borderWidth = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 2.dp
+        EndSeasonWarning.Level.SEASON_FINALE -> 4.dp
+        EndSeasonWarning.Level.SERIES_FINALE -> 6.dp
+    }
+    val corner = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 14.dp
+        EndSeasonWarning.Level.SEASON_FINALE -> 16.dp
+        EndSeasonWarning.Level.SERIES_FINALE -> 20.dp
+    }
+    val padH = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 28.dp
+        EndSeasonWarning.Level.SEASON_FINALE -> 32.dp
+        EndSeasonWarning.Level.SERIES_FINALE -> 40.dp
+    }
+    val padV = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 20.dp
+        EndSeasonWarning.Level.SEASON_FINALE -> 24.dp
+        EndSeasonWarning.Level.SERIES_FINALE -> 36.dp
+    }
+    val titleSize = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 22.sp
+        EndSeasonWarning.Level.SEASON_FINALE -> 28.sp
+        EndSeasonWarning.Level.SERIES_FINALE -> 34.sp
+    }
+    val iconSize = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 36.dp
+        EndSeasonWarning.Level.SEASON_FINALE -> 48.dp
+        EndSeasonWarning.Level.SERIES_FINALE -> 64.dp
+    }
+    val borderColor = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> Gold.copy(alpha = 0.85f)
+        EndSeasonWarning.Level.SEASON_FINALE -> Ember.copy(alpha = pulse.value)
+        EndSeasonWarning.Level.SERIES_FINALE -> Coral.copy(alpha = pulse.value)
+    }
+    val bgColor = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> Color(0xE6121212)
+        EndSeasonWarning.Level.SEASON_FINALE -> Color(0xEE2A0F0A)
+        EndSeasonWarning.Level.SERIES_FINALE -> Color(0xF0100505)
+    }
+    val textColor = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> Mist
+        EndSeasonWarning.Level.SEASON_FINALE -> Color(0xFFFFE4C4)
+        EndSeasonWarning.Level.SERIES_FINALE -> Color.White
+    }
+    Column(
+        modifier
+            .fillMaxWidth(widthFrac)
+            .background(bgColor, RoundedCornerShape(corner))
+            .border(borderWidth, borderColor, RoundedCornerShape(corner))
+            .padding(horizontal = padH, vertical = padV),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (level != EndSeasonWarning.Level.PENULTIMATE) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = borderColor, modifier = Modifier.size(iconSize))
+            }
+            Text(
+                message,
+                color = textColor,
+                fontSize = titleSize,
+                fontWeight = FontWeight.Black,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (level != EndSeasonWarning.Level.PENULTIMATE) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = borderColor, modifier = Modifier.size(iconSize))
             }
         }
     }

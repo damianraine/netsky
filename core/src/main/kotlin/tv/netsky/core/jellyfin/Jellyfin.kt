@@ -106,6 +106,7 @@ data class JellyfinItemDto(
     @SerialName("CollectionType") val collectionType: String? = null,
     @SerialName("MediaSources") val mediaSources: List<JellyfinMediaSourceDto> = emptyList(),
     @SerialName("PremiereDate") val premiereDate: String? = null,
+    @SerialName("Status") val status: String? = null,
     @SerialName("People") val people: List<JellyfinPersonDto> = emptyList(),
 )
 
@@ -381,6 +382,7 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         favorite = userData?.isFavorite == true,
         lastPlayedYear = userData?.lastPlayedDate?.take(4)?.toIntOrNull(),
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
+        seriesStatus = status?.trim()?.ifBlank { null }?.takeIf { mediaType == MediaType.SERIES },
         people = castOf(people),
         resolution = facts.resolution,
         videoCodec = facts.video,
@@ -572,11 +574,11 @@ object JellyfinUrls {
     fun authenticate(baseUrl: String): String = "${baseUrl.trimEnd('/')}/Users/AuthenticateByName"
 
     private fun fields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber,Status",
     )
 
     private fun detailFields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status",
     )
 }
 
