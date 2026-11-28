@@ -554,6 +554,37 @@ class CoreLogicTest {
     }
 
     @Test
+    fun surfChristmasStationsFollowHomeSeasonThroughNovember() {
+        val festive = (1..8).map { index ->
+            movie("x$index", "Festive $index", genres = listOf("Christmas", "Holiday"))
+        }
+        val comedy = (1..4).flatMap { show ->
+            (1..3).map { ep ->
+                episode("c$show-$ep", "Laughs $show", 1, ep).copy(genres = listOf("Comedy"))
+            }
+        }
+        val input = RetroInput(
+            libraries = emptyList(),
+            itemsByLibrary = mapOf("movies" to festive, "shows" to comedy),
+            options = RetroOptions(
+                groupByLibrary = false,
+                groupByGenre = false,
+                groupByDecade = false,
+                seriesMarathons = false,
+                includeShorts = false,
+                includeEpics = false,
+                includeSurprise = false,
+            ),
+            seasons = HouseCalendar.surfStations(11, 28),
+        )
+        val channels = RetroPlanner.build(input)
+        val names = channels.map { it.name }
+        assertEquals("COMEDY", names.first())
+        assertTrue(names.indexOf("XMAS MOVIES") > names.indexOf("COMEDY"))
+        assertTrue(names.contains("XMAS MOVIES"))
+    }
+
+    @Test
     fun surfPlaybackBlocksUserSeekButNotOnDemand() {
         assertFalse(SurfPlayback.allowsUserSeek(PlayKind.RETRO))
         assertTrue(SurfPlayback.allowsUserSeek(PlayKind.ON_DEMAND))
@@ -776,10 +807,16 @@ class CoreLogicTest {
         assertEquals(md5, HttpDigest.md5Challenge(listOf(sha, md5)))
         assertTrue(HttpDigest.authorization("damo", "damo", "GET", "/api/serverinfo", md5)!!.startsWith("Digest "))
 
-        assertFalse(HouseCalendar.surfStations(11, 17).contains("Christmas"))
+        assertFalse(HouseCalendar.surfStations(11, 5).contains("Christmas"))
+        assertTrue(HouseCalendar.surfStations(11, 17).contains("Christmas"))
+        assertTrue(HouseCalendar.surfStations(11, 28).contains("Christmas"))
         assertTrue(HouseCalendar.surfStations(12, 24).contains("Christmas"))
         assertTrue(HouseCalendar.surfStations(1, 6).contains("Christmas"))
         assertFalse(HouseCalendar.surfStations(1, 7).contains("Christmas"))
+        assertEquals(
+            HouseCalendar.showChristmas(11, 28),
+            HouseCalendar.surfStations(11, 28).contains("Christmas"),
+        )
         assertTrue(Christmas.inSeason(12, 25))
         assertTrue(Christmas.inSeason(11, 6))
         assertTrue(Christmas.inSeason(1, 6))
