@@ -372,7 +372,7 @@ private fun DemandScreen(
     }
 }
 
-private val SEASONAL_ROWS = setOf("christmas", "halloween", "bonfire")
+private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies", "halloween", "bonfire")
 
 @Composable
 private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
@@ -649,14 +649,19 @@ private fun PosterRow(
     onOpen: (MediaItem) -> Unit,
 ) {
     val tone = when (title) {
-        "Christmas" -> Gold
+        "Christmas", "Christmas TV", "Christmas Movies" -> Gold
         "Halloween" -> Ember
         "Bonfire Night" -> Ember
         else -> Color.White
     }
     Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
         Text(
-            if (title == "Christmas") "Christmas" else title,
+            when (title) {
+                "Christmas" -> "Christmas"
+                "Christmas TV" -> "Christmas TV"
+                "Christmas Movies" -> "Christmas Movies"
+                else -> title
+            },
             color = tone,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -1401,27 +1406,44 @@ fun CollectionScreen(container: AppContainer, navigator: Navigator, name: String
     var error by remember { mutableStateOf<String?>(null) }
     var ready by remember(name) { mutableStateOf(false) }
     val settings by container.settings.settings.collectAsStateWithLifecycle()
-    LaunchedEffect(name, vault.preview) {
+    val christmasHub = name.equals("Christmas", ignoreCase = true)
+    var christmasMenu by remember { mutableStateOf("TV") }
+    val collectionName = if (christmasHub) {
+        if (christmasMenu == "Movies") "Christmas Movies" else "Christmas TV"
+    } else {
+        name
+    }
+    LaunchedEffect(collectionName, vault.preview) {
         ready = false
         runCatching {
-            if (vault.preview) previewCollection(name, settings) else container.backend.collection(name)
+            if (vault.preview) previewCollection(collectionName, settings) else container.backend.collection(collectionName)
         }.onSuccess {
             items = it
             container.cache.remember(items)
             ready = true
         }.onFailure { error = explain(it) }
     }
-    val heading = collectionHeading(name)
+    val heading = collectionHeading(collectionName)
+    val rowTitle = if (christmasHub) collectionHeading(collectionName) else heading
     Column(Modifier.fillMaxSize().background(Ink).padding(28.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ActionButton("Back") { navigator.back() }
             Spacer(Modifier.width(16.dp))
             Text(
-                heading,
-                color = if (name.equals("Christmas", ignoreCase = true)) Gold else Mist,
+                if (christmasHub) "Christmas" else heading,
+                color = if (christmasHub || name.equals("Christmas", ignoreCase = true)) Gold else Mist,
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Black,
             )
+        }
+        if (christmasHub) {
+            Row(
+                Modifier.padding(top = 10.dp, bottom = 4.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NavChip("TV", selected = christmasMenu == "TV") { christmasMenu = "TV" }
+                NavChip("Movies", selected = christmasMenu == "Movies") { christmasMenu = "Movies" }
+            }
         }
         Text(
             "Everything filed here, including titles you already watched this year.",
@@ -1431,17 +1453,25 @@ fun CollectionScreen(container: AppContainer, navigator: Navigator, name: String
             modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
         )
         if (!ready && error == null) {
-            StatusLine("fetching $heading")
+            StatusLine("fetching $rowTitle")
         } else if (items.isEmpty()) {
-            StatusLine(error ?: "nothing filed under $heading")
+            StatusLine(error ?: "nothing filed under $rowTitle")
         } else {
-            PosterRow(heading, items, container, vault.preview) { navigator.push(Route.Detail(it.id)) }
+            PosterRow(
+                rowTitle,
+                items,
+                container,
+                vault.preview,
+                seriesFace = collectionName.equals("Christmas TV", ignoreCase = true),
+            ) { navigator.push(Route.Detail(it.id)) }
         }
     }
 }
 
 private fun collectionHeading(name: String): String = when {
-    name.equals("Christmas", ignoreCase = true) -> "Christmas shows and films"
+    name.equals("Christmas TV", ignoreCase = true) -> "Christmas TV"
+    name.equals("Christmas Movies", ignoreCase = true) -> "Christmas Movies"
+    name.equals("Christmas", ignoreCase = true) -> "Christmas"
     name.equals("Halloween", ignoreCase = true) -> "Halloween"
     name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) -> "Bonfire Night"
     name.equals("Movies", ignoreCase = true) -> "Films"
@@ -1452,8 +1482,12 @@ private fun collectionHeading(name: String): String = when {
 
 private fun previewCollection(name: String, settings: tv.netsky.core.model.NetSkySettings): List<MediaItem> {
     val all = ShowcaseCatalog.home(settings.onDemand).rows.flatMap { it.items }.distinctBy { it.id }
+    val festive = ShowcaseCatalog.christmasPool()
+    val dressed = (all + festive).distinctBy { it.id }
     return when {
-        name.equals("Christmas", ignoreCase = true) -> all.filter { Christmas.matches(it) }
+        name.equals("Christmas TV", ignoreCase = true) -> Christmas.orderedTv(dressed)
+        name.equals("Christmas Movies", ignoreCase = true) -> Christmas.orderedMovies(dressed)
+        name.equals("Christmas", ignoreCase = true) -> Christmas.orderedTv(dressed) + Christmas.orderedMovies(dressed)
         name.equals("Halloween", ignoreCase = true) -> all.filter { Halloween.matches(it) }
         name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) -> all.filter { Bonfire.matches(it) }
         name.equals("Movies", ignoreCase = true) -> all.filter { it.type == MediaType.MOVIE }

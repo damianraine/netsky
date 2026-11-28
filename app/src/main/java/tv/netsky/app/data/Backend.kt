@@ -533,7 +533,7 @@ class Backend(
         }
         val dressed = pool + seasonal
         val lead = mutableListOf<HomeRow>()
-        if (HouseCalendar.showChristmas(month, day)) Christmas.row(dressed, year)?.let { lead += it }
+        if (HouseCalendar.showChristmas(month, day)) lead += Christmas.rows(dressed, year)
         if (HouseCalendar.showHalloween(month, day)) {
             SeasonalShelves.row("halloween", "Halloween", dressed, year, Halloween::matches)?.let { lead += it }
         }
@@ -563,6 +563,8 @@ class Backend(
         val headers = jellyfinHeaders(stored.accessToken)
         val fetched = when {
             name.equals("Christmas", ignoreCase = true) -> festive(stored, headers)
+            name.equals("Christmas TV", ignoreCase = true) -> Christmas.orderedTv(festive(stored, headers))
+            name.equals("Christmas Movies", ignoreCase = true) -> Christmas.orderedMovies(festive(stored, headers))
             name.equals("Halloween", ignoreCase = true) ->
                 themed(stored, headers, listOf("Halloween"), "Halloween", Halloween::matches)
             name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) ->
@@ -801,7 +803,18 @@ class Backend(
                 JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
             }.getOrDefault(emptyList())
         }
-        return found.filter { Christmas.matches(it) }.distinctBy { it.id }
+        Christmas.extraMovieSearches.forEach { query ->
+            found += runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
+            }.getOrDefault(emptyList())
+        }
+        Christmas.extraTvSearches.forEach { query ->
+            found += runCatching {
+                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
+            }.getOrDefault(emptyList())
+        }
+        return found.filter { Christmas.matches(it) || Christmas.isMovieCandidate(it) || Christmas.isTvSpecial(it) }
+            .distinctBy { it.id }
     }
 
     private fun themed(
@@ -1717,7 +1730,17 @@ fun explain(error: Throwable): String = when (error) {
     else -> "Something went sideways."
 }
 
-fun previewHome(settings: NetSkySettings): OnDemandHome = ShowcaseCatalog.home(settings.onDemand)
+fun previewHome(settings: NetSkySettings): OnDemandHome {
+    val base = ShowcaseCatalog.home(settings.onDemand)
+    val clock = java.util.Calendar.getInstance()
+    val month = clock.get(java.util.Calendar.MONTH) + 1
+    val day = clock.get(java.util.Calendar.DAY_OF_MONTH)
+    if (!HouseCalendar.showChristmas(month, day)) return base
+    val year = clock.get(java.util.Calendar.YEAR)
+    val pool = base.rows.flatMap { it.items } + ShowcaseCatalog.christmasPool()
+    val lead = Christmas.rows(pool.distinctBy { it.id }, year)
+    return base.copy(rows = OnDemandCatalog.arrange(lead + base.rows, settings.onDemand.homeOrder))
+}
 
 fun previewGuide(settings: NetSkySettings): GuideSnapshot = ShowcaseCatalog.guide(System.currentTimeMillis() / 1000, settings)
 
