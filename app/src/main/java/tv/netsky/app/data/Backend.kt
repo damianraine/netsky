@@ -977,14 +977,11 @@ class Backend(
                 if (extra.isEmpty()) episode else episode.copy(genres = episode.genres + extra)
             }
         }
-        listOf("Friends", "Inbetweeners").forEach { query ->
-            val hits = runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.seriesSearch(stored.baseUrl, stored.userId, query), headers)).items
-            }.getOrDefault(emptyList())
-            hits.filter { it.type == MediaType.SERIES }.forEach { series ->
-                val wanted = if (query == "Friends") SurfShows.friends(series.title) else SurfShows.inbetweeners(series.title)
-                if (wanted) found += episodesOf(series)
-            }
+        val hits = runCatching {
+            JellyfinParsing.parseItems(get(JellyfinUrls.seriesSearch(stored.baseUrl, stored.userId, "Friends"), headers)).items
+        }.getOrDefault(emptyList())
+        hits.filter { it.type == MediaType.SERIES }.forEach { series ->
+            if (SurfShows.friends(series.title)) found += episodesOf(series)
         }
         val comedy = runCatching {
             JellyfinParsing.parseItems(
