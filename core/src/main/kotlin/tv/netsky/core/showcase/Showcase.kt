@@ -1,6 +1,7 @@
 package tv.netsky.core.showcase
 
 import tv.netsky.core.NetSkyInfo
+import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
@@ -150,7 +151,101 @@ object ShowcaseCatalog {
         }
     }
 
-    fun item(id: String): MediaItem? = (movies() + series() + episodes()).firstOrNull { it.id == id }
+    fun item(id: String): MediaItem? = (movies() + series() + episodes() + christmasPool()).firstOrNull { it.id == id }
+
+    /** Fiction catalogue for preview Christmas rows, not real programmes. */
+    fun christmasPool(): List<MediaItem> = listOf(
+        MediaItem(
+            id = "showcase-home-alone",
+            title = "Home Alone",
+            type = MediaType.MOVIE,
+            overview = "Preview only.",
+            year = 1990,
+            runtimeMs = 103 * 60_000L,
+            genres = listOf("Comedy"),
+            artworkSeed = "home-alone".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-elf",
+            title = "Elf",
+            type = MediaType.MOVIE,
+            overview = "Preview only.",
+            year = 2003,
+            runtimeMs = 97 * 60_000L,
+            genres = listOf("Holiday", "Christmas"),
+            artworkSeed = "elf".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-royle-xmas",
+            title = "Christmas with the Royles",
+            type = MediaType.EPISODE,
+            overview = "Preview only.",
+            year = 1999,
+            runtimeMs = 48 * 60_000L,
+            genres = listOf("Comedy"),
+            seriesName = "The Royle Family",
+            seriesId = "showcase-series-royle",
+            seasonNumber = 0,
+            episodeNumber = 1,
+            artworkSeed = "royle".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-fools-jolly",
+            title = "The Jolly Boys' Outing",
+            type = MediaType.EPISODE,
+            overview = "Preview only.",
+            year = 1989,
+            runtimeMs = 75 * 60_000L,
+            genres = listOf("Comedy"),
+            seriesName = "Only Fools and Horses",
+            seriesId = "showcase-series-fools",
+            seasonNumber = 0,
+            episodeNumber = 1,
+            artworkSeed = "fools".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-inbetweeners-xmas",
+            title = "Xmas Party",
+            type = MediaType.EPISODE,
+            overview = "Preview only.",
+            year = 2010,
+            runtimeMs = 24 * 60_000L,
+            genres = listOf("Comedy"),
+            seriesName = "The Inbetweeners",
+            seriesId = "showcase-series-inbetweeners",
+            seasonNumber = 3,
+            episodeNumber = 1,
+            artworkSeed = "inbetweeners-xmas".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-dibley",
+            title = "The Vicar of Dibley Christmas",
+            type = MediaType.EPISODE,
+            overview = "Preview only.",
+            year = 1996,
+            runtimeMs = 30 * 60_000L,
+            genres = listOf("Comedy"),
+            seriesName = "The Vicar of Dibley",
+            seriesId = "showcase-series-dibley",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            artworkSeed = "dibley".hashCode(),
+        ),
+        MediaItem(
+            id = "showcase-harbor-xmas",
+            title = "Winter Mooring",
+            type = MediaType.EPISODE,
+            overview = "A regular episode that should not appear on the Christmas TV row.",
+            year = 2022,
+            runtimeMs = 46 * 60_000L,
+            genres = listOf("Drama"),
+            seriesName = "Harbor & Co.",
+            seriesId = "showcase-series-harbor-co",
+            seasonNumber = 1,
+            episodeNumber = 4,
+            artworkSeed = "harbor-winter".hashCode(),
+        ),
+    ).filter { Christmas.isMovieCandidate(it) || Christmas.isTvSpecial(it) || Christmas.matches(it) }
 
     fun retro(settings: RetroSettings = RetroSettings(), month: Int = 12, day: Int = 20): List<RetroChannel> = RetroPlanner.build(
         RetroInput(

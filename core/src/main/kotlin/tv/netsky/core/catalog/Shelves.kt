@@ -103,6 +103,52 @@ object Christmas {
         "noel",
         "noël",
         "claus",
+        "festive",
+        "winter specials",
+    )
+
+    /** Jellyfin searches to make sure Home Alone is on the movies row even without a Christmas tag. */
+    val extraMovieSearches = listOf("Home Alone", "Home Alone 2")
+
+    /** Jellyfin searches to pull in British Christmas specials the genre shelf might miss. */
+    val extraTvSearches = listOf(
+        "The Royle Family",
+        "Only Fools and Horses",
+        "The Inbetweeners",
+        "Friday Night Dinner",
+        "Gavin and Stacey",
+        "Gavin & Stacey",
+        "The Vicar of Dibley",
+        "Doctor Who Christmas",
+        "Mrs Brown's Boys",
+        "Ghosts",
+        "Not Going Out",
+        "Outnumbered",
+        "The Snowman",
+    )
+
+    private data class TvPick(
+        val seriesNeedles: List<String>,
+        val episodeNeedles: List<String> = emptyList(),
+        val allowSeries: Boolean = false,
+    )
+
+    private val tvPriority = listOf(
+        TvPick(listOf("royle family"), listOf("christmas", "bun fight", "new year")),
+        TvPick(
+            listOf("only fools", "fools and horses"),
+            listOf("time on our hands", "heroes and villains", "jolly boys", "christmas"),
+        ),
+        TvPick(listOf("inbetweeners"), listOf("xmas party", "christmas")),
+        TvPick(listOf("friday night dinner"), listOf("christmas", "xmas", "zombie")),
+        TvPick(listOf("gavin"), listOf("christmas", "special", "finale"), allowSeries = true),
+        TvPick(listOf("vicar of dibley", "dibley"), listOf("christmas", "winter", "dibley")),
+        TvPick(listOf("doctor who"), listOf("christmas", "xmas", "last christmas")),
+        TvPick(listOf("mrs brown"), listOf("christmas", "mammy")),
+        TvPick(listOf("ghosts"), listOf("christmas", "heist")),
+        TvPick(listOf("not going out"), listOf("christmas", "xmas")),
+        TvPick(listOf("outnumbered"), listOf("christmas", "xmas")),
+        TvPick(listOf("snowman"), listOf("snowman")),
     )
 
     fun inSeason(month: Int, day: Int): Boolean = HouseCalendar.showChristmas(month, day)
@@ -119,14 +165,104 @@ object Christmas {
         return titleNeedles.any { blob.contains(it) }
     }
 
-    fun row(items: List<MediaItem>, year: Int? = null): HomeRow? {
-        val festive = items
-            .filter { matches(it) && (year == null || it.lastPlayedYear != year) }
-            .distinctBy { item ->
-                if (item.type == MediaType.EPISODE) item.seriesId?.takeIf { it.isNotBlank() } ?: item.id else item.id
+    fun isMovieCandidate(item: MediaItem): Boolean {
+        if (item.type != MediaType.MOVIE) return false
+        if (matches(item)) return true
+        val title = item.title.lowercase()
+        return extraMovieSearches.any { needle -> title.contains(needle.lowercase()) }
+    }
+
+    fun isTvSpecial(item: MediaItem): Boolean {
+        if (item.type == MediaType.MOVIE) {
+            return item.title.lowercase().contains("snowman")
+        }
+        if (item.type != MediaType.EPISODE && item.type != MediaType.SERIES) return false
+        if (tvPriority.any { it.accepts(item) }) return true
+        if (item.type == MediaType.SERIES) {
+            val title = item.title.lowercase()
+            return (title.contains("christmas") || title.contains("special") || title.contains("finale")) && matches(item)
+        }
+        if (item.type == MediaType.EPISODE) {
+            val blob = "${item.title} ${item.seriesName.orEmpty()}".lowercase()
+            return matches(item) && titleNeedles.any { blob.contains(it) }
+        }
+        return false
+    }
+
+    fun orderedMovies(items: List<MediaItem>): List<MediaItem> =
+        items.filter(::isMovieCandidate).distinctBy { it.id }.sortedWith(movieOrder)
+
+    fun orderedTv(items: List<MediaItem>): List<MediaItem> {
+        val pool = items.filter(::isTvSpecial)
+        val used = mutableSetOf<String>()
+        val picked = mutableListOf<MediaItem>()
+        for (pick in tvPriority) {
+            val match = pool.firstOrNull { pick.accepts(it) && it.id !in used }
+            if (match != null) {
+                picked += match
+                used += match.id
             }
+        }
+        val extras = pool.filter { it.id !in used }.sortedWith(tvOrder)
+        return picked + extras
+    }
+
+    fun rows(items: List<MediaItem>, year: Int? = null): List<HomeRow> {
+        val tv = shelfRow(
+            id = "christmas-tv",
+            title = "Christmas TV",
+            ordered = orderedTv(items),
+            year = year,
+        )
+        val movies = shelfRow(
+            id = "christmas-movies",
+            title = "Christmas Movies",
+            ordered = orderedMovies(items),
+            year = year,
+        )
+        return listOfNotNull(tv, movies)
+    }
+
+    fun row(items: List<MediaItem>, year: Int? = null): HomeRow? {
+        val merged = orderedTv(items) + orderedMovies(items)
+        val festive = merged
+            .filter { year == null || it.lastPlayedYear != year }
+            .distinctBy { it.id }
         if (festive.isEmpty()) return null
         return HomeRow(id = "christmas", title = "Christmas", items = festive)
+    }
+
+    private fun shelfRow(id: String, title: String, ordered: List<MediaItem>, year: Int?): HomeRow? {
+        val visible = ordered
+            .filter { year == null || it.lastPlayedYear != year }
+            .distinctBy { it.id }
+        if (visible.isEmpty()) return null
+        return HomeRow(id = id, title = title, items = visible)
+    }
+
+    private val movieOrder = compareBy<MediaItem>(
+        { item -> if (item.title.lowercase().contains("home alone")) 0 else 1 },
+        { it.title.lowercase() },
+    )
+
+    private val tvOrder = compareBy<MediaItem>(
+        { it.seriesName?.lowercase() ?: it.title.lowercase() },
+        { it.seasonNumber ?: 0 },
+        { it.episodeNumber ?: 0 },
+        { it.title.lowercase() },
+    )
+
+    private fun TvPick.accepts(item: MediaItem): Boolean {
+        val series = item.seriesName.orEmpty().lowercase()
+        val title = item.title.lowercase()
+        if (!seriesNeedles.any { needle -> series.contains(needle) || title.contains(needle) }) return false
+        if (item.type == MediaType.SERIES) {
+            if (!allowSeries) return false
+            return episodeNeedles.isEmpty() || episodeNeedles.any { title.contains(it) }
+        }
+        if (item.type != MediaType.EPISODE && item.type != MediaType.MOVIE) return false
+        if (episodeNeedles.isEmpty()) return matches(item)
+        return episodeNeedles.any { title.contains(it) } || matches(item)
     }
 }
 
