@@ -34,13 +34,35 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Resolve app version
+        id: appver
+        run: |
+          set -euo pipefail
+          COMMIT_COUNT="$(git rev-list --count HEAD)"
+          RUN_NUMBER="${{ github.run_number }}"
+          VERSION_CODE=$(( COMMIT_COUNT > RUN_NUMBER ? COMMIT_COUNT : RUN_NUMBER ))
+          MIN_CODE=29
+          if [ "$VERSION_CODE" -lt "$MIN_CODE" ]; then VERSION_CODE="$MIN_CODE"; fi
+          VERSION_NAME="1.7.$(( VERSION_CODE - 9 ))"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "NetSky versionCode=${VERSION_CODE} versionName=${VERSION_NAME}"
+
       - name: Test and assemble the sideload APK
-        run: ./gradlew :core:test :app:assembleRelease exportApk --stacktrace
+        env:
+          NETSKY_VERSION_CODE: ${{ steps.appver.outputs.code }}
+          NETSKY_VERSION_NAME: ${{ steps.appver.outputs.name }}
+        run: |
+          set -euo pipefail
+          ./gradlew :core:test :app:assembleRelease exportApk --stacktrace \
+            -PnetskyVersionCode="${NETSKY_VERSION_CODE}" \
+            -PnetskyVersionName="${NETSKY_VERSION_NAME}"
+          printf 'versionCode=%s\nversionName=%s\n' "${NETSKY_VERSION_CODE}" "${NETSKY_VERSION_NAME}" > dist/version-meta.properties
 
       - uses: actions/upload-artifact@v4
         with:
           name: netsky-apk
-          path: dist/netsky.apk
+          path: dist/
           if-no-files-found: error
 
   release:
@@ -75,8 +97,10 @@ jobs:
             TITLE="NetSky continuous"
             FLAGS=(--prerelease --latest=false)
           fi
-          VERSION_NAME=$(sed -n 's/^appVersion = "\(.*\)"/\1/p' gradle/libs.versions.toml)
-          VERSION_CODE=$(sed -n 's/^appVersionCode = "\(.*\)"/\1/p' gradle/libs.versions.toml)
+          VERSION_CODE="$(sed -n 's/^versionCode=//p' dist/version-meta.properties)"
+          VERSION_NAME="$(sed -n 's/^versionName=//p' dist/version-meta.properties)"
+          test -n "${VERSION_CODE}"
+          test -n "${VERSION_NAME}"
           NOTES="versionName: ${VERSION_NAME}
           versionCode: ${VERSION_CODE}
 
