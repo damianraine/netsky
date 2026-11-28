@@ -67,7 +67,7 @@ class AppContainer(context: android.content.Context) {
     val playback = PlaybackPad()
     val playStatus = PlayStatus()
     val playerKeys = PlayerKeys()
-    val backend = Backend(context, session, settings, auth, http)
+    val backend = Backend(context, session, settings, auth, http, series)
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(http)) }
         .crossfade(true)

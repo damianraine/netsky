@@ -61,6 +61,8 @@ data class MediaItem(
     val lastPlayedYear: Int? = null,
     /** PremiereDate, yyyy-MM-dd, when the server sent one. */
     val premiere: String? = null,
+    /** Jellyfin Status on a series — Continuing, Ended, and so on. */
+    val seriesStatus: String? = null,
     val people: List<Credit> = emptyList(),
     /** Short picture facts for the detail page. Empty on shelf rows. */
     val resolution: String? = null,

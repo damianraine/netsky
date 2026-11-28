@@ -24,6 +24,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.artwork.Pictures
+import tv.netsky.core.catalog.EndSeasonWarning
 import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.Christmas
 import tv.netsky.core.catalog.Halloween
@@ -292,6 +293,7 @@ data class PlaybackSpec(
     /** Set while a Surf channel is playing, so the next listing starts on its own. */
     val surfChannel: Int? = null,
     val surfSlotStartMs: Long? = null,
+    val endSeasonWarning: EndSeasonWarning.Level? = null,
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -319,6 +321,7 @@ class Backend(
     private val settings: SettingsStore,
     val auth: AuthHolder,
     val http: OkHttpClient,
+    private val seriesStore: SeriesStore,
 ) {
     private companion object {
         const val GUIDE_PAST_SEC = 2 * 3600L
@@ -646,6 +649,7 @@ class Backend(
     suspend fun openItem(item: MediaItem, startMs: Long): PlaybackSpec = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext plexPlay(stored, item, startMs)
+        val warning = endSeasonWarningFor(item, startMs)
         val playback = settings.settings.value.playback
         val direct = playback.preferDirectPlay
         val headers = jellyfinHeaders(stored.accessToken)
@@ -688,6 +692,7 @@ class Backend(
                 runtimeMs = item.runtimeMs,
                 chapters = choice.chapters,
                 upNext = upNext,
+                endSeasonWarning = warning,
             )
         }
         val (headline, line) = playbackNames(item)
@@ -712,7 +717,19 @@ class Backend(
             playSessionId = UUID.randomUUID().toString(),
             runtimeMs = item.runtimeMs,
             upNext = upNext,
+            endSeasonWarning = warning,
         )
+    }
+
+    private suspend fun endSeasonWarningFor(item: MediaItem, startMs: Long): EndSeasonWarning.Level? {
+        val seriesId = item.seriesId?.takeIf { it.isNotBlank() } ?: return null
+        val bundle = seriesStore.peek(seriesId)
+        val seasons = bundle?.seasons?.takeIf { it.isNotEmpty() } ?: seasons(seriesId)
+        val episodes = bundle?.episodes?.takeIf { it.isNotEmpty() } ?: episodes(seriesId)
+        if (episodes.isEmpty()) return null
+        val status = bundle?.series?.seriesStatus
+            ?: runCatching { fetchItem(seriesId)?.seriesStatus }.getOrNull()
+        return EndSeasonWarning.level(item, seasons, episodes, status, startMs)
     }
 
     private fun playbackNames(item: MediaItem): Pair<String, String?> {
