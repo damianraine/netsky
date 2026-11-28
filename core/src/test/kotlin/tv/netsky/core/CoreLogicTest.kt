@@ -66,6 +66,7 @@ import tv.netsky.core.text.Clocks
 import tv.netsky.core.text.Durations
 import tv.netsky.core.text.Ratings
 import tv.netsky.core.text.decadeLabel
+import tv.netsky.core.update.ReleaseVersion
 import tv.netsky.core.tvheadend.TvHeadendParsing
 import tv.netsky.core.tvheadend.TvHeadendUrls
 import kotlin.test.Test
@@ -582,6 +583,24 @@ class CoreLogicTest {
         assertEquals("COMEDY", names.first())
         assertTrue(names.indexOf("XMAS MOVIES") > names.indexOf("COMEDY"))
         assertTrue(names.contains("XMAS MOVIES"))
+    }
+
+    @Test
+    fun releaseNotesDriveContinuousUpdater() {
+        val body = """
+            versionName: 1.7.34
+            versionCode: 43
+
+            Built from abc.
+        """.trimIndent()
+        val parsed = ReleaseVersion.parseReleaseNotes(body)
+        assertNotNull(parsed)
+        assertEquals(43, parsed!!.code)
+        assertEquals("1.7.34", parsed.name)
+        assertFalse(ReleaseVersion.shouldDownload(43, parsed))
+        assertTrue(ReleaseVersion.shouldDownload(28, parsed))
+        assertFalse(ReleaseVersion.shouldDownload(44, parsed))
+        assertTrue(ReleaseVersion.shouldDownload(29, parsed))
     }
 
     @Test

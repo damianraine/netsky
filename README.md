@@ -89,7 +89,7 @@ GitHub Actions runs that on every push and pull request. Pushes to `main`, and t
 
 | | |
 | --- | --- |
-| App | 1.7.19 (versionCode 28) |
+| App | 1.7.20 (versionCode 29) locally; continuous builds on `main` use an auto `versionCode` from commit count / run number and `versionName` `1.7.(versionCode - 9)` in the release notes |
 | Sideload URL | [continuous/netsky.apk](https://github.com/damianraine/netsky/releases/download/continuous/netsky.apk) |
 | Numbered releases | Tag `v*` on `main`. The asset name is still `netsky.apk`. |
 

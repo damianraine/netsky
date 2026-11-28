@@ -16,6 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import tv.netsky.app.BuildConfig
 import tv.netsky.app.UpdateInstallReceiver
+import tv.netsky.core.update.ReleaseVersion
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -36,12 +37,14 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         }
         withContext(Dispatchers.IO) {
             val remote = remoteVersion()
-            if (remote != null && remote.code == BuildConfig.VERSION_CODE) {
-                report("Already the latest, ${remote.name}.")
-                return@withContext
-            }
-            if (remote != null && remote.code < BuildConfig.VERSION_CODE) {
-                report("This copy is newer than the published build.")
+            if (!ReleaseVersion.shouldDownload(BuildConfig.VERSION_CODE, remote)) {
+                report(
+                    when {
+                        remote == null -> "Already the latest."
+                        remote.code == BuildConfig.VERSION_CODE -> "Already the latest, ${remote.name}."
+                        else -> "This copy is newer than the published build."
+                    },
+                )
                 return@withContext
             }
             report(if (remote == null) "Downloading the latest build" else "Downloading ${remote.name}")
@@ -117,7 +120,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         }
     }
 
-    private fun remoteVersion(): Remote? {
+    private fun remoteVersion(): ReleaseVersion.Parsed? {
         val request = Request.Builder()
             .url(notesUrl)
             .header("User-Agent", "NetSky")
@@ -126,10 +129,7 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         return try {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val body = response.body.string()
-                val code = Regex("versionCode:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull() ?: return null
-                val name = Regex("versionName:\\s*([^\\s\"]+)").find(body)?.groupValues?.get(1) ?: code.toString()
-                Remote(code, name)
+                ReleaseVersion.parseReleaseNotes(response.body.string())
             }
         } catch (_: Exception) {
             null
@@ -262,5 +262,4 @@ class AppUpdate(private val context: Context, private val http: OkHttpClient) {
         }
     }
 
-    private data class Remote(val code: Int, val name: String)
 }
