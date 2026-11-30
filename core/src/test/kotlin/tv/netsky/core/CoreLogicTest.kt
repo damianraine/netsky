@@ -9,6 +9,9 @@ import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.HouseLook
 import tv.netsky.core.catalog.WatchedThisYear
+import tv.netsky.core.nav.HomeSection
+import tv.netsky.core.nav.NavFrame
+import tv.netsky.core.nav.NavStack
 import tv.netsky.core.catalog.Whoosh
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
@@ -806,6 +809,52 @@ class CoreLogicTest {
         assertNotNull(slot)
         val again = ShowcaseCatalog.guide(now)
         assertEquals(guide.channels.first().airings.first().title, again.channels.first().airings.first().title)
+    }
+
+    @Test
+    fun navStackExitsOnlyFromHomeAndSurfReturnsToHomeFirst() {
+        val surf = mutableListOf(NavStack.homeFrame(HomeSection.RETRO))
+        assertFalse(NavStack.shouldOfferExit(surf))
+        assertTrue(NavStack.back(surf))
+        assertEquals(HomeSection.HOME, surf.single().homeSection)
+        assertTrue(NavStack.shouldOfferExit(surf))
+        assertFalse(NavStack.back(surf))
+
+        val depth = mutableListOf(
+            NavStack.homeFrame(HomeSection.HOME),
+            NavStack.detailFrame("movie-1"),
+        )
+        assertFalse(NavStack.shouldOfferExit(depth))
+        assertTrue(NavStack.back(depth))
+        assertEquals(1, depth.size)
+        NavStack.push(depth, NavStack.detailFrame("movie-1"))
+        NavStack.push(depth, NavStack.detailFrame("movie-1"))
+        assertEquals(2, depth.size)
+    }
+
+    @Test
+    fun christmasTvSpecialsUseSeasonZeroAirDatesAndKnownTitles() {
+        val queen = episode("royle-queen", "The Royle Family", 0, 2).copy(title = "The Queen of Sheba")
+        val foolsHands = episode("fools-toh", "Only Fools and Horses", 0, 3).copy(title = "Time on Our Hands")
+        val gavinFinale = episode("gavin-end", "Gavin & Stacey", 0, 1).copy(title = "Going Home", premiere = "2019-12-25")
+        val incidental = episode("office-party", "The Office", 2, 10).copy(title = "Christmas Party", premiere = "2002-12-26")
+        val falseWinter = episode("harbor-winter", "Harbor & Co.", 1, 4).copy(
+            title = "Winter Mooring",
+            overview = "A mention of Christmas dinner in passing.",
+            premiere = "2022-12-24",
+        )
+        assertTrue(Christmas.isTvSpecial(queen))
+        assertTrue(Christmas.isTvSpecial(foolsHands))
+        assertTrue(Christmas.isTvSpecial(gavinFinale))
+        assertFalse(Christmas.isTvSpecial(falseWinter))
+        assertTrue(Christmas.festiveAirDate("2020-12-24"))
+        assertFalse(Christmas.festiveAirDate("2020-06-01"))
+        val tv = Christmas.orderedTv(listOf(queen, foolsHands, gavinFinale, incidental, falseWinter))
+        assertTrue(tv.any { it.id == "royle-queen" })
+        assertTrue(tv.any { it.id == "fools-toh" })
+        assertTrue(tv.any { it.id == "gavin-end" })
+        assertTrue(tv.any { it.id == "office-party" })
+        assertTrue(tv.none { it.id == "harbor-winter" })
     }
 
     @Test

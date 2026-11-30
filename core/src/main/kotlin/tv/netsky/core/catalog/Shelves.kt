@@ -131,22 +131,31 @@ object Christmas {
     )
 
     private val tvPriority = listOf(
-        TvPick(listOf("royle family"), listOf("christmas", "bun fight", "new year")),
+        TvPick(listOf("royle family"), listOf("christmas", "bun fight", "new year", "queen of sheba", "sheets")),
         TvPick(
             listOf("only fools", "fools and horses"),
-            listOf("time on our hands", "heroes and villains", "jolly boys", "christmas"),
+            listOf(
+                "time on our hands",
+                "heroes and villains",
+                "jolly boys",
+                "christmas",
+                "goldrush",
+                "danger",
+            ),
         ),
-        TvPick(listOf("inbetweeners"), listOf("xmas party", "christmas")),
-        TvPick(listOf("friday night dinner"), listOf("christmas", "xmas", "zombie")),
-        TvPick(listOf("gavin"), listOf("christmas", "special", "finale"), allowSeries = true),
-        TvPick(listOf("vicar of dibley", "dibley"), listOf("christmas", "winter", "dibley")),
-        TvPick(listOf("doctor who"), listOf("christmas", "xmas", "last christmas")),
+        TvPick(listOf("inbetweeners"), listOf("xmas party", "christmas", "present")),
+        TvPick(listOf("friday night dinner"), listOf("christmas", "xmas", "zombie", "last supper")),
+        TvPick(listOf("gavin"), listOf("christmas", "special", "finale", "eve"), allowSeries = true),
+        TvPick(listOf("vicar of dibley", "dibley"), listOf("christmas", "winter", "dibley", "song of songs")),
+        TvPick(listOf("doctor who"), listOf("christmas", "xmas", "last christmas", "invasion", "snowmen")),
         TvPick(listOf("mrs brown"), listOf("christmas", "mammy")),
-        TvPick(listOf("ghosts"), listOf("christmas", "heist")),
+        TvPick(listOf("ghosts"), listOf("christmas", "heist", "heister")),
         TvPick(listOf("not going out"), listOf("christmas", "xmas")),
         TvPick(listOf("outnumbered"), listOf("christmas", "xmas")),
         TvPick(listOf("snowman"), listOf("snowman")),
     )
+
+    val prioritySeriesQueries: List<String> = extraTvSearches
 
     fun inSeason(month: Int, day: Int): Boolean = HouseCalendar.showChristmas(month, day)
 
@@ -180,8 +189,7 @@ object Christmas {
             return (title.contains("christmas") || title.contains("special") || title.contains("finale")) && matches(item)
         }
         if (item.type == MediaType.EPISODE) {
-            val blob = "${item.title} ${item.seriesName.orEmpty()}".lowercase()
-            return matches(item) && titleNeedles.any { blob.contains(it) }
+            return isFestiveEpisode(item, prioritySeries = false)
         }
         return false
     }
@@ -194,11 +202,9 @@ object Christmas {
         val used = mutableSetOf<String>()
         val picked = mutableListOf<MediaItem>()
         for (pick in tvPriority) {
-            val match = pool.firstOrNull { pick.accepts(it) && it.id !in used }
-            if (match != null) {
-                picked += match
-                used += match.id
-            }
+            val matches = pool.filter { pick.accepts(it) && it.id !in used }.sortedWith(tvOrder)
+            picked += matches
+            used += matches.map { it.id }
         }
         val extras = pool.filter { it.id !in used }.sortedWith(tvOrder)
         return picked + extras
@@ -258,8 +264,49 @@ object Christmas {
             return episodeNeedles.isEmpty() || episodeNeedles.any { title.contains(it) }
         }
         if (item.type != MediaType.EPISODE && item.type != MediaType.MOVIE) return false
+        if (item.type == MediaType.EPISODE) {
+            if (isSpecialsSeason(item.seasonNumber)) return true
+            if (festiveAirDate(item.premiere)) return true
+            if (episodeNeedles.any { title.contains(it) || festiveText(item).contains(it) }) return true
+            return matches(item) && hasFestiveTitle(item)
+        }
         if (episodeNeedles.isEmpty()) return matches(item)
         return episodeNeedles.any { title.contains(it) } || matches(item)
+    }
+
+    private fun isFestiveEpisode(item: MediaItem, prioritySeries: Boolean): Boolean {
+        if (item.type != MediaType.EPISODE) return false
+        if (prioritySeries(item) != null) return false
+        if (isSpecialsSeason(item.seasonNumber) && (festiveAirDate(item.premiere) || hasFestiveTitle(item))) return true
+        if (festiveAirDate(item.premiere) && hasFestiveTitle(item)) return true
+        if (matches(item) && hasFestiveTitle(item)) return true
+        return false
+    }
+
+    private fun prioritySeries(item: MediaItem): TvPick? =
+        tvPriority.firstOrNull { pick ->
+            val series = item.seriesName.orEmpty().lowercase()
+            pick.seriesNeedles.any { needle -> series.contains(needle) }
+        }
+
+    private fun festiveText(item: MediaItem): String =
+        listOfNotNull(item.title, item.seriesName, item.overview).joinToString(" ").lowercase()
+
+    private fun hasFestiveTitle(item: MediaItem): Boolean =
+        titleNeedles.any { listOfNotNull(item.title, item.seriesName).joinToString(" ").lowercase().contains(it) }
+
+    private fun isSpecialsSeason(season: Int?): Boolean = season == 0
+
+    /** Late-December premiere dates, typical for UK Christmas specials in Jellyfin. */
+    fun festiveAirDate(premiere: String?): Boolean {
+        if (premiere.isNullOrBlank()) return false
+        val parts = premiere.take(10).split("-")
+        if (parts.size != 3) return false
+        val month = parts[1].toIntOrNull() ?: return false
+        val day = parts[2].toIntOrNull() ?: return false
+        if (month == 12 && day >= 20) return true
+        if (month == 1 && day <= 1) return true
+        return false
     }
 }
 

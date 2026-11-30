@@ -526,7 +526,7 @@ class Backend(
         val year = clock.get(java.util.Calendar.YEAR)
         val seasonal = mutableListOf<MediaItem>()
         if (HouseCalendar.showChristmas(month, day)) {
-            seasonal += runCatching { festive(session, headers) }.getOrDefault(emptyList())
+            seasonal += runCatching { festive(session, headers, ::episodes) }.getOrDefault(emptyList())
         }
         if (HouseCalendar.showHalloween(month, day)) {
             seasonal += runCatching { themed(session, headers, listOf("Halloween"), "Halloween", Halloween::matches) }.getOrDefault(emptyList())
@@ -565,9 +565,9 @@ class Backend(
         if (stored.product == "plex") return@withContext plexSearch(stored, name)
         val headers = jellyfinHeaders(stored.accessToken)
         val fetched = when {
-            name.equals("Christmas", ignoreCase = true) -> festive(stored, headers)
-            name.equals("Christmas TV", ignoreCase = true) -> Christmas.orderedTv(festive(stored, headers))
-            name.equals("Christmas Movies", ignoreCase = true) -> Christmas.orderedMovies(festive(stored, headers))
+            name.equals("Christmas", ignoreCase = true) -> festive(stored, headers, ::episodes)
+            name.equals("Christmas TV", ignoreCase = true) -> Christmas.orderedTv(festive(stored, headers, ::episodes))
+            name.equals("Christmas Movies", ignoreCase = true) -> Christmas.orderedMovies(festive(stored, headers, ::episodes))
             name.equals("Halloween", ignoreCase = true) ->
                 themed(stored, headers, listOf("Halloween"), "Halloween", Halloween::matches)
             name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) ->
@@ -808,7 +808,11 @@ class Backend(
         }
     }
 
-    private fun festive(stored: StoredJellyfin, headers: Map<String, String>): List<MediaItem> {
+    private suspend fun festive(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        loadEpisodes: suspend (String) -> List<MediaItem>,
+    ): List<MediaItem> {
         val found = mutableListOf<MediaItem>()
         listOf("Christmas", "Xmas", "Holiday").forEach { genre ->
             found += runCatching {
@@ -825,10 +829,18 @@ class Backend(
                 JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
             }.getOrDefault(emptyList())
         }
+        val seriesIds = linkedSetOf<String>()
         Christmas.extraTvSearches.forEach { query ->
-            found += runCatching {
+            val hits = runCatching {
                 JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
             }.getOrDefault(emptyList())
+            found += hits
+            hits.filter { it.type == MediaType.SERIES }.forEach { series ->
+                seriesIds += series.id
+            }
+        }
+        seriesIds.forEach { seriesId ->
+            found += runCatching { loadEpisodes(seriesId) }.getOrDefault(emptyList())
         }
         return found.filter { Christmas.matches(it) || Christmas.isMovieCandidate(it) || Christmas.isTvSpecial(it) }
             .distinctBy { it.id }
