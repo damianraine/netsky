@@ -147,7 +147,6 @@ import tv.netsky.core.catalog.TeletextBuffer
 import tv.netsky.core.catalog.TeletextPages
 import tv.netsky.core.model.ChannelSort
 import tv.netsky.core.model.GuideSnapshot
-import tv.netsky.core.model.HomeRow
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
 import tv.netsky.core.model.OnDemandHome
@@ -162,12 +161,6 @@ import tv.netsky.core.text.Ratings
 fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) {
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val vault by container.session.vault.collectAsStateWithLifecycle()
-    var pinItemId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(navigator.route, section) {
-        if (navigator.route is Route.Home) {
-            pinItemId = navigator.takeResumeFocusItem()
-        }
-    }
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val wide = LocalConfiguration.current.screenWidthDp >= 720
@@ -221,21 +214,12 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (section) {
-                Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings, pinItemId)
+                Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
                 Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
                 Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
                 Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
                 Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
-                Section.RETRO -> RetroScreen(
-                    container,
-                    navigator,
-                    vault.preview,
-                    offlineMode,
-                    settings,
-                    pinItemId,
-                    navigator.resumeSurfChannel,
-                    navigator.resumeSurfSlotStartMs,
-                )
+                Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
                 Section.SETTINGS -> SettingsScreen(container, navigator)
             }
         }
@@ -268,7 +252,6 @@ private fun DemandScreen(
     preview: Boolean,
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
-    pinItemId: String? = null,
 ) {
     var home by remember {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -384,8 +367,6 @@ private fun DemandScreen(
                 container = container,
                 preview = preview,
                 seriesFace = row.id == "nextup" || row.id == "resume" || row.id in SEASONAL_ROWS,
-                pinItemId = pinItemId?.takeIf { id -> row.items.any { it.id == id } },
-                onBrowseRow = row.collectionName()?.let { name -> { navigator.push(Route.Collection(name)) } },
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -399,15 +380,6 @@ private fun DemandScreen(
 }
 
 private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies", "halloween", "bonfire")
-
-private fun HomeRow.collectionName(): String? = when (id) {
-    "christmas" -> "Christmas"
-    "christmas-tv" -> "Christmas TV"
-    "christmas-movies" -> "Christmas Movies"
-    "halloween" -> "Halloween"
-    "bonfire" -> "Bonfire Night"
-    else -> null
-}
 
 @Composable
 private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
@@ -681,15 +653,8 @@ private fun PosterRow(
     container: AppContainer,
     preview: Boolean,
     seriesFace: Boolean = false,
-    pinItemId: String? = null,
-    onBrowseRow: (() -> Unit)? = null,
     onOpen: (MediaItem) -> Unit,
 ) {
-    val rowFocus = remember(pinItemId) { FocusRequester() }
-    LaunchedEffect(pinItemId, items.size) {
-        if (pinItemId != null && items.any { it.id == pinItemId }) return@LaunchedEffect
-        if (pinItemId != null && onBrowseRow != null) runCatching { rowFocus.requestFocus() }
-    }
     val tone = when (title) {
         "Christmas", "Christmas TV", "Christmas Movies" -> Gold
         "Halloween" -> Ember
@@ -697,35 +662,27 @@ private fun PosterRow(
         else -> Color.White
     }
     Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
-        val heading = when (title) {
-            "Christmas" -> "Christmas"
-            "Christmas TV" -> "Christmas TV"
-            "Christmas Movies" -> "Christmas Movies"
-            else -> title
-        }
-        if (onBrowseRow != null) {
-            ActionButton("$heading  ›", primary = false, onClick = onBrowseRow, modifier = Modifier.focusRequester(rowFocus))
-        } else {
-            Text(heading, color = tone, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        }
+        Text(
+            when (title) {
+                "Christmas" -> "Christmas"
+                "Christmas TV" -> "Christmas TV"
+                "Christmas Movies" -> "Christmas Movies"
+                else -> title
+            },
+            color = tone,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
         Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id }) { item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
-                val landHere = pinItemId != null && item.id == pinItemId
-                val itemFocus = remember(item.id) { FocusRequester() }
-                LaunchedEffect(landHere) {
-                    if (landHere) runCatching { itemFocus.requestFocus() }
-                }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .then(if (landHere) Modifier.focusRequester(itemFocus) else Modifier),
+                    modifier = Modifier.fillMaxWidth().height(200.dp),
                     shape = RoundedCornerShape(4.dp),
                 ) {
                     val urls = if (preview) {
@@ -1458,7 +1415,6 @@ fun CollectionScreen(container: AppContainer, navigator: Navigator, name: String
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val christmasHub = name.equals("Christmas", ignoreCase = true)
     var christmasMenu by remember { mutableStateOf("TV") }
-    BackHandler(enabled = christmasHub && christmasMenu != "TV") { christmasMenu = "TV" }
     val collectionName = if (christmasHub) {
         if (christmasMenu == "Movies") "Christmas Movies" else "Christmas TV"
     } else {
@@ -1837,9 +1793,6 @@ private fun RetroScreen(
     preview: Boolean,
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
-    pinItemId: String? = null,
-    resumeSurfChannel: Int? = null,
-    resumeSurfSlotStartMs: Long? = null,
 ) {
     val savedSurf = remember { if (preview || offline) emptyList() else container.shelves.retro() }
     val staleSurf = remember {
@@ -1953,26 +1906,15 @@ private fun RetroScreen(
                 GuideRuler(blockStart / 1000, blockEnd / 1000, timelineWidth, hourWidth, now / 1000)
             }
         }
-        val surfRestore = remember(resumeSurfChannel, resumeSurfSlotStartMs, channels.size) {
-            resumeSurfChannel?.let { channelNo -> channels.firstOrNull { it.number == channelNo } }
-        }
-        val surfRowFocus = remember { FocusRequester() }
-        LaunchedEffect(surfRestore?.number) {
-            if (surfRestore != null) runCatching { surfRowFocus.requestFocus() }
-        }
         LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             items(channels, key = { it.number }) { channel ->
                 val listings = SurfSchedule.guide(channel.items, channel.number, now, surfOrigin)
                 val onAir = SurfSchedule.onAir(listings, now)
                 val color = teletext(channel.color)
-                val restoreHere = surfRestore?.number == channel.number
                 Row(Modifier.fillMaxWidth().height(78.dp).padding(bottom = 4.dp)) {
                     FocusCard(
                         onClick = { onAir?.let { playSlot(channel, it) } },
-                        modifier = Modifier
-                            .width(channelWidth)
-                            .fillMaxHeight()
-                            .then(if (restoreHere) Modifier.focusRequester(surfRowFocus) else Modifier),
+                        modifier = Modifier.width(channelWidth).fillMaxHeight(),
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
