@@ -41,6 +41,9 @@ import kotlinx.coroutines.launch
 import tv.netsky.app.AppContainer
 import tv.netsky.app.data.PlaybackSpec
 import tv.netsky.app.data.explain
+import tv.netsky.core.nav.HomeSection
+import tv.netsky.core.nav.NavFrame
+import tv.netsky.core.nav.NavStack
 
 sealed interface Route {
     data object Boot : Route
@@ -58,34 +61,101 @@ enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }
+    private val policy = ArrayDeque<NavFrame>()
     var route by mutableStateOf<Route>(Route.Boot)
         private set
-    val canBack: Boolean get() = stack.size > 1
+    val shouldOfferExit: Boolean get() = NavStack.shouldOfferExit(policy.toList())
+
+    var resumeFocusItemId by mutableStateOf<String?>(null)
+        private set
+    var resumeSurfChannel by mutableStateOf<Int?>(null)
+        private set
+    var resumeSurfSlotStartMs by mutableStateOf<Long?>(null)
+        private set
 
     fun replace(route: Route) {
         stack.clear()
         stack.add(route)
+        policy.clear()
+        policy.add(route.navFrame())
         this.route = route
     }
 
     fun push(route: Route) {
+        val frame = route.navFrame()
+        if (policy.lastOrNull() == frame) return
+        NavStack.push(policy, frame)
         stack.add(route)
         this.route = route
     }
 
-    fun back() {
+    fun back(): Boolean {
+        val frames = policy.toMutableList()
+        if (!NavStack.back(frames)) return false
+        policy.clear()
+        policy.addAll(frames)
         if (stack.size > 1) {
             stack.removeLast()
             route = stack.last()
+        } else if (stack.lastOrNull() is Route.Home) {
+            val section = frames.last().homeSection?.toApp() ?: Section.HOME
+            stack.removeLast()
+            stack.add(Route.Home(section))
+            route = stack.last()
         }
+        return true
     }
 
     fun section(section: Section) {
+        val frames = policy.toMutableList()
+        NavStack.switchHomeSection(frames, section.toNav())
+        policy.clear()
+        policy.addAll(frames)
         while (stack.lastOrNull() !is Route.Home && stack.size > 1) stack.removeLast()
         if (stack.lastOrNull() is Route.Home) stack.removeLast()
         stack.add(Route.Home(section))
         route = stack.last()
     }
+
+    fun rememberPlaybackReturn(spec: PlaybackSpec) {
+        resumeFocusItemId = spec.itemId
+        resumeSurfChannel = spec.surfChannel
+        resumeSurfSlotStartMs = spec.surfSlotStartMs
+    }
+
+    fun takeResumeFocusItem(): String? = resumeFocusItemId?.also { resumeFocusItemId = null }
+}
+
+private fun Section.toNav(): HomeSection = when (this) {
+    Section.HOME -> HomeSection.HOME
+    Section.SHOWS -> HomeSection.SHOWS
+    Section.MOVIES -> HomeSection.MOVIES
+    Section.LIST -> HomeSection.LIST
+    Section.LIVE -> HomeSection.LIVE
+    Section.RETRO -> HomeSection.RETRO
+    Section.SETTINGS -> HomeSection.SETTINGS
+}
+
+private fun HomeSection.toApp(): Section = when (this) {
+    HomeSection.HOME -> Section.HOME
+    HomeSection.SHOWS -> Section.SHOWS
+    HomeSection.MOVIES -> Section.MOVIES
+    HomeSection.LIST -> Section.LIST
+    HomeSection.LIVE -> Section.LIVE
+    HomeSection.RETRO -> Section.RETRO
+    HomeSection.SETTINGS -> Section.SETTINGS
+}
+
+private fun Route.navFrame(): NavFrame = when (this) {
+    is Route.Home -> NavStack.homeFrame(section.toNav())
+    is Route.Detail -> NavStack.detailFrame(itemId, episodeId)
+    is Route.Collection -> NavFrame(routeKey = "collection:$name")
+    Route.Search -> NavFrame(routeKey = "search")
+    Route.Player -> NavFrame(routeKey = "player")
+    Route.Boot -> NavFrame(routeKey = "boot")
+    Route.Arrival -> NavFrame(routeKey = "arrival")
+    Route.Setup -> NavFrame(routeKey = "setup")
+    Route.Reach -> NavFrame(routeKey = "reach")
 }
 
 @Composable
@@ -101,8 +171,8 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
             opening -> Unit
             failure != null -> container.playStatus.dismiss()
             confirmExit -> confirmExit = false
-            navigator.canBack -> navigator.back()
-            else -> confirmExit = true
+            navigator.back() -> Unit
+            navigator.shouldOfferExit -> confirmExit = true
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -195,6 +265,7 @@ private fun Notice(
 
 fun playAndOpen(container: AppContainer, navigator: Navigator, spec: PlaybackSpec) {
     container.playback.play(spec)
+    navigator.rememberPlaybackReturn(spec)
     navigator.push(Route.Player)
 }
 
