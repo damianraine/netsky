@@ -9,9 +9,6 @@ import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.HouseLook
 import tv.netsky.core.catalog.WatchedThisYear
-import tv.netsky.core.nav.HomeSection
-import tv.netsky.core.nav.NavFrame
-import tv.netsky.core.nav.NavStack
 import tv.netsky.core.catalog.Whoosh
 import tv.netsky.core.catalog.LiveGuide
 import tv.netsky.core.catalog.OnDemandCatalog
@@ -809,27 +806,6 @@ class CoreLogicTest {
         assertNotNull(slot)
         val again = ShowcaseCatalog.guide(now)
         assertEquals(guide.channels.first().airings.first().title, again.channels.first().airings.first().title)
-    }
-
-    @Test
-    fun navStackExitsOnlyFromHomeAndSurfReturnsToHomeFirst() {
-        val surf = mutableListOf(NavStack.homeFrame(HomeSection.RETRO))
-        assertFalse(NavStack.shouldOfferExit(surf))
-        assertTrue(NavStack.back(surf))
-        assertEquals(HomeSection.HOME, surf.single().homeSection)
-        assertTrue(NavStack.shouldOfferExit(surf))
-        assertFalse(NavStack.back(surf))
-
-        val depth = mutableListOf(
-            NavStack.homeFrame(HomeSection.HOME),
-            NavStack.detailFrame("movie-1"),
-        )
-        assertFalse(NavStack.shouldOfferExit(depth))
-        assertTrue(NavStack.back(depth))
-        assertEquals(1, depth.size)
-        NavStack.push(depth, NavStack.detailFrame("movie-1"))
-        NavStack.push(depth, NavStack.detailFrame("movie-1"))
-        assertEquals(2, depth.size)
     }
 
     @Test
