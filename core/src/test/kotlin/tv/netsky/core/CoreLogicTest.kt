@@ -31,8 +31,12 @@ import tv.netsky.core.jellyfin.JellyfinDiscovery
 import tv.netsky.core.jellyfin.JellyfinParsing
 import tv.netsky.core.jellyfin.JellyfinPlayback
 import tv.netsky.core.jellyfin.JellyfinPlaybackReport
+import tv.netsky.core.jellyfin.JellyfinItemPages
 import tv.netsky.core.jellyfin.JellyfinUrls
+import tv.netsky.core.jellyfin.ParsedItems
 import tv.netsky.core.jellyfin.PlaybackReportKind
+import tv.netsky.core.plex.PlexPages
+import tv.netsky.core.catalog.BrowseCache
 import tv.netsky.core.jellyfin.StreamRequest
 import tv.netsky.core.model.Airing
 import tv.netsky.core.model.ChannelSort
@@ -1077,6 +1081,56 @@ class CoreLogicTest {
     @Test
     fun endSeasonWarningMovieAndNonEpisode() {
         assertNull(EndSeasonWarning.level(movie("m1"), emptyList(), emptyList(), "Ended", 0L))
+    }
+
+    @Test
+    fun jellyfinItemPagesWalksEveryPageUntilTotalRecordCount() {
+        val total = 1_250
+        val pageSize = 200
+        var calls = 0
+        val items = JellyfinItemPages.collect(pageSize = pageSize) { start, limit ->
+            calls++
+            val batch = minOf(limit, total - start)
+            if (batch <= 0) return@collect ParsedItems(emptyList(), total)
+            val pageItems = (start until start + batch).map { index ->
+                movie("m$index", title = "Title $index")
+            }
+            ParsedItems(pageItems, total)
+        }
+        assertEquals(total, items.size)
+        assertEquals(7, calls)
+        assertEquals("m0", items.first().id)
+        assertEquals("m1249", items.last().id)
+    }
+
+    @Test
+    fun plexPagesWalksUntilTotalSize() {
+        val total = 1_250
+        val pageSize = 500
+        val items = PlexPages.collect(pageSize = pageSize) { start, size ->
+            val batch = minOf(size, total - start)
+            if (batch <= 0) return@collect null
+            val pageItems = (start until start + batch).map { index ->
+                movie("p$index", title = "Clip $index")
+            }
+            PlexPages.Page(pageItems, total, start)
+        }
+        assertEquals(total, items.size)
+        assertEquals("p1249", items.last().id)
+    }
+
+    @Test
+    fun browseCacheFlagsOldFourHundredTitleShelf() {
+        val stub = buildList {
+            ('A'..'S').forEach { letter -> add(movie("$letter-1", title = "$letter Title")) }
+            while (size < BrowseCache.LEGACY_JELLYFIN_SHELF_CAP) {
+                add(movie("pad-$size", title = "T Pad $size"))
+            }
+        }
+        assertEquals(BrowseCache.LEGACY_JELLYFIN_SHELF_CAP, stub.size)
+        assertTrue(BrowseCache.truncatedSnapshot(stub))
+        val full = stub + movie("z-1", title = "Zulu")
+        assertFalse(BrowseCache.truncatedSnapshot(full))
     }
 
     private fun movie(

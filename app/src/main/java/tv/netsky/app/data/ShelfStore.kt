@@ -3,6 +3,7 @@ package tv.netsky.app.data
 import android.content.Context
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import tv.netsky.core.catalog.BrowseCache
 import tv.netsky.core.json.NetSkyJson
 import tv.netsky.core.model.GuideSnapshot
 import tv.netsky.core.model.MediaItem
@@ -17,11 +18,19 @@ class ShelfStore(context: Context) {
     fun home(): OnDemandHome? = read("home.json", OnDemandHome.serializer())
     fun saveHome(value: OnDemandHome) = write("home.json", value, OnDemandHome.serializer())
 
-    fun browse(movies: Boolean): List<MediaItem> =
-        read("browse-${if (movies) "movies" else "shows"}.json", ListSerializer(MediaItem.serializer())) ?: emptyList()
+    fun browse(movies: Boolean): List<MediaItem> {
+        val items = read(browseFile(movies), ListSerializer(MediaItem.serializer())) ?: return emptyList()
+        if (BrowseCache.truncatedSnapshot(items)) {
+            File(dir, browseFile(movies)).delete()
+            return emptyList()
+        }
+        return items
+    }
 
     fun saveBrowse(movies: Boolean, items: List<MediaItem>) =
-        write("browse-${if (movies) "movies" else "shows"}.json", items, ListSerializer(MediaItem.serializer()))
+        write(browseFile(movies), items, ListSerializer(MediaItem.serializer()))
+
+    private fun browseFile(movies: Boolean): String = "browse-v2-${if (movies) "movies" else "shows"}.json"
 
     fun guide(): GuideSnapshot? {
         val file = File(dir, "guide.json")

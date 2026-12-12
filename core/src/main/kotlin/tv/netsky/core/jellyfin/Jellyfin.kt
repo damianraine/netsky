@@ -128,6 +128,11 @@ data class ParsedItems(
     val total: Int,
 )
 
+data class ParsedNames(
+    val names: List<String>,
+    val total: Int,
+)
+
 enum class ImageKind { PRIMARY, BACKDROP, THUMB, LOGO, BANNER }
 
 data class StreamRequest(
@@ -231,21 +236,29 @@ object JellyfinParsing {
 
     fun parseLibraries(raw: String): List<Library> = librariesFromRaw(raw)
 
-    fun parseNames(raw: String): List<String> {
+    fun parseNames(raw: String): List<String> = parseNameList(raw).names
+
+    fun parseNameList(raw: String): ParsedNames {
         val element = try {
             NetSkyJson.json.parseToJsonElement(raw)
         } catch (_: Exception) {
-            return emptyList()
+            return ParsedNames(emptyList(), 0)
         }
         val array = when (element) {
             is kotlinx.serialization.json.JsonArray -> element
-            is kotlinx.serialization.json.JsonObject -> element["Items"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-            else -> return emptyList()
+            is kotlinx.serialization.json.JsonObject -> element["Items"] as? kotlinx.serialization.json.JsonArray
+                ?: return ParsedNames(emptyList(), 0)
+            else -> return ParsedNames(emptyList(), 0)
         }
-        return array.mapNotNull { node ->
+        val total = when (element) {
+            is JsonObject -> (element["TotalRecordCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: array.size
+            else -> array.size
+        }
+        val names = array.mapNotNull { node ->
             val name = ((node as? JsonObject)?.get("Name") as? JsonPrimitive)?.contentOrNull?.trim()
             name?.takeIf { it.isNotEmpty() }
         }.distinct()
+        return ParsedNames(names, total)
     }
 
     fun parseSegments(raw: String): List<SegmentMark> {
@@ -502,9 +515,15 @@ object JellyfinUrls {
             "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"
 
     /** One show's episodes, without cast or media-source blobs, so a whole library can be walked. */
-    fun seriesEpisodes(baseUrl: String, userId: String, seriesId: String): String =
+    fun seriesEpisodes(
+        baseUrl: String,
+        userId: String,
+        seriesId: String,
+        start: Int = 0,
+        limit: Int = 200,
+    ): String =
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Episodes" +
-            "?UserId=${FormEncoding.encode(userId)}&Limit=60&Fields=${fields()}"
+            "?UserId=${FormEncoding.encode(userId)}&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
     fun themeMedia(baseUrl: String, itemId: String, userId: String): String =
         "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/ThemeMedia" +
@@ -522,22 +541,37 @@ object JellyfinUrls {
         "${baseUrl.trimEnd('/')}/Shows/${FormEncoding.encode(seriesId)}/Seasons" +
             "?UserId=${FormEncoding.encode(userId)}&Fields=${detailFields()}"
 
-    fun byGenre(baseUrl: String, userId: String, genre: String, limit: Int): String =
-        byGenre(baseUrl, userId, genre, "Movie,Series,Episode", limit)
+    fun byGenre(baseUrl: String, userId: String, genre: String, limit: Int, start: Int = 0): String =
+        byGenre(baseUrl, userId, genre, "Movie,Series,Episode", limit, start)
 
-    fun byGenre(baseUrl: String, userId: String, genre: String, itemTypes: String, limit: Int): String =
+    fun byGenre(
+        baseUrl: String,
+        userId: String,
+        genre: String,
+        itemTypes: String,
+        limit: Int,
+        start: Int = 0,
+    ): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
-            "&Genres=${FormEncoding.encode(genre)}&Limit=$limit&Fields=${fields()}"
+            "&Genres=${FormEncoding.encode(genre)}&SortBy=SortName&SortOrder=Ascending" +
+            "&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
-    fun byType(baseUrl: String, userId: String, itemTypes: String, limit: Int): String =
+    fun byType(
+        baseUrl: String,
+        userId: String,
+        itemTypes: String,
+        limit: Int,
+        start: Int = 0,
+    ): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
-            "&SortBy=SortName&SortOrder=Ascending&Limit=$limit&Fields=${fields()}"
+            "&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
-    fun genreList(baseUrl: String, userId: String, itemTypes: String): String =
+    fun genreList(baseUrl: String, userId: String, itemTypes: String, start: Int = 0, limit: Int = 200): String =
         "${baseUrl.trimEnd('/')}/Genres?UserId=${FormEncoding.encode(userId)}" +
-            "&Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}&SortBy=SortName&Limit=40"
+            "&Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&SortBy=SortName&StartIndex=$start&Limit=$limit"
 
     fun item(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}?Fields=${detailFields()}"
@@ -548,10 +582,10 @@ object JellyfinUrls {
     fun favorite(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/FavoriteItems/${FormEncoding.encode(itemId)}"
 
-    fun favorites(baseUrl: String, userId: String, limit: Int = 80): String =
+    fun favorites(baseUrl: String, userId: String, limit: Int = 200, start: Int = 0): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?Recursive=true&Filters=IsFavorite&IncludeItemTypes=Movie,Series,Episode" +
-            "&SortBy=SortName&Limit=$limit&Fields=${fields()}"
+            "&SortBy=SortName&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
     fun segments(baseUrl: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/MediaSegments/${FormEncoding.encode(itemId)}"
@@ -559,15 +593,27 @@ object JellyfinUrls {
     fun playbackInfo(baseUrl: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/PlaybackInfo"
 
-    fun seriesSearch(baseUrl: String, userId: String, query: String): String =
+    fun seriesSearch(
+        baseUrl: String,
+        userId: String,
+        query: String,
+        limit: Int = 200,
+        start: Int = 0,
+    ): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +
-            "&IncludeItemTypes=Series&Limit=8&Fields=${fields()}"
+            "&IncludeItemTypes=Series&SortBy=SortName&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
-    fun search(baseUrl: String, userId: String, query: String): String =
+    fun search(
+        baseUrl: String,
+        userId: String,
+        query: String,
+        limit: Int = 200,
+        start: Int = 0,
+    ): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?SearchTerm=${FormEncoding.encode(query)}&Recursive=true" +
-            "&IncludeItemTypes=Movie,Series,Episode&Limit=40&Fields=${fields()}"
+            "&IncludeItemTypes=Movie,Series,Episode&SortBy=SortName&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
     fun publicInfo(baseUrl: String): String = "${baseUrl.trimEnd('/')}/System/Info/Public"
 

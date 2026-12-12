@@ -128,7 +128,9 @@ object PlexParsing {
             val kind = when (type) {
                 "movie" -> CollectionKind.MOVIES
                 "show" -> CollectionKind.SHOWS
-                else -> return@mapNotNull null
+                "home" -> CollectionKind.HOME
+                "photo", "artist" -> return@mapNotNull null
+                else -> CollectionKind.MIXED
             }
             Library(id = key, name = text(obj, "title") ?: "Library", kind = kind)
         }
