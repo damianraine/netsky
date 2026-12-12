@@ -48,8 +48,12 @@ import tv.netsky.core.jellyfin.JellyfinPlayback
 import tv.netsky.core.jellyfin.JellyfinPlaybackReport
 import tv.netsky.core.jellyfin.JellyfinUrls
 import tv.netsky.core.jellyfin.PlaybackReportKind
+import tv.netsky.core.jellyfin.JellyfinItemPages
+import tv.netsky.core.jellyfin.JellyfinNamePages
+import tv.netsky.core.jellyfin.ParsedItems
 import tv.netsky.core.jellyfin.StreamRequest
 import tv.netsky.core.jellyfin.jellyfinItemTypes
+import tv.netsky.core.plex.PlexPages
 import kotlinx.serialization.json.JsonElement
 import tv.netsky.core.model.Airing
 import tv.netsky.core.model.CollectionKind
@@ -545,10 +549,10 @@ class Backend(
         }
         rows = OnDemandCatalog.arrange(lead + rows, settings.homeOrder)
         val movieGenres = runCatching {
-            JellyfinParsing.parseNames(get(JellyfinUrls.genreList(session.baseUrl, session.userId, "Movie"), headers))
+            jellyfinAllGenreNames(session, headers, "Movie")
         }.getOrDefault(emptyList())
         val showGenres = runCatching {
-            JellyfinParsing.parseNames(get(JellyfinUrls.genreList(session.baseUrl, session.userId, "Series"), headers))
+            jellyfinAllGenreNames(session, headers, "Series")
         }.getOrDefault(emptyList())
         OnDemandHome(
             serverName = session.serverName,
@@ -572,20 +576,13 @@ class Backend(
                 themed(stored, headers, listOf("Halloween"), "Halloween", Halloween::matches)
             name.equals("Bonfire", ignoreCase = true) || name.equals("Bonfire Night", ignoreCase = true) ->
                 themed(stored, headers, listOf("Bonfire"), "Bonfire", Bonfire::matches)
-            name.equals("Movies", ignoreCase = true) ->
-                JellyfinParsing.parseItems(get(JellyfinUrls.byType(stored.baseUrl, stored.userId, "Movie", 80), headers)).items
-            name.equals("TV", ignoreCase = true) ->
-                JellyfinParsing.parseItems(get(JellyfinUrls.byType(stored.baseUrl, stored.userId, "Series", 80), headers)).items
+            name.equals("Movies", ignoreCase = true) -> jellyfinAllByType(stored, headers, "Movie")
+            name.equals("TV", ignoreCase = true) -> jellyfinAllByType(stored, headers, "Series")
             name.startsWith("movie:") ->
-                JellyfinParsing.parseItems(
-                    get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name.substringAfter(":"), "Movie", 80), headers),
-                ).items
+                jellyfinAllByGenre(stored, headers, name.substringAfter(":"), "Movie")
             name.startsWith("series:") ->
-                JellyfinParsing.parseItems(
-                    get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name.substringAfter(":"), "Series", 80), headers),
-                ).items
-            else ->
-                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, name, 80), headers)).items
+                jellyfinAllByGenre(stored, headers, name.substringAfter(":"), "Series")
+            else -> jellyfinAllByGenre(stored, headers, name)
         }
         fetched.distinctBy { it.id }
     }
@@ -815,25 +812,17 @@ class Backend(
     ): List<MediaItem> {
         val found = mutableListOf<MediaItem>()
         listOf("Christmas", "Xmas", "Holiday").forEach { genre ->
-            found += runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, 80), headers)).items
-            }.getOrDefault(emptyList())
+            found += runCatching { jellyfinAllByGenre(stored, headers, genre) }.getOrDefault(emptyList())
         }
         listOf("Christmas", "Xmas", "Claus").forEach { query ->
-            found += runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
-            }.getOrDefault(emptyList())
+            found += runCatching { jellyfinAllSearch(stored, headers, query) }.getOrDefault(emptyList())
         }
         Christmas.extraMovieSearches.forEach { query ->
-            found += runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
-            }.getOrDefault(emptyList())
+            found += runCatching { jellyfinAllSearch(stored, headers, query) }.getOrDefault(emptyList())
         }
         val seriesIds = linkedSetOf<String>()
         Christmas.extraTvSearches.forEach { query ->
-            val hits = runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
-            }.getOrDefault(emptyList())
+            val hits = runCatching { jellyfinAllSearch(stored, headers, query) }.getOrDefault(emptyList())
             found += hits
             hits.filter { it.type == MediaType.SERIES }.forEach { series ->
                 seriesIds += series.id
@@ -855,13 +844,9 @@ class Backend(
     ): List<MediaItem> {
         val found = mutableListOf<MediaItem>()
         genres.forEach { genre ->
-            found += runCatching {
-                JellyfinParsing.parseItems(get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, 80), headers)).items
-            }.getOrDefault(emptyList())
+            found += runCatching { jellyfinAllByGenre(stored, headers, genre) }.getOrDefault(emptyList())
         }
-        found += runCatching {
-            JellyfinParsing.parseItems(get(JellyfinUrls.search(stored.baseUrl, stored.userId, query), headers)).items
-        }.getOrDefault(emptyList())
+        found += runCatching { jellyfinAllSearch(stored, headers, query) }.getOrDefault(emptyList())
         return found.filter(matches).distinctBy { it.id }
     }
 
@@ -900,17 +885,13 @@ class Backend(
     suspend fun shelf(kind: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext plexShelf(stored, kind)
-        JellyfinParsing.parseItems(
-            get(JellyfinUrls.byType(stored.baseUrl, stored.userId, kind, 400), jellyfinHeaders(stored.accessToken)),
-        ).items
+        jellyfinAllByType(stored, jellyfinHeaders(stored.accessToken), kind)
     }
 
     suspend fun favorites(): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext plexFavorites(stored)
-        JellyfinParsing.parseItems(
-            get(JellyfinUrls.favorites(stored.baseUrl, stored.userId), jellyfinHeaders(stored.accessToken)),
-        ).items
+        jellyfinAllFavorites(stored, jellyfinHeaders(stored.accessToken))
     }
 
     suspend fun segments(itemId: String?): List<tv.netsky.core.jellyfin.SegmentMark> = withContext(Dispatchers.IO) {
@@ -926,9 +907,7 @@ class Backend(
     suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val session = requireJellyfin()
         if (session.product == "plex") return@withContext plexSearch(session, query)
-        JellyfinParsing.parseItems(
-            get(JellyfinUrls.search(session.baseUrl, session.userId, query), jellyfinHeaders(session.accessToken)),
-        ).items
+        jellyfinAllSearch(session, jellyfinHeaders(session.accessToken), query)
     }
 
     suspend fun guide(): GuideSnapshot = withContext(Dispatchers.IO) {
@@ -1007,15 +986,13 @@ class Backend(
             }
         }
         val hits = runCatching {
-            JellyfinParsing.parseItems(get(JellyfinUrls.seriesSearch(stored.baseUrl, stored.userId, "Friends"), headers)).items
+            jellyfinAllSeriesSearch(stored, headers, "Friends", maxItems = 32)
         }.getOrDefault(emptyList())
         hits.filter { it.type == MediaType.SERIES }.forEach { series ->
             if (SurfShows.friends(series.title)) found += episodesOf(series)
         }
         val comedy = runCatching {
-            JellyfinParsing.parseItems(
-                get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, "Comedy", "Series", 8), headers),
-            ).items
+            jellyfinAllByGenre(stored, headers, "Comedy", "Series", maxItems = 32)
         }.getOrDefault(emptyList())
         comedy.filter { it.type == MediaType.SERIES }.take(8).forEach { series ->
             if (SurfShows.friends(series.title) || SurfShows.inbetweeners(series.title)) return@forEach
@@ -1035,7 +1012,7 @@ class Backend(
         onProgress: (String) -> Unit,
     ): List<MediaItem> {
         val series = tv.netsky.core.catalog.SurfCatalogue.byLetter(
-            allLibraryItems(stored, headers, libraryId, "Series", cap = 2_000)
+            allLibraryItems(stored, headers, libraryId, "Series")
                 .filter { it.id.isNotBlank() }
                 .distinctBy { it.id },
         )
@@ -1049,9 +1026,7 @@ class Backend(
                 async {
                     gate.withPermit {
                         val raw = runCatching {
-                            JellyfinParsing.parseItems(
-                                get(JellyfinUrls.seriesEpisodes(stored.baseUrl, stored.userId, show.id), headers),
-                            ).items
+                            jellyfinAllSeriesEpisodes(stored, headers, show.id)
                         }.getOrDefault(emptyList())
                         if (raw.isNotEmpty()) {
                             perShow[index] = raw.map { episode ->
@@ -1079,38 +1054,111 @@ class Backend(
         headers: Map<String, String>,
         libraryId: String,
         itemTypes: String,
-        cap: Int = 8_000,
+        cap: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = jellyfinAllLibraryItems(stored, headers, libraryId, itemTypes, cap)
+
+    private fun jellyfinFetchPage(
+        headers: Map<String, String>,
+        urlFor: (start: Int, limit: Int) -> String,
+    ): (Int, Int) -> ParsedItems? = { start, limit ->
+        runCatching {
+            JellyfinParsing.parseItems(get(urlFor(start, limit), headers))
+        }.getOrNull()
+    }
+
+    private fun jellyfinAllLibraryItems(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        libraryId: String,
+        itemTypes: String,
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.libraryItems(stored.baseUrl, stored.userId, libraryId, itemTypes, s, l)
+        }(start, limit)
+    }
+
+    private fun jellyfinAllByType(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        itemTypes: String,
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.byType(stored.baseUrl, stored.userId, itemTypes, l, s)
+        }(start, limit)
+    }
+
+    private fun jellyfinAllByGenre(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        genre: String,
+        itemTypes: String = "Movie,Series,Episode",
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, itemTypes, l, s)
+        }(start, limit)
+    }
+
+    private fun jellyfinAllSearch(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        query: String,
+        maxItems: Int = Int.MAX_VALUE,
     ): List<MediaItem> {
-        val pageSize = 200
-        val found = mutableListOf<MediaItem>()
-        val seen = HashSet<String>()
-        var start = 0
-        while (found.size < cap) {
-            val limit = minOf(pageSize, cap - found.size)
-            val raw = runCatching {
-                get(
-                    JellyfinUrls.libraryItems(
-                        stored.baseUrl,
-                        stored.userId,
-                        libraryId,
-                        itemTypes,
-                        start,
-                        limit,
-                    ),
-                    headers,
-                )
-            }.getOrNull() ?: break
-            val page = JellyfinParsing.page(raw, start)
-            if (page.items.isEmpty()) break
-            val fresh = page.items.filter { it.id.isNotBlank() && seen.add(it.id) }
-            if (fresh.isEmpty()) break
-            found += fresh
-            if (found.size >= cap) break
-            val more = page.total > start + page.items.size
-            if (!more && page.items.size < limit) break
-            start += page.items.size
+        if (query.isBlank()) return emptyList()
+        return JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+            jellyfinFetchPage(headers) { s, l ->
+                JellyfinUrls.search(stored.baseUrl, stored.userId, query, l, s)
+            }(start, limit)
         }
-        return found
+    }
+
+    private fun jellyfinAllSeriesSearch(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        query: String,
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> {
+        if (query.isBlank()) return emptyList()
+        return JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+            jellyfinFetchPage(headers) { s, l ->
+                JellyfinUrls.seriesSearch(stored.baseUrl, stored.userId, query, l, s)
+            }(start, limit)
+        }
+    }
+
+    private fun jellyfinAllFavorites(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.favorites(stored.baseUrl, stored.userId, l, s)
+        }(start, limit)
+    }
+
+    private fun jellyfinAllGenreNames(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        itemTypes: String,
+    ): List<String> = JellyfinNamePages.collect { start, limit ->
+        runCatching {
+            JellyfinParsing.parseNameList(
+                get(JellyfinUrls.genreList(stored.baseUrl, stored.userId, itemTypes, start, limit), headers),
+            )
+        }.getOrNull()
+    }
+
+    private fun jellyfinAllSeriesEpisodes(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        seriesId: String,
+    ): List<MediaItem> = JellyfinItemPages.collect { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.seriesEpisodes(stored.baseUrl, stored.userId, seriesId, s, l)
+        }(start, limit)
     }
 
     fun downloadRequest(item: MediaItem): Pair<String, Map<String, String>> {
@@ -1232,26 +1280,29 @@ class Backend(
     }
 
     private fun plexShelf(stored: StoredJellyfin, kind: String): List<MediaItem> {
-        val type = if (kind.equals("Movie", ignoreCase = true)) 1 else 2
+        val movies = kind.equals("Movie", ignoreCase = true)
+        val type = if (movies) 1 else 2
         return plexLibraries(stored).flatMap { library ->
-            if ((type == 1 && library.kind != tv.netsky.core.model.CollectionKind.MOVIES) ||
-                (type == 2 && library.kind != tv.netsky.core.model.CollectionKind.SHOWS)
-            ) {
-                emptyList()
-            } else {
-                plexCollect(stored, library.id, type, 800)
+            val include = when (library.kind) {
+                CollectionKind.MOVIES -> movies
+                CollectionKind.SHOWS -> !movies
+                CollectionKind.MIXED, CollectionKind.HOME -> true
+                else -> false
             }
+            if (!include) emptyList() else plexCollect(stored, library.id, type)
         }.distinctBy { it.id }
     }
 
     private fun plexFavorites(stored: StoredJellyfin): List<MediaItem> =
         plexLibraries(stored).flatMap { library ->
-            val type = if (library.kind == tv.netsky.core.model.CollectionKind.MOVIES) 1 else 2
-            runCatching {
-                PlexParsing.metadata(
-                    get(PlexUrls.page(stored.baseUrl, library.id, type, 0, 80) + "&favorite=1", plexHeaders(stored)),
-                )
-            }.getOrDefault(emptyList())
+            val types = when (library.kind) {
+                CollectionKind.MOVIES -> listOf(1)
+                CollectionKind.SHOWS -> listOf(2)
+                else -> listOf(1, 2)
+            }
+            types.flatMap { type ->
+                plexCollect(stored, library.id, type, favorite = true)
+            }
         }.distinctBy { it.id }
 
     private fun plexSearch(stored: StoredJellyfin, query: String): List<MediaItem> {
@@ -1296,12 +1347,15 @@ class Backend(
     }
 
     private suspend fun plexRetro(stored: StoredJellyfin, onProgress: (String) -> Unit): List<RetroChannel> {
-        val libraries = plexLibraries(stored)
+        val libraries = plexLibraries(stored).filter { it.kind.isVideo }
         val items = linkedMapOf<String, List<MediaItem>>()
         libraries.forEachIndexed { index, library ->
             withContext(Dispatchers.Main) { onProgress("Loading ${library.name} (${index + 1} of ${libraries.size})") }
-            val type = if (library.kind == tv.netsky.core.model.CollectionKind.MOVIES) 1 else 4
-            items[library.id] = plexCollect(stored, library.id, type, 2_000)
+            items[library.id] = when (library.kind) {
+                CollectionKind.MOVIES -> plexCollect(stored, library.id, 1)
+                CollectionKind.SHOWS -> plexCollect(stored, library.id, 4)
+                else -> (plexCollect(stored, library.id, 1) + plexCollect(stored, library.id, 4)).distinctBy { it.id }
+            }
         }
         return RetroPlanner.build(
             RetroInput(
@@ -1315,21 +1369,22 @@ class Backend(
     private fun plexLibraries(stored: StoredJellyfin): List<tv.netsky.core.model.Library> =
         PlexParsing.sections(get(PlexUrls.sections(stored.baseUrl), plexHeaders(stored)))
 
-    private fun plexCollect(stored: StoredJellyfin, section: String, type: Int, cap: Int): List<MediaItem> {
-        val found = mutableListOf<MediaItem>()
-        var start = 0
-        while (found.size < cap) {
+    private fun plexCollect(
+        stored: StoredJellyfin,
+        section: String,
+        type: Int,
+        maxItems: Int = Int.MAX_VALUE,
+        favorite: Boolean = false,
+    ): List<MediaItem> {
+        val headers = plexHeaders(stored)
+        return PlexPages.collect(maxItems = maxItems) { start, size ->
+            val suffix = if (favorite) "&favorite=1" else ""
             val raw = runCatching {
-                get(PlexUrls.page(stored.baseUrl, section, type, start, 200), plexHeaders(stored))
-            }.getOrNull() ?: break
-            val page = PlexParsing.metadata(raw)
-            if (page.isEmpty()) break
-            found += page
-            start += page.size
-            val total = PlexParsing.total(raw)
-            if (page.size < 200 || (total > 0 && start >= total) || found.size >= cap) break
+                get(PlexUrls.page(stored.baseUrl, section, type, start, size) + suffix, headers)
+            }.getOrNull() ?: return@collect null
+            val items = PlexParsing.metadata(raw)
+            PlexPages.Page(items, PlexParsing.total(raw), start)
         }
-        return found.distinctBy { it.id }
     }
 
     private fun requireJellyfin(): StoredJellyfin {
