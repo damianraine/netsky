@@ -17,6 +17,7 @@ import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
 import tv.netsky.core.catalog.SurfPlayback
+import tv.netsky.core.playback.PlaybackRecovery
 import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
@@ -613,6 +614,72 @@ class CoreLogicTest {
         assertFalse(SurfPlayback.allowsUserSeek(PlayKind.RETRO))
         assertTrue(SurfPlayback.allowsUserSeek(PlayKind.ON_DEMAND))
         assertTrue(SurfPlayback.allowsUserSeek(PlayKind.LIVE))
+    }
+
+    @Test
+    fun playbackRecoveryRetriesCodecErrorsThenGivesUp() {
+        assertTrue(PlaybackRecovery.isRecoverableCodecError(PlaybackRecovery.ERROR_DECODING_FAILED))
+        assertFalse(PlaybackRecovery.isRecoverableCodecError(404))
+        var state = PlaybackRecovery.State()
+        val t0 = 1_000_000L
+        val pos = 248_000L
+        repeat(3) { attempt ->
+            val (next, decision) = PlaybackRecovery.planRecovery(
+                state,
+                nowMs = t0 + attempt * 1_000,
+                failurePositionMs = pos,
+                videoDecoderName = "OMX.MTK.VIDEO.DECODER.AVC",
+                hardwareDecoderFailed = true,
+            )
+            state = next
+            assertTrue(decision is PlaybackRecovery.Decision.Retry)
+            assertTrue(next.preferSoftwareVideoDecoder)
+        }
+        val (afterMax, finalDecision) = PlaybackRecovery.planRecovery(
+            state,
+            nowMs = t0 + 4_000,
+            failurePositionMs = pos,
+            videoDecoderName = "OMX.MTK.VIDEO.DECODER.AVC",
+            hardwareDecoderFailed = true,
+        )
+        assertTrue(finalDecision is PlaybackRecovery.Decision.GiveUp)
+        assertEquals(4, afterMax.attemptsInWindow)
+    }
+
+    @Test
+    fun playbackRecoveryNudgesForwardWhenFailureRepeatsAtSamePosition() {
+        var state = PlaybackRecovery.State()
+        val pos = 100_000L
+        val (_, first) = PlaybackRecovery.planRecovery(
+            state,
+            nowMs = 0L,
+            failurePositionMs = pos,
+            videoDecoderName = "OMX.MTK.VIDEO.DECODER.AVC",
+            hardwareDecoderFailed = true,
+        )
+        val firstRetry = first as PlaybackRecovery.Decision.Retry
+        assertEquals(pos, firstRetry.resumePositionMs)
+        state = PlaybackRecovery.State(
+            attemptsInWindow = 1,
+            lastFailurePositionMs = pos,
+            preferSoftwareVideoDecoder = true,
+        )
+        val (_, second) = PlaybackRecovery.planRecovery(
+            state,
+            nowMs = 500L,
+            failurePositionMs = pos + 20,
+            videoDecoderName = "c2.android.avc.decoder",
+            hardwareDecoderFailed = false,
+        )
+        val secondRetry = second as PlaybackRecovery.Decision.Retry
+        assertEquals(pos + 20 + PlaybackRecovery.NUDGE_MS, secondRetry.resumePositionMs)
+    }
+
+    @Test
+    fun playbackRecoveryRecognisesSoftwareDecoders() {
+        assertTrue(PlaybackRecovery.looksLikeSoftwareDecoder("c2.android.avc.decoder"))
+        assertTrue(PlaybackRecovery.looksLikeSoftwareDecoder("OMX.google.h264.decoder"))
+        assertFalse(PlaybackRecovery.looksLikeSoftwareDecoder("OMX.MTK.VIDEO.DECODER.AVC"))
     }
 
     @Test
