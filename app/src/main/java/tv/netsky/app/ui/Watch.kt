@@ -2249,49 +2249,21 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     }
     val scope = rememberCoroutineScope()
     val surfLinear = !tv.netsky.core.catalog.SurfPlayback.allowsUserSeek(spec.kind)
-    val player = remember(spec.url, spec.localFile) {
+    var preferSoftwareVideo by remember(spec.url) { mutableStateOf(false) }
+    var recoveryState by remember(spec.url) { mutableStateOf(tv.netsky.core.playback.PlaybackRecovery.State()) }
+    var recoveryResumeMs by remember(spec.url) { mutableLongStateOf(-1L) }
+    var playerGeneration by remember(spec.url) { mutableIntStateOf(0) }
+    val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
+    val player = remember(spec.url, spec.localFile, preferSoftwareVideo, playerGeneration) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
-        val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
-        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
-            .apply {
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    // ON, not PREFER. AC-3 stays on the stick. FFmpeg is only eligible for sound the stick cannot decode.
-                    setExtensionRendererMode(
-                        androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
-                    )
-                }
-            }
-        val load = if (live) {
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
-                .setBackBuffer(10 * 60_000, true)
-                .build()
-        } else {
-            androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
-                .setTargetBufferBytes(48 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .setBackBuffer(5 * 60_000, true)
-                .build()
-        }
-        ExoPlayer.Builder(context)
-            .setRenderersFactory(renderers)
-            .setLoadControl(load)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
-            .build()
-            .also { built ->
-                built.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                built.setAudioAttributes(
-                    androidx.media3.common.AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(),
-                    true,
-                )
-            }
+        tv.netsky.app.playback.NetSkyExo.buildPlayer(
+            context = context,
+            dataSourceFactory = dataSource,
+            live = live,
+            preferSoftwareVideoDecoder = preferSoftwareVideo,
+        )
     }
-    DisposableEffect(player, spec.url) {
+    DisposableEffect(player, spec.url, recoveryResumeMs) {
         val subtitles = spec.subtitles.map { track ->
             ExoItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
                 .setMimeType(MimeTypes.TEXT_VTT)
@@ -2307,7 +2279,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             ExoItem.Builder().setUri(spec.url).setSubtitleConfigurations(subtitles).build()
         }
         player.setMediaItem(item)
-        val resumeAt = if (spec.directPlay && spec.startMs > 15_000) spec.startMs - 10_000 else spec.startMs
+        val resumeAt = when {
+            recoveryResumeMs >= 0 -> recoveryResumeMs
+            spec.directPlay && spec.startMs > 15_000 -> spec.startMs - 10_000
+            else -> spec.startMs
+        }
         if (resumeAt > 0) player.seekTo(resumeAt)
         player.prepare()
         player.playWhenReady = true
@@ -2437,8 +2413,33 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                playbackError = playbackDenial(error)
-                player.pause()
+                if (!tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode)) {
+                    playbackError = playbackDenial(error)
+                    player.pause()
+                    return
+                }
+                val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+                val hwVideo = videoDecoder != null &&
+                    !tv.netsky.core.playback.PlaybackRecovery.looksLikeSoftwareDecoder(videoDecoder!!)
+                val (nextRecovery, decision) = tv.netsky.core.playback.PlaybackRecovery.planRecovery(
+                    state = recoveryState,
+                    nowMs = System.currentTimeMillis(),
+                    failurePositionMs = failureAt,
+                    videoDecoderName = videoDecoder,
+                    hardwareDecoderFailed = hwVideo,
+                )
+                recoveryState = nextRecovery
+                when (decision) {
+                    tv.netsky.core.playback.PlaybackRecovery.Decision.GiveUp -> {
+                        playbackError = playbackDenial(error)
+                        player.pause()
+                    }
+                    is tv.netsky.core.playback.PlaybackRecovery.Decision.Retry -> {
+                        if (decision.preferSoftwareVideoDecoder) preferSoftwareVideo = true
+                        recoveryResumeMs = decision.resumePositionMs
+                        playerGeneration += 1
+                    }
+                }
             }
         }
         val analytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
@@ -3308,7 +3309,7 @@ private fun playbackDenial(error: PlaybackException): String = when (error.error
     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
     PlaybackException.ERROR_CODE_DECODING_FAILED,
     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-    -> "This television cannot decode that file."
+    -> "This television could not keep decoding that file, even after retries."
     else -> "Playback was denied. ${error.errorCodeName}"
 }
 
