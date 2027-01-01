@@ -30,7 +30,8 @@ object NetSkyExo {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(decoderSelector(preferSoftwareVideoDecoder))
         val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = subtitleOffDefaults(buildUponParameters())
+            val tuning = buildUponParameters().also { subtitleOffDefaults(it) }
+            parameters = tuning
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .setExceedAudioConstraintsIfNecessary(true)
                 .setExceedVideoConstraintsIfNecessary(true)
@@ -77,13 +78,14 @@ object NetSkyExo {
             }
     }
 
-    fun subtitleOffDefaults(builder: TrackSelectionParameters.Builder): TrackSelectionParameters.Builder =
+    fun subtitleOffDefaults(builder: TrackSelectionParameters.Builder) {
         builder
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setIgnoredTextSelectionFlags(SubtitleSelection.ignoredFlagsWhenOff())
             .setSelectUndeterminedTextLanguage(false)
             .setSelectTextByDefault(false)
+    }
 
     private fun decoderSelector(preferSoftwareVideo: Boolean): MediaCodecSelector {
         if (!preferSoftwareVideo) return NoTunnelingSelector
