@@ -33,6 +33,8 @@ import tv.netsky.app.data.SeriesStore
 import tv.netsky.app.data.Session
 import tv.netsky.app.data.SettingsStore
 import tv.netsky.app.data.ShelfStore
+import tv.netsky.app.data.ThirdPartyHub
+import tv.netsky.app.data.ThirdPartyLaunch
 import tv.netsky.app.data.VaultStore
 import tv.netsky.app.ui.NetSkyRoot
 import tv.netsky.app.ui.NetSkyTheme
@@ -72,6 +74,7 @@ class AppContainer(context: android.content.Context) {
     val backend = Backend(context, session, settings, auth, http, series)
     val librarySocket = JellyfinLibrarySocket(scope, session.deviceId(), http)
     val catalog = CatalogHub(scope, backend, shelves, session, librarySocket, cache)
+    val thirdParty = ThirdPartyHub(scope, http, ThirdPartyLaunch.isAmazonTv(context))
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(http)) }
         .crossfade(true)

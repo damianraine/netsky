@@ -245,6 +245,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                 Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
                 Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
                 Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
+                Section.THIRD_PARTY -> ThirdPartyScreen(container)
                 Section.SETTINGS -> SettingsScreen(container, navigator)
             }
         }
@@ -259,6 +260,7 @@ private val Section.label: String
         Section.LIST -> "My List"
         Section.LIVE -> "Live"
         Section.RETRO -> "Surf"
+        Section.THIRD_PARTY -> "3rd Party"
         Section.SETTINGS -> "Settings"
     }
 
@@ -425,34 +427,6 @@ private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
             .drawBehind {
                 if (focused && keyboardFocus) drawChipFocusFill()
                 if (selected) drawChipSelectedUnderline(2.dp)
-            },
-    )
-}
-
-@Composable
-private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val keyboardFocus = keyboardFocusMode()
-    val lit = selected || (focused && keyboardFocus)
-    val interactionSource = rememberTvInteractionSource()
-    val scale = rememberTvScale(focused, interactionSource)
-    Text(
-        label,
-        color = if (lit) Color.White else Color(0xFFE8E8E8),
-        fontSize = 20.sp,
-        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
-        maxLines = 1,
-        modifier = Modifier
-            .scale(scale)
-            .handheldTouchTarget(handheldLayout())
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable(interactionSource = interactionSource)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(bottom = 8.dp)
-            .drawBehind {
-                if (focused && keyboardFocus) drawChipFocusFill()
-                if (selected) drawChipSelectedUnderline()
             },
     )
 }

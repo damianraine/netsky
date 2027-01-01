@@ -2,10 +2,12 @@ package tv.netsky.app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -15,8 +17,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -103,6 +109,34 @@ fun DrawScope.drawChipSelectedUnderline(height: Dp = ChipUnderlineHeight) {
         FocusRing,
         topLeft = Offset(0f, size.height - h),
         size = Size(size.width, h),
+    )
+}
+
+@Composable
+fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val keyboardFocus = keyboardFocusMode()
+    val lit = selected || (focused && keyboardFocus)
+    val interactionSource = rememberTvInteractionSource()
+    val scale = rememberTvScale(focused, interactionSource)
+    Text(
+        label,
+        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        fontSize = 20.sp,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .scale(scale)
+            .handheldTouchTarget(handheldLayout())
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .focusable(interactionSource = interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .padding(bottom = 8.dp)
+            .drawBehind {
+                if (focused && keyboardFocus) drawChipFocusFill()
+                if (selected) drawChipSelectedUnderline()
+            },
     )
 }
 

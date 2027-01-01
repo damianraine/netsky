@@ -58,7 +58,7 @@ sealed interface Route {
     data object Player : Route
 }
 
-enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, SETTINGS }
+enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, THIRD_PARTY, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }
@@ -175,7 +175,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
 }
 
 @Composable
-private fun Notice(
+internal fun Notice(
     title: String,
     body: String,
     confirm: String,
