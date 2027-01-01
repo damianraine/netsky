@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Surfing
@@ -67,6 +68,7 @@ private val NAV_ENTRIES = listOf(
     NavEntry("Home", Icons.Filled.Home, Section.HOME),
     NavEntry("Movies", Icons.Filled.Movie, Section.MOVIES),
     NavEntry("Shows", Icons.Filled.Tv, Section.SHOWS),
+    NavEntry("What's New", Icons.Filled.NewReleases, Section.WHATS_NEW),
     NavEntry("My List", Icons.AutoMirrored.Filled.List, Section.LIST),
     NavEntry("Live", Icons.Filled.LiveTv, Section.LIVE),
     NavEntry("Surf", Icons.Filled.Surfing, Section.RETRO),

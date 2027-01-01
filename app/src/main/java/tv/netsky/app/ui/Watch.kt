@@ -174,6 +174,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
             Section.HOME -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_HOME
             Section.MOVIES -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_MOVIES
             Section.SHOWS -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_SHOWS
+            Section.WHATS_NEW -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_WHATS_NEW
             else -> return@LaunchedEffect
         }
         container.catalog.onTrigger(trigger)
@@ -233,6 +234,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                     Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
                     Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
                     Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
+                    Section.WHATS_NEW -> WhatsNewScreen(container, navigator)
                     Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
                     Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
                     Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
@@ -249,6 +251,7 @@ private val Section.label: String
         Section.HOME -> "Home"
         Section.SHOWS -> "Shows"
         Section.MOVIES -> "Movies"
+        Section.WHATS_NEW -> "What's New"
         Section.LIST -> "My List"
         Section.LIVE -> "Live"
         Section.RETRO -> "Surf"
@@ -2146,6 +2149,9 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
     val scope = rememberCoroutineScope()
     var logo by remember(settings.live.freeLogoBaseUrl) { mutableStateOf(settings.live.freeLogoBaseUrl) }
     var xmltv by remember(settings.live.xmltvUrl) { mutableStateOf(settings.live.xmltvUrl) }
+    var tmdbKey by remember(settings.whatsNew.tmdbApiKeyOverride) { mutableStateOf(settings.whatsNew.tmdbApiKeyOverride) }
+    var seerrUrl by remember(settings.whatsNew.jellyseerrUrl) { mutableStateOf(settings.whatsNew.jellyseerrUrl) }
+    var seerrKey by remember(settings.whatsNew.jellyseerrApiKey) { mutableStateOf(settings.whatsNew.jellyseerrApiKey) }
     var folder by remember(settings.playback.downloadDirectory) { mutableStateOf(settings.playback.downloadDirectory) }
     var folderNote by remember { mutableStateOf<String?>(null) }
     val folderContext = androidx.compose.ui.platform.LocalContext.current
@@ -2204,6 +2210,27 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
                     container.settings.update { current ->
                         current.copy(live = current.live.copy(freeLogoBaseUrl = logo.trim(), xmltvUrl = xmltv.trim()))
                     }
+                }
+            }
+        }
+        item {
+            Text("What's New", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Text("TMDB powers movie rows and trailers. Jellyseerr adds a Request button.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            Field("TMDB API key", tmdbKey, secret = true) { tmdbKey = it }
+            Field("Jellyseerr URL", seerrUrl) { seerrUrl = it }
+            Field("Jellyseerr API key", seerrKey, secret = true) { seerrKey = it }
+            Pill("Keep discovery settings") {
+                scope.launch {
+                    container.settings.update { current ->
+                        current.copy(
+                            whatsNew = current.whatsNew.copy(
+                                tmdbApiKeyOverride = tmdbKey.trim(),
+                                jellyseerrUrl = seerrUrl.trim(),
+                                jellyseerrApiKey = seerrKey.trim(),
+                            ),
+                        )
+                    }
+                    container.whatsNew.refresh(force = true)
                 }
             }
         }

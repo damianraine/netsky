@@ -59,9 +59,10 @@ sealed interface Route {
     data object Search : Route
     data object Player : Route
     data class Person(val personId: String, val name: String = "") : Route
+    data class WhatsNewDetail(val kind: tv.netsky.core.whatsnew.PreviewKind, val tmdbId: Int, val title: String = "") : Route
 }
 
-enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, THIRD_PARTY, SETTINGS }
+enum class Section { HOME, SHOWS, MOVIES, WHATS_NEW, LIST, LIVE, RETRO, THIRD_PARTY, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }
@@ -175,6 +176,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
             Route.Search -> SearchScreen(container, navigator)
             Route.Player -> PlayerScreen(container, navigator)
             is Route.Person -> PersonScreen(container, navigator, route.personId, route.name)
+            is Route.WhatsNewDetail -> WhatsNewDetailScreen(container, navigator, route.kind, route.tmdbId, route.title)
         }
         if (opening) {
             Box(

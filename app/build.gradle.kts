@@ -18,6 +18,11 @@ android {
             ?: libs.versions.appVersionCode.get().toInt()
         versionName = providers.gradleProperty("netskyVersionName").orNull
             ?: libs.versions.appVersion.get()
+        val tmdbApiKey = providers.environmentVariable("TMDB_API_KEY")
+            .orElse(providers.gradleProperty("tmdbApiKey"))
+            .orElse("")
+            .getOrElse("")
+        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "")}\"")
     }
 
     signingConfigs {

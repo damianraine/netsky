@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1001,
+    "airdate": "2026-01-05",
+    "_embedded": {
+      "show": {
+        "id": 82,
+        "name": "Doctor Who",
+        "premiered": "2005-03-26",
+        "summary": "<p>Time traveler.</p>",
+        "externals": { "themoviedb": 78874 },
+        "genres": ["Drama", "Science-Fiction"],
+        "image": { "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/1/3603.jpg" }
+      }
+    }
+  }
+]
