@@ -37,7 +37,7 @@ import tv.netsky.app.data.UiScrollMemory
 const val TvFocusScale = 1.05f
 const val TvPressScale = 0.97f
 const val TvPressDurationMs = 80L
-const val MinTouchTarget = 48.dp
+val MinTouchTarget = 48.dp
 
 val ChipFocusFill: Color get() = Color.White.copy(alpha = 0.14f)
 val ChipFocusCorner = 8.dp
