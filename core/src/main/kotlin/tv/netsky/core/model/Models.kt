@@ -64,8 +64,6 @@ data class MediaItem(
     /** Jellyfin Status on a series — Continuing, Ended, and so on. */
     val seriesStatus: String? = null,
     val people: List<Credit> = emptyList(),
-    val tmdbId: String? = null,
-    val imdbId: String? = null,
     /** Short picture facts for the detail page. Empty on shelf rows. */
     val resolution: String? = null,
     val videoCodec: String? = null,
@@ -74,6 +72,7 @@ data class MediaItem(
     val subtitleExtra: Int = 0,
     /** TMDB id from Jellyfin ProviderIds when the server sends it. */
     val tmdbId: Int? = null,
+    val imdbId: String? = null,
 )
 
 @Serializable

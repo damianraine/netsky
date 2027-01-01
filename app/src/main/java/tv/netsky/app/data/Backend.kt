@@ -682,13 +682,13 @@ class Backend(
             }
         }
         if (tmdb.enabled()) {
-            var tmdbShowId = item.tmdbId
+            var tmdbShowId = item.tmdbId?.toString()
             if (tmdbShowId.isNullOrBlank()) {
                 item.imdbId?.let { tmdb.tmdbIdForImdb(it) }?.let { tmdbShowId = it }
             }
             if (item.type == MediaType.EPISODE && tmdbShowId.isNullOrBlank()) {
                 item.seriesId?.let { fetchItem(it) }?.let { series ->
-                    tmdbShowId = series.tmdbId ?: series.imdbId?.let { tmdb.tmdbIdForImdb(it) }
+                    tmdbShowId = series.tmdbId?.toString() ?: series.imdbId?.let { tmdb.tmdbIdForImdb(it) }
                 }
             }
             if (!tmdbShowId.isNullOrBlank()) {

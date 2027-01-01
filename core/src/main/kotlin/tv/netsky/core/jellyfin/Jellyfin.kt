@@ -465,14 +465,13 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
         seriesStatus = status?.trim()?.ifBlank { null }?.takeIf { mediaType == MediaType.SERIES },
         people = fullCredits(people),
-        tmdbId = providerIds["Tmdb"]?.ifBlank { null } ?: providerIds["tmdb"]?.ifBlank { null },
-        imdbId = providerIds["Imdb"]?.ifBlank { null } ?: providerIds["imdb"]?.ifBlank { null },
         resolution = facts.resolution,
         videoCodec = facts.video,
         audioLabel = facts.audio,
         subtitleLabel = facts.subtitles,
         subtitleExtra = facts.extra,
         tmdbId = providerIds.tmdbId(),
+        imdbId = providerIds["Imdb"]?.ifBlank { null } ?: providerIds["imdb"]?.ifBlank { null },
     )
 }
 
