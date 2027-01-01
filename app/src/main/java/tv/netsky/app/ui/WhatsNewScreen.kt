@@ -60,7 +60,7 @@ import tv.netsky.core.whatsnew.WishlistEntry
 fun WhatsNewScreen(container: AppContainer, navigator: Navigator) {
     val snapshot by container.whatsNew.snapshot.collectAsStateWithLifecycle()
     val loading by container.whatsNew.loading.collectAsStateWithLifecycle()
-  var onlyMissing by remember { mutableStateOf(true) }
+    var onlyMissing by remember { mutableStateOf(true) }
     val movies by container.catalog.movies.collectAsStateWithLifecycle()
     val shows by container.catalog.shows.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -74,7 +74,7 @@ fun WhatsNewScreen(container: AppContainer, navigator: Navigator) {
     }
     val wishlistItems = container.wishlist.all().map { entry ->
         snapshot?.rows?.flatMap { it.items }?.find { it.tmdbId == entry.tmdbId && it.kind == entry.kind }
-            ?: PreviewItem(entry.kind, entry.tmdbId, null, entry.title, entry.year, posterPath = entry.posterPath)
+            ?: PreviewItem(entry.kind, entry.tmdbId, title = entry.title, year = entry.year, posterPath = entry.posterPath)
     }
     if (snapshot == null && loading) {
         StatusLine("Loading what's new")
@@ -213,7 +213,7 @@ fun WhatsNewDetailScreen(
         }
     }
     val seedItem = remember(kind, tmdbId, titleHint) {
-        PreviewItem(kind, tmdbId, null, titleHint.ifBlank { "…" }, null)
+        PreviewItem(kind, tmdbId, title = titleHint.ifBlank { "…" })
     }
     LaunchedEffect(tmdbId, kind, movies, shows) {
         detail = container.whatsNew.loadDetail(seedItem, movies, shows)

@@ -36,6 +36,8 @@ import tv.netsky.app.data.ShelfStore
 import tv.netsky.app.data.ThirdPartyHub
 import tv.netsky.app.data.ThirdPartyLaunch
 import tv.netsky.app.data.VaultStore
+import tv.netsky.app.data.WhatsNewHub
+import tv.netsky.app.data.WishlistStore
 import tv.netsky.app.BuildConfig
 import tv.netsky.app.ui.NetSkyRoot
 import tv.netsky.app.ui.NetSkyTheme
