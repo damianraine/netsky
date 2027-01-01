@@ -3,6 +3,7 @@ package tv.netsky.app.playback
 import android.content.Context
 import android.os.Build
 import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -76,7 +77,7 @@ object NetSkyExo {
             }
     }
 
-    fun subtitleOffDefaults(builder: DefaultTrackSelector.Parameters.Builder): DefaultTrackSelector.Parameters.Builder =
+    fun subtitleOffDefaults(builder: TrackSelectionParameters.Builder): TrackSelectionParameters.Builder =
         builder
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
