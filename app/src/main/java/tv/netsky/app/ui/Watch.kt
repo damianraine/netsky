@@ -1048,7 +1048,13 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         }
                     }
                 }
-                CreditsBlock(episode?.people?.ifEmpty { current.people } ?: current.people, container, navigator, preview)
+                val epCredits = episode ?: current
+                var episodeCast by remember(epCredits.id) { mutableStateOf(epCredits.people) }
+                LaunchedEffect(epCredits.id, preview) {
+                    episodeCast = if (preview) epCredits.people
+                    else runCatching { container.backend.itemCredits(epCredits) }.getOrDefault(epCredits.people)
+                }
+                CreditsBlock(episodeCast, container, navigator, preview)
             }
         }
     }
