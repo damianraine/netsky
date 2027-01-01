@@ -183,6 +183,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     }
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp >= 720
+    val touchLayout = rememberTouchLayout()
     LaunchedEffect(section) {
         navigator.sectionAtRoot = true
         navigator.subBackHandler = null
@@ -469,7 +470,7 @@ internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun NavChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun NavChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Text(
         label,
