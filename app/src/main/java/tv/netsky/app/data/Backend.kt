@@ -298,6 +298,9 @@ data class PlaybackSpec(
     val surfChannel: Int? = null,
     val surfSlotStartMs: Long? = null,
     val endSeasonWarning: EndSeasonWarning.Level? = null,
+    val container: String? = null,
+    val audioStreamIndex: Int? = null,
+    val alternateAudioStreamIndices: List<Int> = emptyList(),
 ) {
     override fun toString(): String = "PlaybackSpec(title=$title, kind=$kind)"
 }
@@ -660,29 +663,18 @@ class Backend(
             JellyfinPlayback.choose(raw, stored.baseUrl, item.id, direct, startMs)
         }.getOrNull()
         val upNext = nextEpisode(stored, item, headers)
-        val original = JellyfinUrls.stream(
-            StreamRequest(
-                baseUrl = stored.baseUrl,
-                itemId = item.id,
-                mediaSourceId = choice?.mediaSourceId ?: item.mediaSourceId,
-                startMs = 0,
-                compatible = false,
-                maxBitrate = bitrate,
-            ),
-        )
         if (choice != null) {
-            val sharp = direct
             val (headline, line) = playbackNames(item)
             return@withContext PlaybackSpec(
                 title = headline,
                 subtitle = line,
-                url = if (sharp) original else choice.url,
+                url = choice.url,
                 headers = headers,
-                startMs = if (sharp) startMs else choice.startMs,
+                startMs = if (direct || choice.direct) startMs.coerceAtLeast(0) else choice.startMs,
                 kind = PlayKind.ON_DEMAND,
                 itemId = item.id,
                 mediaSourceId = choice.mediaSourceId ?: item.mediaSourceId,
-                directPlay = sharp || choice.direct,
+                directPlay = direct || choice.direct,
                 playSessionId = choice.playSessionId,
                 subtitles = choice.subtitles,
                 audio = choice.audio,
@@ -690,6 +682,9 @@ class Backend(
                 chapters = choice.chapters,
                 upNext = upNext,
                 endSeasonWarning = warning,
+                container = choice.container,
+                audioStreamIndex = choice.audioStreamIndex,
+                alternateAudioStreamIndices = choice.alternateAudioStreamIndices,
             )
         }
         val (headline, line) = playbackNames(item)
@@ -767,6 +762,7 @@ class Backend(
     suspend fun reportPlayback(spec: PlaybackSpec, kind: PlaybackReportKind, positionMs: Long, paused: Boolean = false) {
         val itemId = spec.itemId ?: return
         if (spec.localFile != null) return
+        if (!tv.netsky.core.catalog.SurfPlayback.reportsPlaybackToBackend(spec.kind, spec.surfChannel)) return
         val stored = session.vault.value.jellyfin ?: return
         if (stored.product == "plex") {
             val state = when {

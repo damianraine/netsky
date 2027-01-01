@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import tv.netsky.core.json.NetSkyJson
+import tv.netsky.core.playback.DirectPlayAudio
 
 data class RemoteSubtitle(
     val label: String,
@@ -45,13 +46,16 @@ data class PlayChoice(
     val chapters: List<ChapterMark> = emptyList(),
     /** Seek the local player here. Zero when the server stream already starts at the resume point. */
     val startMs: Long,
+    val container: String? = null,
+    val audioStreamIndex: Int? = null,
+    val alternateAudioStreamIndices: List<Int> = emptyList(),
 )
 
 object JellyfinPlayback {
     fun requestJson(userId: String, startMs: Long, maxBitrate: Int = 120_000_000): String {
         val ticks = startMs.coerceAtLeast(0) * 10_000
         val bitrate = maxBitrate.coerceAtLeast(40_000_000)
-        return """{"UserId":${json(userId)},"MaxStreamingBitrate":$bitrate,"StartTimeTicks":$ticks,"AutoOpenLiveStream":false,"DeviceProfile":{"MaxStreamingBitrate":$bitrate,"MaxStaticBitrate":$bitrate,"DirectPlayProfiles":[{"Type":"Video","Container":"mp4,mkv,avi,ts,mpegts,m4v,mov,webm","VideoCodec":"h264,hevc,h265,vp9,av1,mpeg2video,mpeg4","AudioCodec":"aac,mp3,ac3,eac3,opus,flac,vorbis,truehd,dts,dca,pcm,alac,mlp"}],"TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"6"}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"},{"Format":"srt","Method":"External"},{"Format":"subrip","Method":"External"},{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"},{"Format":"vtt","Method":"Embed"},{"Format":"srt","Method":"Embed"},{"Format":"subrip","Method":"Embed"},{"Format":"ass","Method":"Embed"},{"Format":"ssa","Method":"Embed"},{"Format":"pgssub","Method":"Embed"},{"Format":"dvdsub","Method":"Embed"},{"Format":"idx","Method":"Embed"}]}}"""
+        return """{"UserId":${json(userId)},"MaxStreamingBitrate":$bitrate,"StartTimeTicks":$ticks,"AutoOpenLiveStream":false,"DeviceProfile":{"MaxStreamingBitrate":$bitrate,"MaxStaticBitrate":$bitrate,"DirectPlayProfiles":[{"Type":"Video","Container":"mp4,mkv,avi,ts,mpegts,m2ts,m4v,mov,webm,wtv,mpeg,mpg","VideoCodec":"h264,hevc,h265,vp9,av1,mpeg2video,mpeg4,mpeg4video,msmpeg4v3,vc1,wmv3,wmv","AudioCodec":"aac,mp3,ac3,eac3,opus,flac,vorbis,truehd,dts,dca,pcm,alac,mlp"}],"TranscodingProfiles":[{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"6"}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"},{"Format":"srt","Method":"External"},{"Format":"subrip","Method":"External"},{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"},{"Format":"vtt","Method":"Embed"},{"Format":"srt","Method":"Embed"},{"Format":"subrip","Method":"Embed"},{"Format":"ass","Method":"Embed"},{"Format":"ssa","Method":"Embed"},{"Format":"pgssub","Method":"Embed"},{"Format":"dvdsub","Method":"Embed"},{"Format":"idx","Method":"Embed"}]}}"""
     }
 
     fun choose(raw: String, baseUrl: String, itemId: String, preferDirect: Boolean, startMs: Long): PlayChoice? {
@@ -61,24 +65,99 @@ object JellyfinPlayback {
             return null
         } ?: return null
         val sources = root["MediaSources"] as? JsonArray ?: return null
-        val source = sources.firstOrNull() as? JsonObject ?: return null
+        val source = pickMediaSource(sources) ?: return null
         val sourceId = text(source["Id"])
         val sessionId = text(root["PlaySessionId"]) ?: sourceId ?: "netsky"
-        val directUrl = absolute(baseUrl, text(source["DirectStreamUrl"]))
+        val container = text(source["Container"])
+        val streams = source["MediaStreams"] as? JsonArray
+        val audioOrder = DirectPlayAudio.orderedIndices(streams)
+        val audioIndex = DirectPlayAudio.defaultIndex(audioOrder)
+        val builtDirect = directStreamUrl(
+            baseUrl = baseUrl,
+            itemId = itemId,
+            mediaSourceId = sourceId,
+            container = container,
+            startMs = startMs.coerceAtLeast(0),
+            audioStreamIndex = audioIndex,
+        )
+        val directUrl = absolute(baseUrl, text(source["DirectStreamUrl"]))?.withStaticDirectFlag() ?: builtDirect
         val transcodeUrl = absolute(baseUrl, text(source["TranscodingUrl"]))
-        val useDirect = preferDirect && directUrl != null
-        val url = if (useDirect) directUrl else transcodeUrl ?: directUrl ?: return null
+        val canDirect = preferDirect && (directUrl != null || builtDirect != null)
+        val url = when {
+            canDirect -> directUrl ?: builtDirect!!
+            transcodeUrl != null -> transcodeUrl
+            directUrl != null -> directUrl
+            builtDirect != null -> builtDirect
+            else -> return null
+        }
         val subtitles = subtitles(baseUrl, itemId, source, sourceId)
         return PlayChoice(
             url = url,
-            direct = useDirect || transcodeUrl == null,
+            direct = canDirect || transcodeUrl == null,
             playSessionId = sessionId,
             mediaSourceId = sourceId,
             subtitles = subtitles,
             audio = audio(source),
             chapters = chapters(source),
-            startMs = if (useDirect || transcodeUrl == null) startMs.coerceAtLeast(0) else 0L,
+            startMs = if (canDirect || transcodeUrl == null) startMs.coerceAtLeast(0) else 0L,
+            container = container,
+            audioStreamIndex = audioIndex,
+            alternateAudioStreamIndices = audioOrder.drop(1),
         )
+    }
+
+    fun directStreamUrl(
+        baseUrl: String,
+        itemId: String,
+        mediaSourceId: String?,
+        container: String?,
+        startMs: Long,
+        audioStreamIndex: Int?,
+        maxBitrate: Int = 120_000_000,
+    ): String? {
+        if (itemId.isBlank()) return null
+        return JellyfinUrls.stream(
+            StreamRequest(
+                baseUrl = baseUrl,
+                itemId = itemId,
+                mediaSourceId = mediaSourceId,
+                startMs = startMs,
+                compatible = false,
+                maxBitrate = maxBitrate,
+                container = container,
+                audioStreamIndex = audioStreamIndex,
+            ),
+        )
+    }
+
+    fun retuneAudioStream(
+        baseUrl: String,
+        itemId: String,
+        choice: PlayChoice,
+        audioStreamIndex: Int,
+        startMs: Long = 0,
+    ): String = directStreamUrl(
+        baseUrl = baseUrl,
+        itemId = itemId,
+        mediaSourceId = choice.mediaSourceId,
+        container = choice.container,
+        startMs = startMs,
+        audioStreamIndex = audioStreamIndex,
+    ) ?: choice.url
+
+    private fun pickMediaSource(sources: JsonArray): JsonObject? {
+        val objs = sources.mapNotNull { it as? JsonObject }
+        if (objs.isEmpty()) return null
+        return objs.firstOrNull { bool(it["IsDefault"]) }
+            ?: objs.firstOrNull { text(it["Type"]).equals("Default", ignoreCase = true) }
+            ?: objs.firstOrNull { bool(it["SupportsDirectStream"]) || bool(it["SupportsDirectPlay"]) }
+            ?: objs.firstOrNull()
+    }
+
+    private fun String.withStaticDirectFlag(): String {
+        if (contains("Static=true", ignoreCase = true)) return this
+        val joiner = if (contains('?')) "&" else "?"
+        return this + joiner + "Static=true"
     }
 
     private fun audio(source: JsonObject): List<AudioChoice> {

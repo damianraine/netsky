@@ -614,6 +614,59 @@ class CoreLogicTest {
         assertFalse(SurfPlayback.allowsUserSeek(PlayKind.RETRO))
         assertTrue(SurfPlayback.allowsUserSeek(PlayKind.ON_DEMAND))
         assertTrue(SurfPlayback.allowsUserSeek(PlayKind.LIVE))
+        assertFalse(SurfPlayback.reportsPlaybackToBackend(PlayKind.RETRO))
+        assertFalse(SurfPlayback.reportsPlaybackToBackend(PlayKind.ON_DEMAND, surfChannel = 3))
+        assertTrue(SurfPlayback.reportsPlaybackToBackend(PlayKind.ON_DEMAND))
+    }
+
+    @Test
+    fun directPlayStreamUrlCarriesContainerAndAudioIndex() {
+        val url = JellyfinUrls.stream(
+            StreamRequest(
+                baseUrl = "http://host:8096",
+                itemId = "movie1",
+                mediaSourceId = "src9",
+                startMs = 2_500,
+                compatible = false,
+                container = "mkv",
+                audioStreamIndex = 2,
+            ),
+        )
+        assertTrue(url.contains("Static=true"))
+        assertTrue(url.contains("MediaSourceId=src9"))
+        assertTrue(url.contains("Container=mkv"))
+        assertTrue(url.contains("AudioStreamIndex=2"))
+        assertTrue(url.contains("StartTimeTicks=25000000"))
+    }
+
+    @Test
+    fun directPlayAudioOrdersDefaultAndCompatibleCodecsFirst() {
+        val streams = kotlinx.serialization.json.Json.parseToJsonElement(
+            """[
+              {"Index":1,"Type":"Audio","Codec":"truehd","Channels":8},
+              {"Index":0,"Type":"Audio","Codec":"aac","Channels":2,"IsDefault":true},
+              {"Index":2,"Type":"Audio","Codec":"ac3","Channels":6}
+            ]""",
+        ) as kotlinx.serialization.json.JsonArray
+        assertEquals(listOf(0, 2, 1), tv.netsky.core.playback.DirectPlayAudio.orderedIndices(streams))
+        assertEquals(2, tv.netsky.core.playback.DirectPlayAudio.nextFallback(listOf(0, 2, 1), 0))
+        assertNull(tv.netsky.core.playback.DirectPlayAudio.nextFallback(listOf(0), 0))
+    }
+
+    @Test
+    fun playbackRecoverySkipsWhileViewerPaused() {
+        assertFalse(
+            PlaybackRecovery.shouldRecoverFromError(
+                userWantsPlayback = false,
+                errorCode = PlaybackRecovery.ERROR_DECODING_FAILED,
+            ),
+        )
+        assertTrue(
+            PlaybackRecovery.shouldRecoverFromError(
+                userWantsPlayback = true,
+                errorCode = PlaybackRecovery.ERROR_DECODING_FAILED,
+            ),
+        )
     }
 
     @Test

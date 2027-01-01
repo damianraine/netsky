@@ -135,7 +135,10 @@ import tv.netsky.core.catalog.Halloween
 import tv.netsky.core.catalog.HouseCalendar
 import tv.netsky.core.catalog.HouseLook
 import tv.netsky.core.catalog.OnDemandCatalog
+import tv.netsky.core.jellyfin.JellyfinPlayback
 import tv.netsky.core.jellyfin.PlaybackReportKind
+import tv.netsky.core.playback.DirectPlayAudio
+import tv.netsky.core.playback.NextUpPrompt
 import tv.netsky.app.data.explain
 import tv.netsky.app.data.previewGuide
 import tv.netsky.app.data.previewHome
@@ -2255,12 +2258,18 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     }
     val scope = rememberCoroutineScope()
     val surfLinear = !tv.netsky.core.catalog.SurfPlayback.allowsUserSeek(spec.kind)
+    var playIntent by remember(spec.url) { mutableStateOf(true) }
     var preferSoftwareVideo by remember(spec.url) { mutableStateOf(false) }
     var recoveryState by remember(spec.url) { mutableStateOf(tv.netsky.core.playback.PlaybackRecovery.State()) }
-    var recoveryResumeMs by remember(spec.url) { mutableLongStateOf(-1L) }
+    var seekOnGeneration by remember(spec.url) { mutableLongStateOf(-1L) }
     var playerGeneration by remember(spec.url) { mutableIntStateOf(0) }
+    var streamUrl by remember(spec.url) { mutableStateOf(spec.url) }
+    var activeAudioIndex by remember(spec.url) { mutableStateOf(spec.audioStreamIndex) }
+    var audioFallbackQueue by remember(spec.url) { mutableStateOf(spec.alternateAudioStreamIndices) }
+    var skipSidecarSubtitles by remember(spec.url) { mutableStateOf(false) }
     val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
-    val player = remember(spec.url, spec.localFile, preferSoftwareVideo, playerGeneration) {
+    val reportToBackend = tv.netsky.core.catalog.SurfPlayback.reportsPlaybackToBackend(spec.kind, spec.surfChannel)
+    val player = remember(streamUrl, spec.localFile, preferSoftwareVideo, playerGeneration) {
         val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
         tv.netsky.app.playback.NetSkyExo.buildPlayer(
             context = context,
@@ -2269,42 +2278,49 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             preferSoftwareVideoDecoder = preferSoftwareVideo,
         )
     }
-    DisposableEffect(player, spec.url, recoveryResumeMs) {
-        val subtitles = spec.subtitles.map { track ->
-            ExoItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(track.language)
-                .setLabel(track.label)
-                .build()
+    DisposableEffect(player) {
+        val resumeAt = when {
+            seekOnGeneration >= 0 -> seekOnGeneration.also { seekOnGeneration = -1L }
+            spec.directPlay && spec.startMs > 15_000 -> spec.startMs - 10_000
+            else -> spec.startMs
+        }
+        val subtitles = if (skipSidecarSubtitles) {
+            emptyList()
+        } else {
+            spec.subtitles.map { track ->
+                ExoItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
+                    .setMimeType(MimeTypes.TEXT_VTT)
+                    .setLanguage(track.language)
+                    .setLabel(track.label)
+                    .build()
+            }
         }
         val item = if (spec.localFile != null) {
             val path = spec.localFile
             val uri = if (path.startsWith("content:")) android.net.Uri.parse(path) else android.net.Uri.fromFile(java.io.File(path))
             ExoItem.fromUri(uri)
         } else {
-            ExoItem.Builder().setUri(spec.url).setSubtitleConfigurations(subtitles).build()
+            ExoItem.Builder().setUri(streamUrl).setSubtitleConfigurations(subtitles).build()
         }
         player.setMediaItem(item)
-        val resumeAt = when {
-            recoveryResumeMs >= 0 -> recoveryResumeMs
-            spec.directPlay && spec.startMs > 15_000 -> spec.startMs - 10_000
-            else -> spec.startMs
-        }
         if (resumeAt > 0) player.seekTo(resumeAt)
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = playIntent
         onDispose {
             val position = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
             player.release()
-            scope.launch { container.backend.reportPlayback(spec, PlaybackReportKind.STOP, position) }
+            if (reportToBackend) {
+                scope.launch { container.backend.reportPlayback(spec, PlaybackReportKind.STOP, position) }
+            }
         }
     }
-    LaunchedEffect(player, spec.itemId) {
-        if (spec.itemId == null || spec.localFile != null) return@LaunchedEffect
+    LaunchedEffect(player, spec.itemId, reportToBackend) {
+        if (!reportToBackend || spec.itemId == null || spec.localFile != null) return@LaunchedEffect
         container.backend.reportPlayback(spec, PlaybackReportKind.START, spec.startMs)
         while (isActive) {
             delay(10_000)
-            container.backend.reportPlayback(spec, PlaybackReportKind.PROGRESS, player.currentPosition)
+            val paused = !player.playWhenReady
+            container.backend.reportPlayback(spec, PlaybackReportKind.PROGRESS, player.currentPosition, paused = paused)
         }
     }
     var caption by remember(spec.url) { mutableStateOf<String?>(null) }
@@ -2326,6 +2342,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var videoDecoder by remember(spec.url) { mutableStateOf<String?>(null) }
     var audioDecoder by remember(spec.url) { mutableStateOf<String?>(null) }
     val pauseFocus = remember { FocusRequester() }
+    val nextUpFocus = remember { FocusRequester() }
+    var nextCountdown by remember(spec.url) { mutableIntStateOf(NextUpPrompt.COUNTDOWN_SECONDS) }
     var whoosh by remember { mutableStateOf<String?>(null) }
     var showEndSeasonWarning by remember(spec.url) { mutableStateOf(spec.endSeasonWarning != null) }
     LaunchedEffect(spec.url, spec.endSeasonWarning) {
@@ -2367,11 +2385,23 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         delay(4_000)
         chrome = false
     }
-    LaunchedEffect(showNext, spec.url) {
-        if (!showNext) return@LaunchedEffect
-        delay(8_000)
+    LaunchedEffect(showNext) {
+        if (showNext) {
+            chrome = false
+            closePickers()
+        }
+    }
+    LaunchedEffect(showNext, nextHold, spec.url) {
+        if (!showNext || nextHold) return@LaunchedEffect
+        nextCountdown = NextUpPrompt.COUNTDOWN_SECONDS
+        delay(50)
+        runCatching { nextUpFocus.requestFocus() }
+        while (isActive && nextCountdown > 0 && showNext && !nextHold) {
+            delay(1_000)
+            nextCountdown -= 1
+        }
+        if (!isActive || nextHold || !showNext) return@LaunchedEffect
         val next = spec.upNext ?: return@LaunchedEffect
-        if (nextHold) return@LaunchedEffect
         val at = next.resumePositionMs ?: 0L
         try {
             container.playback.play(container.backend.openItem(next, if (at > 15_000) at else 0L))
@@ -2416,12 +2446,56 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             override fun onTracksChanged(tracks: Tracks) {
                 loadedSubtitles = loadedSubtitles(player)
                 if (tracks.groups.isNotEmpty()) subsReady = true
+                val textBlocked = tracks.groups.any { group ->
+                    group.type == C.TRACK_TYPE_TEXT && group.length > 0 && !group.isTrackSupported(0)
+                }
+                if (textBlocked) {
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (!tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode)) {
+                if (!tv.netsky.core.playback.PlaybackRecovery.shouldRecoverFromError(playIntent, error.errorCode)) {
+                    if (error.errorCode == tv.netsky.core.playback.PlaybackRecovery.ERROR_AUDIO_TRACK_INIT_FAILED) {
+                        val ordered = listOfNotNull(activeAudioIndex) + audioFallbackQueue
+                        val nextAudio = DirectPlayAudio.nextFallback(ordered, activeAudioIndex)
+                        if (nextAudio != null && spec.itemId != null) {
+                            val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+                            val root = streamUrl.substringBefore("/Videos/")
+                            activeAudioIndex = nextAudio
+                            audioFallbackQueue = ordered.filter { it != nextAudio }
+                            streamUrl = JellyfinPlayback.directStreamUrl(
+                                baseUrl = root,
+                                itemId = spec.itemId,
+                                mediaSourceId = spec.mediaSourceId,
+                                container = spec.container,
+                                startMs = failureAt,
+                                audioStreamIndex = nextAudio,
+                            ) ?: streamUrl
+                            seekOnGeneration = failureAt
+                            playerGeneration += 1
+                            return
+                        }
+                    }
+                    if (!skipSidecarSubtitles && spec.subtitles.isNotEmpty() &&
+                        tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode)
+                    ) {
+                        val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+                        skipSidecarSubtitles = true
+                        seekOnGeneration = failureAt
+                        playerGeneration += 1
+                        return
+                    }
+                    if (tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode) && !playIntent) {
+                        return
+                    }
                     playbackError = playbackDenial(error)
                     player.pause()
+                    playIntent = false
                     return
                 }
                 val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
@@ -2439,10 +2513,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     tv.netsky.core.playback.PlaybackRecovery.Decision.GiveUp -> {
                         playbackError = playbackDenial(error)
                         player.pause()
+                        playIntent = false
                     }
                     is tv.netsky.core.playback.PlaybackRecovery.Decision.Retry -> {
                         if (decision.preferSoftwareVideoDecoder) preferSoftwareVideo = true
-                        recoveryResumeMs = decision.resumePositionMs
+                        seekOnGeneration = decision.resumePositionMs
                         playerGeneration += 1
                     }
                 }
@@ -2520,14 +2595,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     LaunchedEffect(spec.url) { poke() }
-    LaunchedEffect(chrome) {
-        if (chrome && playbackError == null) {
+    LaunchedEffect(chrome, showNext) {
+        if (chrome && playbackError == null && !showNext) {
             delay(60)
             runCatching { pauseFocus.requestFocus() }
         }
     }
+    val showNextActive = rememberUpdatedState(showNext)
     val keys = rememberUpdatedState { event: android.view.KeyEvent ->
         if (event.action != android.view.KeyEvent.ACTION_DOWN || playbackError != null) return@rememberUpdatedState false
+        if (showNextActive.value) return@rememberUpdatedState false
         val showing = chrome || picking
         when (event.keyCode) {
             android.view.KeyEvent.KEYCODE_INFO -> {
@@ -2567,7 +2644,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
             -> {
                 if (showing || event.repeatCount > 0) false else {
-                    if (player.isPlaying) player.pause() else player.play()
+                    if (player.isPlaying) {
+                        player.pause()
+                        playIntent = false
+                    } else {
+                        player.play()
+                        playIntent = true
+                    }
                     poke()
                     true
                 }
@@ -2606,10 +2689,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                     }
                     Key.DirectionCenter, Key.Enter -> {
-                        if (chrome || picking) {
+                        if (showNext || chrome || picking) {
                             false
                         } else {
-                            if (player.isPlaying) player.pause() else player.play()
+                            if (player.isPlaying) {
+                                player.pause()
+                                playIntent = false
+                            } else {
+                                player.play()
+                                playIntent = true
+                            }
                             true
                         }
                     }
@@ -2663,21 +2752,29 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
         val coming = spec.upNext
         if (showNext && coming != null) {
+            val playLabel = if (nextCountdown > 0) "Play now (${nextCountdown}s)" else "Play now"
             Column(
                 Modifier.align(Alignment.BottomEnd).padding(28.dp).background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(16.dp),
             ) {
                 Text("Up next", color = Dim, fontSize = 12.sp)
                 Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (nextCountdown > 0) {
+                    Text("Starting in ${nextCountdown}s", color = Dim, fontSize = 12.sp)
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Play", primary = true) {
+                    ActionButton(
+                        playLabel,
+                        primary = true,
+                        modifier = Modifier.focusRequester(nextUpFocus).focusable(),
+                    ) {
                         nextHold = true
                         val at = coming.resumePositionMs ?: 0L
                         scope.launch {
                             runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
                         }
                     }
-                    ActionButton("Cancel") { nextHold = true }
+                    ActionButton("Cancel", modifier = Modifier.focusable()) { nextHold = true }
                 }
             }
         }
@@ -2838,7 +2935,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         large = true,
                         modifier = Modifier.focusRequester(pauseFocus),
                     ) {
-                        if (player.isPlaying) player.pause() else player.play()
+                        if (player.isPlaying) {
+                            player.pause()
+                            playIntent = false
+                        } else {
+                            player.play()
+                            playIntent = true
+                        }
                         poke()
                     }
                     if (!surfLinear) {
