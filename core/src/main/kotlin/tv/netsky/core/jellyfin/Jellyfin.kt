@@ -18,6 +18,7 @@ import tv.netsky.core.model.Library
 import tv.netsky.core.model.LibraryPage
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
+import tv.netsky.core.model.PersonProfile
 import tv.netsky.core.model.ServerKind
 import tv.netsky.core.net.FormEncoding
 import tv.netsky.core.net.ServerAddress
@@ -74,6 +75,18 @@ data class JellyfinPersonDto(
     @SerialName("Role") val role: String? = null,
     @SerialName("Type") val type: String? = null,
     @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
+)
+
+@Serializable
+private data class JellyfinPersonItemDto(
+    @SerialName("Id") val id: String = "",
+    @SerialName("Name") val name: String = "",
+    @SerialName("Overview") val overview: String? = null,
+    @SerialName("PremiereDate") val premiereDate: String? = null,
+    @SerialName("EndDate") val endDate: String? = null,
+    @SerialName("ProductionLocations") val productionLocations: List<String> = emptyList(),
+    @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
+    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -285,6 +298,22 @@ object JellyfinParsing {
         return dto.toMedia()
     }
 
+    fun parsePerson(raw: String): PersonProfile? {
+        val dto = decode<JellyfinPersonItemDto>(raw) ?: return null
+        if (dto.id.isBlank() || dto.name.isBlank()) return null
+        val tag = dto.primaryImageTag?.takeIf { it.isNotBlank() }
+            ?: dto.imageTags["Primary"]?.takeIf { it.isNotBlank() }
+        return PersonProfile(
+            id = dto.id,
+            name = dto.name,
+            overview = dto.overview?.trim()?.takeIf { it.isNotEmpty() },
+            birthDate = dto.premiereDate?.take(10)?.takeIf { it.length == 10 },
+            birthPlace = dto.productionLocations.firstOrNull()?.takeIf { it.isNotBlank() },
+            deathDate = dto.endDate?.take(10)?.takeIf { it.length == 10 },
+            imageTag = tag,
+        )
+    }
+
     private fun librariesFromRaw(raw: String): List<Library> {
         val element = try {
             NetSkyJson.json.parseToJsonElement(raw)
@@ -415,7 +444,7 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         lastPlayedYear = userData?.lastPlayedDate?.take(4)?.toIntOrNull(),
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
         seriesStatus = status?.trim()?.ifBlank { null }?.takeIf { mediaType == MediaType.SERIES },
-        people = castOf(people),
+        people = fullCredits(people),
         resolution = facts.resolution,
         videoCodec = facts.video,
         audioLabel = facts.audio,
@@ -424,13 +453,13 @@ fun JellyfinItemDto.toMedia(): MediaItem {
     )
 }
 
-private fun castOf(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
+private fun fullCredits(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
     val personName = person.name.trim()
     if (personName.isEmpty()) return@mapNotNull null
-    val kind = person.type?.lowercase()
-    if (kind != null && kind != "actor" && kind != "gueststar" && kind != "director") return@mapNotNull null
-    Credit(person.id, personName, person.role?.trim()?.ifBlank { null }, person.primaryImageTag?.ifBlank { null })
-}.take(20)
+    val role = person.role?.trim()?.takeIf { it.isNotEmpty() }
+        ?: person.type?.trim()?.takeIf { it.isNotEmpty() }
+    Credit(person.id, personName, role, person.primaryImageTag?.ifBlank { null })
+}
 
 private data class PictureFacts(
     val resolution: String?,
@@ -609,6 +638,36 @@ object JellyfinUrls {
     fun item(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}?Fields=${detailFields()}"
 
+    fun similar(baseUrl: String, userId: String, itemId: String, limit: Int = 12): String =
+        "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/Similar" +
+            "?UserId=${FormEncoding.encode(userId)}&Limit=$limit&Fields=${fields()}"
+
+    fun byPersonIds(
+        baseUrl: String,
+        userId: String,
+        personIds: String,
+        itemTypes: String,
+        limit: Int = 200,
+        start: Int = 0,
+    ): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?PersonIds=${FormEncoding.encode(personIds)}&Recursive=true" +
+            "&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=${fields()}"
+
+    fun byPerson(
+        baseUrl: String,
+        userId: String,
+        personId: String,
+        itemTypes: String,
+        limit: Int = 200,
+        start: Int = 0,
+    ): String = byPersonIds(baseUrl, userId, personId, itemTypes, limit, start)
+
+    fun person(baseUrl: String, userId: String, personId: String): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(personId)}" +
+            "?Fields=${personFields()}"
+
     fun played(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/PlayedItems/${FormEncoding.encode(itemId)}"
 
@@ -658,6 +717,10 @@ object JellyfinUrls {
 
     private fun detailFields(): String = FormEncoding.encode(
         "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status",
+    )
+
+    private fun personFields(): String = FormEncoding.encode(
+        "Overview,PremiereDate,EndDate,ProductionLocations,PrimaryImageTag,ImageTags",
     )
 }
 

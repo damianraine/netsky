@@ -1,0 +1,213 @@
+package tv.netsky.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.netsky.app.AppContainer
+import tv.netsky.core.catalog.GenreShelf
+import tv.netsky.core.catalog.ShelfIndex
+import tv.netsky.core.model.MediaItem
+
+private enum class BrowseMode { LANDING, GRID_ALL, GRID_GENRE }
+
+@Composable
+fun BrowseLanding(
+    container: AppContainer,
+    navigator: Navigator,
+    preview: Boolean,
+    offline: Boolean,
+    movies: Boolean,
+    library: List<MediaItem>,
+    serverGenres: List<String>,
+    error: String?,
+) {
+    var mode by remember(movies) { mutableStateOf(BrowseMode.LANDING) }
+    var genre by remember(movies) { mutableStateOf("All") }
+    LaunchedEffect(movies) { mode = BrowseMode.LANDING; genre = "All" }
+    var letter by remember { mutableStateOf("All") }
+    var genreRows by remember { mutableStateOf<Map<String, List<MediaItem>>>(emptyMap()) }
+    val genres = listOf("All") + (if (serverGenres.isNotEmpty()) serverGenres else library.flatMap { it.genres }.distinct().sorted())
+    LaunchedEffect(movies, preview, serverGenres, library.size) {
+        if (preview || offline || mode != BrowseMode.LANDING) return@LaunchedEffect
+        val names = genres.drop(1).take(12)
+        val map = mutableMapOf<String, List<MediaItem>>()
+        for (name in names) {
+            val picked = if (preview) {
+                GenreShelf.pick(name, library)
+            } else {
+                runCatching { container.backend.genrePick(movies, name) }.getOrDefault(GenreShelf.pick(name, library))
+            }
+            if (picked.isNotEmpty()) map[name] = picked
+        }
+        genreRows = map
+    }
+    if (library.isEmpty()) {
+        StatusLine(
+            error ?: when {
+                offline -> "Nothing downloaded in this section."
+                movies -> "Updating the films"
+                else -> "Updating the shows"
+            },
+        )
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(genres) { name ->
+                val selected = when (mode) {
+                    BrowseMode.LANDING -> name == "All"
+                    BrowseMode.GRID_ALL -> name == "All"
+                    BrowseMode.GRID_GENRE -> name == genre
+                }
+                NavChip(name, selected = selected) {
+                    genre = name
+                    letter = "All"
+                    mode = when (name) {
+                        "All" -> BrowseMode.GRID_ALL
+                        else -> BrowseMode.GRID_GENRE
+                    }
+                }
+            }
+        }
+        when (mode) {
+            BrowseMode.LANDING -> LandingRows(
+                movies = movies,
+                library = library,
+                genreRows = genreRows,
+                container = container,
+                preview = preview,
+                navigator = navigator,
+                onShowAll = {
+                    genre = "All"
+                    mode = BrowseMode.GRID_ALL
+                },
+            )
+            BrowseMode.GRID_ALL, BrowseMode.GRID_GENRE -> BrowseGrid(
+                library = library,
+                letter = letter,
+                genre = if (mode == BrowseMode.GRID_GENRE) genre else "All",
+                container = container,
+                preview = preview,
+                navigator = navigator,
+                onLetter = { letter = it },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LandingRows(
+    movies: Boolean,
+    library: List<MediaItem>,
+    genreRows: Map<String, List<MediaItem>>,
+    container: AppContainer,
+    preview: Boolean,
+    navigator: Navigator,
+    onShowAll: () -> Unit,
+) {
+    val recent = GenreShelf.rank(library).take(24)
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (recent.isNotEmpty()) {
+            item {
+                PosterRow("Recently added", recent, container, preview) {
+                    container.cache.remember(listOf(it))
+                    navigator.push(Route.Detail(it.id))
+                }
+            }
+        }
+        genreRows.forEach { (name, items) ->
+            item {
+                PosterRow(name, items, container, preview) {
+                    container.cache.remember(listOf(it))
+                    navigator.push(Route.Detail(it.id))
+                }
+            }
+        }
+        item {
+            Row(Modifier.padding(start = 36.dp, top = 8.dp)) {
+                ActionButton("Browse A–Z") { onShowAll() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseGrid(
+    library: List<MediaItem>,
+    letter: String,
+    genre: String,
+    container: AppContainer,
+    preview: Boolean,
+    navigator: Navigator,
+    onLetter: (String) -> Unit,
+) {
+    val shown = library.filter { item ->
+        (letter == "All" || ShelfIndex.letter(item.title) == letter) &&
+            (genre == "All" || item.genres.any { it.equals(genre, ignoreCase = true) })
+    }
+    Row(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.width(56.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ShelfIndex.letters.forEach { mark ->
+                LetterKey(mark, mark == letter) { onLetter(mark) }
+            }
+        }
+        if (shown.isEmpty()) {
+            StatusLine("Nothing filed under $letter")
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(108.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                gridItems(shown, key = { it.id }) { item ->
+                    Column(Modifier.fillMaxWidth()) {
+                        FocusCard(onClick = {
+                            container.cache.remember(listOf(item))
+                            navigator.push(Route.Detail(item.id))
+                        }, modifier = Modifier.fillMaxWidth().height(168.dp), shape = RoundedCornerShape(4.dp)) {
+                            val urls = if (preview) emptyList() else container.backend.posterUrls(item)
+                            ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
+                        }
+                        Text(item.title, color = Color.White, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+}

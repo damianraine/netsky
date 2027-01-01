@@ -57,7 +57,7 @@ import tv.netsky.core.thirdparty.ThirdPartyShow
 private fun handheldLayout(): Boolean = LocalConfiguration.current.smallestScreenWidthDp < 600
 
 @Composable
-private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ThirdPartyNavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val lit = selected || focused
     Text(

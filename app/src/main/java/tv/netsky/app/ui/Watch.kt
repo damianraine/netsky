@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -160,6 +161,8 @@ import tv.netsky.core.showcase.ShowcaseCatalog
 import tv.netsky.core.text.Clocks
 import tv.netsky.core.text.Durations
 import tv.netsky.core.text.Ratings
+import tv.netsky.core.catalog.HeroSlide
+import tv.netsky.core.catalog.HeroSlides
 
 @Composable
 fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) {
@@ -175,67 +178,67 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         }
         container.catalog.onTrigger(trigger)
     }
+    val config = LocalConfiguration.current
+    val wide = config.screenWidthDp >= 720
+    val touchLayout = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) !=
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    LaunchedEffect(section) {
+        navigator.sectionAtRoot = true
+        navigator.subBackHandler = null
+    }
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
-    val wide = LocalConfiguration.current.screenWidthDp >= 720
     val offlineMode = vault.offline
-    Column(
-        Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding(),
+    SideNavShell(
+        navigator = navigator,
+        current = section,
+        wide = wide,
+        touchLayout = touchLayout,
+        menuOpen = navigator.menuOpen,
+        onMenuOpenChange = { if (it) navigator.openMenu() else navigator.closeMenu() },
+        onSearch = { navigator.push(Route.Search) },
+        onSection = { navigator.section(it) },
     ) {
-        if (look == HouseLook.CHRISTMAS) {
-            Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
-                Image(
-                    painterResource(tv.netsky.app.R.drawable.festive_garland),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Image(
-                    painterResource(tv.netsky.app.R.drawable.festive_holly),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(48.dp).clip(CircleShape),
-                )
-                Image(
-                    painterResource(tv.netsky.app.R.drawable.festive_bauble),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(44.dp).clip(CircleShape),
-                )
-                Image(
-                    painterResource(tv.netsky.app.R.drawable.festive_snowflake),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.Center).size(36.dp).clip(CircleShape),
-                )
+        Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()) {
+            if (look == HouseLook.CHRISTMAS) {
+                Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
+                    Image(
+                        painterResource(tv.netsky.app.R.drawable.festive_garland),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Image(
+                        painterResource(tv.netsky.app.R.drawable.festive_holly),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(48.dp).clip(CircleShape),
+                    )
+                    Image(
+                        painterResource(tv.netsky.app.R.drawable.festive_bauble),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(44.dp).clip(CircleShape),
+                    )
+                    Image(
+                        painterResource(tv.netsky.app.R.drawable.festive_snowflake),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.align(Alignment.Center).size(36.dp).clip(CircleShape),
+                    )
+                }
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().background(Ink).horizontalScroll(rememberScrollState()).padding(
-                start = if (wide) 36.dp else 16.dp,
-                end = if (wide) 28.dp else 16.dp,
-                top = 14.dp,
-                bottom = 8.dp,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp)
-            Spacer(Modifier.width(22.dp))
-            Section.entries.forEach { entry ->
-                NavChip(entry.label, selected = entry == section) { navigator.section(entry) }
-            }
-            NavChip("Search", selected = false) { navigator.push(Route.Search) }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (section) {
-                Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
-                Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
-                Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
-                Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
-                Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
-                Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
-                Section.THIRD_PARTY -> ThirdPartyScreen(container)
-                Section.SETTINGS -> SettingsScreen(container, navigator)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (section) {
+                    Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
+                    Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
+                    Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
+                    Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
+                    Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
+                    Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
+                    Section.THIRD_PARTY -> ThirdPartyScreen(container)
+                    Section.SETTINGS -> SettingsScreen(container, navigator)
+                }
             }
         }
     }
@@ -343,7 +346,29 @@ private fun DemandScreen(
         StatusLine(error ?: "Updating your libraries")
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val memory = rememberHomeMemory()
+    val listState = rememberHomeListState(memory)
+    var heroSlides by remember { mutableStateOf<List<HeroSlide>>(emptyList()) }
+    LaunchedEffect(snapshot.rows, preview, offline) {
+        if (preview || offline) return@LaunchedEffect
+        val resume = snapshot.rows.firstOrNull { it.id == "resume" }?.items.orEmpty()
+        val latest = snapshot.rows.filter { it.libraryId != null }.flatMap { it.items }.distinctBy { it.id }
+        val seeds = resume.take(3).ifEmpty { latest.take(2) }
+        val because = mutableListOf<Pair<MediaItem, MediaItem>>()
+        for (seed in seeds) {
+            val picks = runCatching { container.backend.similarItems(seed.id, 4) }.getOrDefault(emptyList())
+            picks.take(2).forEach { pick -> because += pick to seed }
+        }
+        heroSlides = HeroSlides.build(resume, because, latest)
+    }
+    DisposableEffect(Unit) {
+        onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
+    }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
         item {
             container.offline.tryDirectory(settings.playback.downloadDirectory)
             val saved = container.offline.saved()
@@ -366,10 +391,25 @@ private fun DemandScreen(
                 }
             }
         }
-        item {
-            val hero = snapshot.rows.firstOrNull { it.id !in SEASONAL_ROWS }?.items?.firstOrNull()
-                ?: snapshot.rows.firstOrNull()?.items?.firstOrNull()
-            if (hero != null) Hero(container, navigator, hero, preview)
+        if (heroSlides.isNotEmpty()) {
+            item {
+                HeroCarousel(
+                    slides = heroSlides,
+                    container = container,
+                    navigator = navigator,
+                    preview = preview,
+                    slideIndex = memory.heroSlideIndex,
+                    onSlideIndexChange = { memory.heroSlideIndex = it },
+                    onOpenDetail = { item ->
+                        val seriesId = item.seriesId
+                        if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                            navigator.push(Route.Detail(seriesId, item.id))
+                        } else {
+                            navigator.push(Route.Detail(item.id))
+                        }
+                    },
+                )
+            }
         }
         items(snapshot.rows, key = { it.id }) { row ->
             PosterRow(
@@ -393,7 +433,7 @@ private fun DemandScreen(
 private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies", "halloween", "bonfire")
 
 @Composable
-private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
+internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Text(
         mark,
@@ -414,7 +454,7 @@ private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val lit = selected || focused
     Text(
@@ -452,8 +492,6 @@ private fun BrowseScreen(
     }
     var library by remember(movies) { mutableStateOf(if (preview || offline) emptyList() else container.shelves.browse(movies)) }
     var error by remember { mutableStateOf<String?>(null) }
-    var letter by remember { mutableStateOf("All") }
-    var genre by remember { mutableStateOf("All") }
     LaunchedEffect(movies, preview, offline, catalogBrowse) {
         if (offline) {
             library = container.offline.saved().filter { item ->
@@ -472,10 +510,11 @@ private fun BrowseScreen(
             if (catalogBrowse != library) library = catalogBrowse
         }
     }
-    val genres = listOf("All") + library.flatMap { it.genres }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
-    val shown = library.filter { item ->
-        (letter == "All" || tv.netsky.core.catalog.ShelfIndex.letter(item.title) == letter) &&
-            (genre == "All" || item.genres.any { it.equals(genre, ignoreCase = true) })
+    val homeCatalog by container.catalog.home.collectAsStateWithLifecycle()
+    val serverGenres = if (movies) {
+        homeCatalog?.movieGenres.orEmpty()
+    } else {
+        homeCatalog?.showGenres.orEmpty()
     }
     if (library.isEmpty()) {
         StatusLine(
@@ -487,56 +526,16 @@ private fun BrowseScreen(
         )
         return
     }
-    Row(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.width(56.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            tv.netsky.core.catalog.ShelfIndex.letters.forEach { mark ->
-                LetterKey(mark, mark == letter) { letter = mark }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(genres) { name ->
-                    NavChip(name, selected = name == genre) { genre = name }
-                }
-            }
-            if (shown.isEmpty()) {
-                StatusLine(error ?: "Nothing filed under $letter")
-            } else {
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(108.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    gridItems(shown, key = { it.id }) { item ->
-                        Column(Modifier.fillMaxWidth()) {
-                            FocusCard(onClick = {
-                                container.cache.remember(listOf(item))
-                                navigator.push(Route.Detail(item.id))
-                            }, modifier = Modifier.fillMaxWidth().height(168.dp), shape = RoundedCornerShape(4.dp)) {
-                                val urls = if (preview) emptyList() else container.backend.posterUrls(item)
-                                ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
-                            }
-                            Text(
-                                item.title,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                maxLines = 2,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    BrowseLanding(
+        container = container,
+        navigator = navigator,
+        preview = preview,
+        offline = offline,
+        movies = movies,
+        library = library,
+        serverGenres = serverGenres,
+        error = error,
+    )
 }
 
 @Composable
@@ -654,7 +653,7 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
 }
 
 @Composable
-private fun PosterRow(
+internal fun PosterRow(
     title: String,
     items: List<MediaItem>,
     container: AppContainer,
@@ -736,7 +735,14 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
             container.series.save(tv.netsky.core.model.SeriesBundle(series.id, current, seasons, episodes))
         }
     }
-    BackHandler(enabled = seasonNumber != null) { seasonNumber = null }
+    LaunchedEffect(seasonNumber) {
+        navigator.sectionAtRoot = seasonNumber == null
+        navigator.subBackHandler = if (seasonNumber != null) {
+            { seasonNumber = null; true }
+        } else {
+            null
+        }
+    }
     val numbers = (seasons.mapNotNull { it.seasonNumber } + episodes.mapNotNull { it.seasonNumber }).distinct().sorted()
     val openSeason = seasonNumber
     val inSeason = episodes.filter { openSeason == null || it.seasonNumber == openSeason }
@@ -867,7 +873,8 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         }
                     }
                 }
-                PeopleRow("People", current.people, container, preview)
+                CreditsBlock(current.people, container, navigator, preview)
+                DetailRelatedRows(container, navigator, current, preview)
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(22.dp),
@@ -993,7 +1000,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         }
                     }
                 }
-                PeopleRow("Cast & Crew", episode?.people?.ifEmpty { current.people } ?: current.people, container, preview)
+                CreditsBlock(episode?.people?.ifEmpty { current.people } ?: current.people, container, navigator, preview)
             }
         }
     }
@@ -1073,18 +1080,99 @@ private fun FactChips(item: MediaItem) {
 }
 
 @Composable
-private fun PeopleRow(title: String, people: List<tv.netsky.core.model.Credit>, container: AppContainer, preview: Boolean) {
+private fun CreditsBlock(people: List<tv.netsky.core.model.Credit>, container: AppContainer, navigator: Navigator, preview: Boolean) {
+    if (people.isEmpty()) return
+    val organized = tv.netsky.core.catalog.PeopleCredits.organize(people)
+    if (organized.cast.isNotEmpty()) {
+        PeopleRow("Cast", organized.cast, container, navigator, preview)
+    }
+    val crew = organized.directors + organized.writers + organized.producers
+    if (crew.isNotEmpty()) {
+        PeopleRow("Crew", crew.distinctBy { "${it.id}:${it.name}" }, container, navigator, preview)
+    }
+}
+
+@Composable
+private fun PeopleRow(
+    title: String,
+    people: List<tv.netsky.core.model.Credit>,
+    container: AppContainer,
+    navigator: Navigator,
+    preview: Boolean,
+) {
     if (people.isEmpty()) return
     Text(title, color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.height(156.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.height(164.dp)) {
         items(people, key = { "${it.id}:${it.name}:${it.role}" }) { person ->
-            Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val face = if (preview) emptyList() else container.backend.personUrls(person)
-                ServerImage(face, person.name.hashCode(), person.name, Modifier.size(78.dp).clip(CircleShape))
-                Text(person.name, color = Mist, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-                person.role?.let {
-                    Text(it, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
+            FocusCard(
+                onClick = {
+                    if (person.id.isNotBlank()) {
+                        navigator.push(Route.Person(person.id, person.name))
+                    }
+                },
+                modifier = Modifier.width(96.dp),
+                shape = CircleShape,
+            ) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val face = if (preview) emptyList() else container.backend.personUrls(person)
+                    ServerImage(face, person.name.hashCode(), person.name, Modifier.size(78.dp).clip(CircleShape))
+                    Text(person.name, color = Mist, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                    person.role?.let {
+                        Text(it, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRelatedRows(
+    container: AppContainer,
+    navigator: Navigator,
+    item: MediaItem,
+    preview: Boolean,
+) {
+    var similar by remember(item.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var directorItems by remember(item.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var producerItems by remember(item.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val director = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryDirector(item.people) }
+    val producer = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryProducer(item.people) }
+    LaunchedEffect(item.id, preview) {
+        if (preview) return@LaunchedEffect
+        similar = runCatching { container.backend.similarItems(item.id) }.getOrDefault(emptyList())
+        container.cache.remember(similar)
+        val movies = item.type == MediaType.MOVIE
+        director?.id?.takeIf { it.isNotBlank() }?.let { id ->
+            directorItems = runCatching { container.backend.itemsFeaturingPerson(id, movies) }
+                .getOrDefault(emptyList()).filter { it.id != item.id }
+            container.cache.remember(directorItems)
+        }
+        producer?.id?.takeIf { it.isNotBlank() && it != director?.id }?.let { id ->
+            producerItems = runCatching { container.backend.itemsFeaturingPerson(id, movies) }
+                .getOrDefault(emptyList()).filter { it.id != item.id }
+            container.cache.remember(producerItems)
+        }
+    }
+    if (similar.isNotEmpty()) {
+        PosterRow("More like this", similar, container, preview) {
+            container.cache.remember(listOf(it))
+            navigator.push(Route.Detail(it.id))
+        }
+    }
+    director?.let { person ->
+        if (directorItems.isNotEmpty()) {
+            PosterRow("More from ${person.name}", directorItems, container, preview) {
+                container.cache.remember(listOf(it))
+                navigator.push(Route.Detail(it.id))
+            }
+        }
+    }
+    producer?.let { person ->
+        if (producerItems.isNotEmpty()) {
+            PosterRow("More from ${person.name}", producerItems, container, preview) {
+                container.cache.remember(listOf(it))
+                navigator.push(Route.Detail(it.id))
             }
         }
     }
@@ -1181,7 +1269,7 @@ private suspend fun warmNextUp(container: AppContainer, episodes: List<MediaItem
     }
 }
 
-private fun episodeCaption(item: MediaItem): String {
+internal fun episodeCaption(item: MediaItem): String {
     val code = if (item.seasonNumber != null && item.episodeNumber != null) {
         "S${item.seasonNumber} E${item.episodeNumber}"
     } else {
@@ -1408,7 +1496,8 @@ private fun MoviePage(
                     }
                 }
             }
-            PeopleRow("Cast & Crew", item.people, container, preview)
+            CreditsBlock(item.people, container, navigator, preview)
+            DetailRelatedRows(container, navigator, item, preview)
         }
     }
 }
@@ -2336,6 +2425,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var chaptersOpen by remember(spec.url) { mutableStateOf(false) }
     var infoOpen by remember(spec.url) { mutableStateOf(false) }
     var statsOpen by remember(spec.url) { mutableStateOf(false) }
+    var castOpen by remember(spec.url) { mutableStateOf(false) }
+    var castPeople by remember(spec.itemId) { mutableStateOf<List<tv.netsky.core.model.Credit>>(emptyList()) }
+    var castPerson by remember { mutableStateOf<tv.netsky.core.model.PersonProfile?>(null) }
     var guideOpen by remember(spec.url) { mutableStateOf(false) }
     var infoAiringId by remember(spec.url) { mutableStateOf<String?>(null) }
     var speed by remember(spec.url) { mutableStateOf(1f) }
@@ -2376,7 +2468,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val skip = segments.firstOrNull { position in it.startMs until it.endMs }
-    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen || statsOpen
+    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen || statsOpen || castOpen
+    LaunchedEffect(spec.itemId, castOpen) {
+        if (!castOpen || spec.itemId.isNullOrBlank()) return@LaunchedEffect
+        val item = runCatching { container.backend.fetchItem(spec.itemId!!) }.getOrNull()
+        castPeople = item?.people.orEmpty()
+    }
     val credits = skip?.type?.contains("credit", ignoreCase = true) == true || skip?.type?.contains("outro", ignoreCase = true) == true
     val showNext = spec.upNext != null && spec.surfChannel == null && !nextHold && ended
     fun closePickers() {
@@ -2386,6 +2483,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         chaptersOpen = false
         infoOpen = false
         statsOpen = false
+        castOpen = false
+        castPerson = null
         guideOpen = false
     }
     fun poke() {
@@ -2554,6 +2653,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     BackHandler(enabled = chrome || picking || showNext || playbackError != null) {
         when {
             playbackError != null -> navigator.back()
+            castPerson != null -> castPerson = null
             picking -> closePickers()
             showNext -> nextHold = true
             else -> chrome = false
@@ -2908,6 +3008,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     ) {
                         Text("Stats", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp).align(Alignment.Center))
                     }
+                    if (!spec.itemId.isNullOrBlank()) {
+                        PlayerDisc(Icons.Filled.People, "Cast") {
+                            val open = !castOpen
+                            closePickers()
+                            castOpen = open
+                            castPerson = null
+                            poke()
+                        }
+                    }
                     if (spec.kind == tv.netsky.core.model.PlayKind.LIVE) {
                         PlayerDisc(Icons.Filled.CalendarMonth, "Guide") {
                             val open = !guideOpen
@@ -3067,6 +3176,21 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 }
             }
         }
+        if (castOpen) {
+            PlayerCastPanel(
+                container = container,
+                people = castPeople,
+                personDetail = castPerson,
+                onPerson = { credit ->
+                    scope.launch {
+                        castPerson = runCatching { container.backend.fetchPerson(credit.id) }
+                            .getOrNull() ?: tv.netsky.core.model.PersonProfile(credit.id, credit.name, overview = null)
+                    }
+                },
+                onClosePerson = { castPerson = null },
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(340.dp).background(Color.Black.copy(alpha = 0.88f)),
+            )
+        }
         if (whoosh != null) {
             Text(
                 whoosh.orEmpty(),
@@ -3090,6 +3214,51 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Text("Could not play this", color = Coral, fontSize = 28.sp, fontWeight = FontWeight.Black)
                 Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
                 ActionButton("Back", primary = true) { navigator.back() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerCastPanel(
+    container: AppContainer,
+    people: List<tv.netsky.core.model.Credit>,
+    personDetail: tv.netsky.core.model.PersonProfile?,
+    onPerson: (tv.netsky.core.model.Credit) -> Unit,
+    onClosePerson: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val organized = tv.netsky.core.catalog.PeopleCredits.organize(people)
+    Column(modifier.padding(16.dp)) {
+        Text("Cast & Crew", color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        if (personDetail != null) {
+            Spacer(Modifier.height(8.dp))
+            ActionButton("Back to cast") { onClosePerson() }
+            Spacer(Modifier.height(8.dp))
+            val face = tv.netsky.core.model.Credit(personDetail.id, personDetail.name, imageTag = personDetail.imageTag)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ServerImage(container.backend.personUrls(face), personDetail.name.hashCode(), personDetail.name, Modifier.size(72.dp).clip(CircleShape))
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(personDetail.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    personDetail.overview?.let { Text(it.take(220), color = Dim, fontSize = 13.sp, maxLines = 4) }
+                }
+            }
+        } else {
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                (organized.cast + organized.directors + organized.writers + organized.producers)
+                    .distinctBy { "${it.id}:${it.name}" }
+                    .forEach { person ->
+                        FocusCard(onClick = { if (person.id.isNotBlank()) onPerson(person) }, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(8.dp)) {
+                            Row(Modifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ServerImage(container.backend.personUrls(person), person.name.hashCode(), person.name, Modifier.size(48.dp).clip(CircleShape))
+                                Column(Modifier.padding(start = 10.dp)) {
+                                    Text(person.name, color = Mist, fontSize = 14.sp, maxLines = 1)
+                                    person.role?.let { Text(it, color = Dim, fontSize = 12.sp, maxLines = 1) }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -3211,7 +3380,7 @@ fun TitlePlate(title: String, seed: Int, modifier: Modifier) {
 }
 
 @Composable
-private fun StatusLine(text: String) {
+internal fun StatusLine(text: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(text, color = Dim, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
     }

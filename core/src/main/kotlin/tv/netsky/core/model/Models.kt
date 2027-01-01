@@ -81,6 +81,17 @@ data class Credit(
 )
 
 @Serializable
+data class PersonProfile(
+    val id: String,
+    val name: String,
+    val overview: String? = null,
+    val birthDate: String? = null,
+    val birthPlace: String? = null,
+    val deathDate: String? = null,
+    val imageTag: String? = null,
+)
+
+@Serializable
 data class Library(
     val id: String,
     val name: String,
