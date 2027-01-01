@@ -3,6 +3,8 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,7 +49,10 @@ fun BrowseLanding(
     movies: Boolean,
     library: List<MediaItem>,
     serverGenres: List<String>,
-    error: String?,
+    shelfError: String? = null,
+    appending: Boolean = false,
+    loadingShelf: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     var mode by remember(movies) { mutableStateOf(BrowseMode.LANDING) }
     var genre by remember(movies) { mutableStateOf("All") }
@@ -67,9 +72,16 @@ fun BrowseLanding(
     var letter by remember { mutableStateOf("All") }
     var genreRows by remember { mutableStateOf<Map<String, List<MediaItem>>>(emptyMap()) }
     val genres = listOf("All") + (if (serverGenres.isNotEmpty()) serverGenres else library.flatMap { it.genres }.distinct().sorted())
-    LaunchedEffect(movies, preview, serverGenres, library.size) {
+    var recent by remember(movies) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    LaunchedEffect(movies, preview, offline, library.size) {
+        if (preview || offline) return@LaunchedEffect
+        recent = runCatching { container.backend.browseRecent(movies) }
+            .getOrDefault(emptyList())
+            .ifEmpty { GenreShelf.rank(library).take(24) }
+    }
+    LaunchedEffect(movies, preview, offline, mode, serverGenres) {
         if (preview || offline || mode != BrowseMode.LANDING) return@LaunchedEffect
-        val names = genres.drop(1).take(12)
+        val names = serverGenres.take(12).ifEmpty { genres.drop(1).take(12) }
         val map = mutableMapOf<String, List<MediaItem>>()
         for (name in names) {
             val picked = if (preview) {
@@ -81,17 +93,16 @@ fun BrowseLanding(
         }
         genreRows = map
     }
-    if (library.isEmpty()) {
-        StatusLine(
-            error ?: when {
-                offline -> "Nothing downloaded in this section."
-                movies -> "Updating the films"
-                else -> "Updating the shows"
-            },
-        )
-        return
-    }
     Column(Modifier.fillMaxSize()) {
+        if (!shelfError.isNullOrBlank()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(shelfError, color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                ActionButton("Retry") { onRetry() }
+            }
+        }
+        if (loadingShelf && library.isEmpty() && recent.isEmpty() && genreRows.isEmpty()) {
+            StatusLine(if (movies) "Updating the films" else "Updating the shows")
+        }
         LazyRow(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -116,10 +127,12 @@ fun BrowseLanding(
             BrowseMode.LANDING -> LandingRows(
                 movies = movies,
                 library = library,
+                recent = recent,
                 genreRows = genreRows,
                 container = container,
                 preview = preview,
                 navigator = navigator,
+                appending = appending,
                 onShowAll = {
                     genre = "All"
                     mode = BrowseMode.GRID_ALL
@@ -142,17 +155,19 @@ fun BrowseLanding(
 private fun LandingRows(
     movies: Boolean,
     library: List<MediaItem>,
+    recent: List<MediaItem>,
     genreRows: Map<String, List<MediaItem>>,
     container: AppContainer,
     preview: Boolean,
     navigator: Navigator,
+    appending: Boolean,
     onShowAll: () -> Unit,
 ) {
-    val recent = GenreShelf.rank(library).take(24)
+    val shownRecent = recent.ifEmpty { GenreShelf.rank(library).take(24) }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (recent.isNotEmpty()) {
+        if (shownRecent.isNotEmpty()) {
             item {
-                PosterRow("Recently added", recent, container, preview) {
+                PosterRow("Recently added", shownRecent, container, preview) {
                     container.cache.remember(listOf(it))
                     navigator.push(Route.Detail(it.id))
                 }
@@ -167,8 +182,11 @@ private fun LandingRows(
             }
         }
         item {
-            Row(Modifier.padding(start = 36.dp, top = 8.dp)) {
+            Row(Modifier.padding(start = 36.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ActionButton("Browse A–Z") { onShowAll() }
+                if (appending) {
+                    Text("Loading more titles…", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+                }
             }
         }
     }

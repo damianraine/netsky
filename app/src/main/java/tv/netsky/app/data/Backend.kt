@@ -651,6 +651,27 @@ class Backend(
             }
         }
 
+    suspend fun genreNames(movie: Boolean): List<String> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext emptyList()
+        val types = if (movie) "Movie" else "Series"
+        runCatching {
+            jellyfinAllGenreNames(stored, jellyfinHeaders(stored.accessToken), types)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun browseRecent(movie: Boolean, limit: Int = 24): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext emptyList()
+        val types = if (movie) "Movie" else "Series"
+        val headers = jellyfinHeaders(stored.accessToken)
+        runCatching {
+            JellyfinParsing.parseItems(
+                get(JellyfinUrls.recentByType(stored.baseUrl, stored.userId, types, limit), headers),
+            ).items
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun genrePick(movie: Boolean, genre: String, limit: Int = 24): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext emptyList()
@@ -658,7 +679,7 @@ class Backend(
         val headers = jellyfinHeaders(stored.accessToken)
         val page = runCatching {
             JellyfinParsing.parseItems(
-                get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, types, limit, 0), headers),
+                get(JellyfinUrls.byGenreRated(stored.baseUrl, stored.userId, genre, types, limit, 0), headers),
             ).items
         }.getOrDefault(emptyList())
         tv.netsky.core.catalog.GenreShelf.rank(page).take(limit)
@@ -981,10 +1002,20 @@ class Backend(
         ).items
     }
 
-    suspend fun shelf(kind: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun shelf(
+        kind: String,
+        onPage: ((List<MediaItem>, Boolean) -> Unit)? = null,
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
-        if (stored.product == "plex") return@withContext plexShelf(stored, kind)
-        jellyfinAllByType(stored, jellyfinHeaders(stored.accessToken), kind)
+        if (stored.product == "plex") {
+            val all = plexShelf(stored, kind)
+            onPage?.invoke(all, true)
+            return@withContext all
+        }
+        Log.i("NetSky", "browse shelf start kind=$kind")
+        val items = jellyfinAllByType(stored, jellyfinHeaders(stored.accessToken), kind, onPage = onPage)
+        Log.i("NetSky", "browse shelf done kind=$kind count=${items.size}")
+        items
     }
 
     suspend fun libraryFingerprint(itemTypes: String): tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint =
@@ -1190,7 +1221,8 @@ class Backend(
         headers: Map<String, String>,
         itemTypes: String,
         maxItems: Int = Int.MAX_VALUE,
-    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        onPage: ((List<MediaItem>, Boolean) -> Unit)? = null,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems, onPage = onPage) { start, limit ->
         jellyfinFetchPage(headers) { s, l ->
             JellyfinUrls.byType(stored.baseUrl, stored.userId, itemTypes, l, s)
         }(start, limit)

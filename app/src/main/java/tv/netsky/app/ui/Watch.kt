@@ -496,14 +496,13 @@ private fun BrowseScreen(
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
 ) {
-    val catalogBrowse by if (movies) {
-        container.catalog.movies.collectAsStateWithLifecycle()
+    val shelfState by if (movies) {
+        container.catalog.moviesShelf.collectAsStateWithLifecycle()
     } else {
-        container.catalog.shows.collectAsStateWithLifecycle()
+        container.catalog.showsShelf.collectAsStateWithLifecycle()
     }
     var library by remember(movies) { mutableStateOf(if (preview || offline) emptyList() else container.shelves.browse(movies)) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(movies, preview, offline, catalogBrowse) {
+    LaunchedEffect(movies, preview, offline, shelfState.items) {
         if (offline) {
             library = container.offline.saved().filter { item ->
                 if (movies) item.type == MediaType.MOVIE else item.type == MediaType.EPISODE || item.type == MediaType.SERIES
@@ -516,37 +515,43 @@ private fun BrowseScreen(
                 .distinctBy { it.id }
             return@LaunchedEffect
         }
-        if (catalogBrowse.isNotEmpty() || library.isEmpty()) {
-            error = null
-            if (catalogBrowse != library) library = catalogBrowse
-        }
+        if (shelfState.items != library) library = shelfState.items
     }
     val homeCatalog by container.catalog.home.collectAsStateWithLifecycle()
-    val serverGenres = if (movies) {
-        homeCatalog?.movieGenres.orEmpty()
-    } else {
-        homeCatalog?.showGenres.orEmpty()
+    var serverGenres by remember(movies) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(movies, preview, offline, homeCatalog?.movieGenres, homeCatalog?.showGenres) {
+        if (preview || offline) return@LaunchedEffect
+        val fromHome = if (movies) homeCatalog?.movieGenres.orEmpty() else homeCatalog?.showGenres.orEmpty()
+        serverGenres = if (fromHome.isNotEmpty()) {
+            fromHome
+        } else {
+            runCatching { container.backend.genreNames(movies) }.getOrDefault(emptyList())
+        }
     }
-    if (library.isEmpty()) {
-        StatusLine(
-            error ?: when {
-                offline -> "Nothing downloaded in this section."
-                movies -> "Updating the films"
-                else -> "Updating the shows"
-            },
+    when {
+        shelfState.phase == tv.netsky.core.catalog.BrowseShelf.Phase.Error && library.isEmpty() -> {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+                StatusLine(shelfState.error ?: "Could not load your library.")
+                ActionButton("Retry", primary = true) { container.catalog.retryBrowse(movies) }
+            }
+        }
+        offline && library.isEmpty() -> {
+            StatusLine("Nothing downloaded in this section.")
+        }
+        else -> BrowseLanding(
+            container = container,
+            navigator = navigator,
+            preview = preview,
+            offline = offline,
+            movies = movies,
+            library = library,
+            serverGenres = serverGenres,
+            shelfError = shelfState.error,
+            appending = shelfState.appending,
+            loadingShelf = shelfState.phase == tv.netsky.core.catalog.BrowseShelf.Phase.Loading && shelfState.items.isEmpty(),
+            onRetry = { container.catalog.retryBrowse(movies) },
         )
-        return
     }
-    BrowseLanding(
-        container = container,
-        navigator = navigator,
-        preview = preview,
-        offline = offline,
-        movies = movies,
-        library = library,
-        serverGenres = serverGenres,
-        error = error,
-    )
 }
 
 @Composable
