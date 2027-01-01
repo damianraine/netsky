@@ -2,8 +2,10 @@ package tv.netsky.app.ui
 
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -15,10 +17,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import tv.netsky.core.ui.DeviceFormFactor
 
-/** Typical 1080p TV overscan inset (≈5% each side). */
+/** Android TV overscan-safe insets (~5% on 1080p). Phones/tablets ignore these. */
 object TvSafeArea {
-    val horizontal = 48.dp
-    val vertical = 27.dp
+    val contentTop = 48.dp
+    val contentBottom = 48.dp
+    val contentEnd = 48.dp
+    val railInsetStart = 27.dp
+    /** Eyebrow/title block sits below [contentTop] by this much (48 + 24 = 72dp from screen top). */
+    val heroTextExtraBelowSafeTop = 24.dp
+    val heroTextTop = contentTop + heroTextExtraBelowSafeTop
+
+    @Deprecated("Use contentTop", ReplaceWith("contentTop"))
+    val vertical = contentTop
+
+    @Deprecated("Use contentEnd", ReplaceWith("contentEnd"))
+    val horizontal = contentEnd
+}
+
+/** TV overscan padding for scrollable content (backdrop may ignore top inset). */
+@Composable
+fun Modifier.tvContentSafeArea(enabled: Boolean): Modifier {
+    if (!enabled) return this
+    return padding(end = TvSafeArea.contentEnd, bottom = TvSafeArea.contentBottom)
 }
 
 @Composable

@@ -203,7 +203,18 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         onSearch = { navigator.push(Route.Search) },
         onSection = { navigator.section(it) },
     ) {
-        Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Ink)
+                .then(
+                    if (touchLayout) {
+                        Modifier.statusBarsPadding().navigationBarsPadding()
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             if (look == HouseLook.CHRISTMAS && touchLayout) {
                 Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
                     Image(
