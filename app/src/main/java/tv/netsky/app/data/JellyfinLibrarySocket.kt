@@ -14,6 +14,7 @@ import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
 import tv.netsky.core.json.NetSkyJson
 import tv.netsky.core.model.StoredJellyfin
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
@@ -37,8 +38,7 @@ class JellyfinLibrarySocket(
     private var session: StoredJellyfin? = null
     @Volatile private var stopped = true
 
-    fun start(stored: StoredJellyfin, onLibraryChanged: () -> Unit) {
-        onLibraryChanged.let { this.onLibraryChanged = it }
+    fun start(stored: StoredJellyfin) {
         if (stored.product == "plex") {
             stop()
             return
@@ -77,7 +77,7 @@ class JellyfinLibrarySocket(
         active = socketClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val inner = sessionStartJson(stored)
-                val data = NetSkyJson.json.encodeToString(JsonPrimitive.serializer(), inner)
+                val data = NetSkyJson.json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(inner))
                 webSocket.send("""{"MessageType":"SessionsStart","Data":$data}""")
             }
 
@@ -111,24 +111,23 @@ class JellyfinLibrarySocket(
         }
     }
 
-    private fun sessionStartJson(stored: StoredJellyfin): String =
-        NetSkyJson.json.encodeToString(
-            SessionsStart.serializer(),
-            SessionsStart(
-                applicationVersion = NetSkyInfo.VERSION,
-                deviceId = deviceId,
-                deviceName = NetSkyInfo.DEVICE,
-                clientName = NetSkyInfo.CLIENT,
-                userId = stored.userId,
-            ),
+    private fun sessionStartJson(stored: StoredJellyfin): String {
+        val start = SessionsStart(
+            applicationVersion = NetSkyInfo.VERSION,
+            deviceId = deviceId,
+            deviceName = NetSkyInfo.DEVICE,
+            clientName = NetSkyInfo.CLIENT,
+            userId = stored.userId,
         )
+        return NetSkyJson.json.encodeToString(SessionsStart.serializer(), start)
+    }
 
     @kotlinx.serialization.Serializable
     private data class SessionsStart(
-        val ApplicationVersion: String,
-        val DeviceId: String,
-        val DeviceName: String,
-        val ClientName: String,
-        val UserId: String,
+        @SerialName("ApplicationVersion") val applicationVersion: String,
+        @SerialName("DeviceId") val deviceId: String,
+        @SerialName("DeviceName") val deviceName: String,
+        @SerialName("ClientName") val clientName: String,
+        @SerialName("UserId") val userId: String,
     )
 }
