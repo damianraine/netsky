@@ -1,0 +1,321 @@
+package tv.netsky.app.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Surfing
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.onFocusChanged
+
+data class NavEntry(
+    val label: String,
+    val icon: ImageVector,
+    val section: Section? = null,
+    val search: Boolean = false,
+)
+
+private val NAV_ENTRIES = listOf(
+    NavEntry("Home", Icons.Filled.Home, Section.HOME),
+    NavEntry("Movies", Icons.Filled.Movie, Section.MOVIES),
+    NavEntry("Shows", Icons.Filled.Tv, Section.SHOWS),
+    NavEntry("My List", Icons.AutoMirrored.Filled.List, Section.LIST),
+    NavEntry("Live", Icons.Filled.LiveTv, Section.LIVE),
+    NavEntry("Surf", Icons.Filled.Surfing, Section.RETRO),
+    NavEntry("3rd Party", Icons.Filled.Apps, Section.THIRD_PARTY),
+    NavEntry("Search", Icons.Filled.Search, search = true),
+    NavEntry("Settings", Icons.Filled.Settings, Section.SETTINGS),
+)
+
+val SideRailWidth = 56.dp
+private val DrawerWidth = 268.dp
+
+@Composable
+fun SideNavShell(
+    navigator: Navigator,
+    current: Section,
+    wide: Boolean,
+    touchLayout: Boolean,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    onSection: (Section) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val landscapeTablet = wide && LocalConfiguration.current.screenHeightDp < LocalConfiguration.current.screenWidthDp
+    val persistentRail = landscapeTablet && !touchLayout
+  Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp),
+        ) {
+            if (touchLayout) {
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 8.dp, top = 8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    MenuTap(open = menuOpen) { onMenuOpenChange(!menuOpen) }
+                }
+            }
+            content()
+        }
+        if (!touchLayout) {
+            SideRail(
+                current = current,
+                expanded = menuOpen,
+                onOpenMenu = { onMenuOpenChange(true) },
+                onPick = { entry ->
+                    when {
+                        entry.search -> onSearch()
+                        entry.section != null -> onSection(entry.section)
+                    }
+                    onMenuOpenChange(false)
+                },
+            )
+        }
+        if (menuOpen && (touchLayout || !persistentRail)) {
+            val scrimAlpha by animateFloatAsState(if (touchLayout) 0.55f else 0.35f, tween(200), label = "scrim")
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(scrimAlpha)
+                    .background(Color.Black)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        onMenuOpenChange(false)
+                    },
+            )
+            if (touchLayout) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(DrawerWidth)
+                        .background(Panel)
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { _, drag ->
+                                if (drag < -24f) onMenuOpenChange(false)
+                            }
+                        },
+                ) {
+                    DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+                }
+            }
+        }
+        if (menuOpen && !touchLayout && !persistentRail) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(DrawerWidth)
+                    .background(Panel.copy(alpha = 0.97f)),
+            ) {
+                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+            }
+        }
+        if (persistentRail && menuOpen) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(DrawerWidth)
+                    .background(Panel.copy(alpha = 0.97f)),
+            ) {
+                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuTap(open: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Icon(
+        Icons.Filled.Menu,
+        contentDescription = "Menu",
+        tint = if (focused) Color.White else Mist,
+        modifier = Modifier
+            .size(48.dp)
+            .padding(10.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun SideRail(
+    current: Section,
+    expanded: Boolean,
+    onOpenMenu: () -> Unit,
+    onPick: (NavEntry) -> Unit,
+) {
+    Column(
+        Modifier
+            .width(SideRailWidth)
+            .fillMaxHeight()
+            .background(InkDeep)
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        NAV_ENTRIES.forEach { entry ->
+            val selected = entry.section == current
+            SideIcon(entry.icon, selected) {
+                if (expanded) onPick(entry) else if (entry.search) onPick(entry) else {
+                    entry.section?.let { onPick(entry) } ?: onOpenMenu()
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val lit = selected || focused
+    Icon(
+        icon,
+        contentDescription = null,
+        tint = if (lit) Color.White else Dim,
+        modifier = Modifier
+            .size(44.dp)
+            .padding(8.dp)
+            .focusable()
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .drawBehind {
+                if (lit) {
+                    drawRect(
+                        FocusRing,
+                        topLeft = Offset(0f, size.height * 0.15f),
+                        size = Size(3.dp.toPx(), size.height * 0.7f),
+                    )
+                }
+            },
+    )
+}
+
+@Composable
+private fun DrawerPanel(
+    current: Section,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    onSection: (Section) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp, vertical = 24.dp)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Back, Key.Escape, Key.DirectionRight -> {
+                        onMenuOpenChange(false)
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
+        Spacer(Modifier.height(20.dp))
+        NAV_ENTRIES.forEach { entry ->
+            DrawerRow(entry, selected = entry.section == current) {
+                when {
+                    entry.search -> onSearch()
+                    entry.section != null -> onSection(entry.section)
+                }
+                onMenuOpenChange(false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val lit = selected || focused
+    Row(
+        Modifier
+            .padding(vertical = 6.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .drawBehind {
+                if (lit) {
+                    drawRect(
+                        FocusRing,
+                        topLeft = Offset(0f, size.height - 3.dp.toPx()),
+                        size = Size(size.width, 3.dp.toPx()),
+                    )
+                }
+            }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(entry.icon, contentDescription = null, tint = if (lit) Color.White else Dim, modifier = Modifier.size(26.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(entry.label, color = if (lit) Color.White else Mist, fontSize = 20.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
+/** TV: D-pad Left on the left-most focusable should open the menu. */
+fun Modifier.openMenuOnLeftEdge(menuOpen: Boolean, onOpenMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    if (menuOpen || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+    if (event.key == Key.Menu) {
+        onOpenMenu()
+        true
+    } else if (event.key == Key.DirectionLeft) {
+        onOpenMenu()
+        true
+    } else {
+        false
+    }
+}

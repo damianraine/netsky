@@ -606,6 +606,47 @@ class Backend(
         return JellyfinUrls.audioPlayback(stored.baseUrl, audioId) to headers
     }
 
+    suspend fun similarItems(itemId: String, limit: Int = 12): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext emptyList()
+        val headers = jellyfinHeaders(stored.accessToken)
+        runCatching {
+            JellyfinParsing.parseItems(
+                get(JellyfinUrls.similar(stored.baseUrl, stored.userId, itemId, limit), headers),
+            ).items.filter { it.type == MediaType.MOVIE || it.type == MediaType.SERIES }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun itemsFeaturingPerson(personId: String, movies: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex" || personId.isBlank()) return@withContext emptyList()
+        val types = if (movies) "Movie" else "Series"
+        val headers = jellyfinHeaders(stored.accessToken)
+        jellyfinAllByPerson(stored, headers, personId, types)
+    }
+
+    suspend fun fetchPerson(personId: String): tv.netsky.core.model.PersonProfile? = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex" || personId.isBlank()) return@withContext null
+        val headers = jellyfinHeaders(stored.accessToken)
+        runCatching {
+            JellyfinParsing.parsePerson(get(JellyfinUrls.person(stored.baseUrl, stored.userId, personId), headers))
+        }.getOrNull()
+    }
+
+    suspend fun genrePick(movie: Boolean, genre: String, limit: Int = 24): List<MediaItem> = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex") return@withContext emptyList()
+        val types = if (movie) "Movie" else "Series"
+        val headers = jellyfinHeaders(stored.accessToken)
+        val page = runCatching {
+            JellyfinParsing.parseItems(
+                get(JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, types, limit, 0), headers),
+            ).items
+        }.getOrDefault(emptyList())
+        tv.netsky.core.catalog.GenreShelf.rank(page).take(limit)
+    }
+
     suspend fun fetchItem(itemId: String): MediaItem? = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") {
@@ -1102,6 +1143,18 @@ class Backend(
     ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
         jellyfinFetchPage(headers) { s, l ->
             JellyfinUrls.byGenre(stored.baseUrl, stored.userId, genre, itemTypes, l, s)
+        }(start, limit)
+    }
+
+    private fun jellyfinAllByPerson(
+        stored: StoredJellyfin,
+        headers: Map<String, String>,
+        personId: String,
+        itemTypes: String,
+        maxItems: Int = Int.MAX_VALUE,
+    ): List<MediaItem> = JellyfinItemPages.collect(maxItems = maxItems) { start, limit ->
+        jellyfinFetchPage(headers) { s, l ->
+            JellyfinUrls.byPerson(stored.baseUrl, stored.userId, personId, itemTypes, l, s)
         }(start, limit)
     }
 
