@@ -22,7 +22,7 @@ android {
             .orElse(providers.gradleProperty("tmdbApiKey"))
             .orElse("")
             .getOrElse("")
-        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\"", "")}\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"${tmdbApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
     signingConfigs {

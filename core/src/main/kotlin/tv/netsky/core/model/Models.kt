@@ -72,6 +72,7 @@ data class MediaItem(
     val subtitleExtra: Int = 0,
     /** TMDB id from Jellyfin ProviderIds when the server sends it. */
     val tmdbId: Int? = null,
+    val imdbId: String? = null,
 )
 
 @Serializable
@@ -80,6 +81,10 @@ data class Credit(
     val name: String,
     val role: String? = null,
     val imageTag: String? = null,
+    /** TMDB person id when the row came from metadata outside Jellyfin. */
+    val tmdbPersonId: String? = null,
+    /** Full image URL (for example TMDB w185 profile art). */
+    val imageUrl: String? = null,
 )
 
 @Serializable
@@ -91,6 +96,17 @@ data class PersonProfile(
     val birthPlace: String? = null,
     val deathDate: String? = null,
     val imageTag: String? = null,
+    val tmdbPersonId: String? = null,
+    val imageUrl: String? = null,
+)
+
+/** Title from TMDB filmography that is not matched to a library item. */
+@Serializable
+data class KnownForTitle(
+    val tmdbId: String,
+    val title: String,
+    val year: Int? = null,
+    val mediaKind: String,
 )
 
 @Serializable
