@@ -161,6 +161,16 @@ import tv.netsky.core.text.Ratings
 fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) {
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val vault by container.session.vault.collectAsStateWithLifecycle()
+    LaunchedEffect(section, vault.offline, vault.preview) {
+        if (vault.offline || vault.preview) return@LaunchedEffect
+        val trigger = when (section) {
+            Section.HOME -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_HOME
+            Section.MOVIES -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_MOVIES
+            Section.SHOWS -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_SHOWS
+            else -> return@LaunchedEffect
+        }
+        container.catalog.onTrigger(trigger)
+    }
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val wide = LocalConfiguration.current.screenWidthDp >= 720
@@ -253,31 +263,26 @@ private fun DemandScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
-    var home by remember {
+    val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
+    var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
         saved?.rows?.forEach { container.cache.remember(it.items) }
         mutableStateOf(saved)
     }
     var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(preview, offline, catalogHome) {
+        if (preview || offline) return@LaunchedEffect
+        val snapshot = catalogHome ?: return@LaunchedEffect
+        error = null
+        if (snapshot != home) {
+            home = snapshot
+            warmNextUp(container, snapshot.rows.firstOrNull { it.id == "nextup" }?.items.orEmpty())
+        }
+    }
     LaunchedEffect(preview, offline) {
         if (offline) return@LaunchedEffect
         if (preview) {
             home = previewHome(settings)
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            runCatching { container.backend.onDemand() }
-                .onSuccess { snapshot ->
-                    error = null
-                    if (snapshot != home) {
-                        home = snapshot
-                        container.shelves.saveHome(snapshot)
-                        snapshot.rows.forEach { container.cache.remember(it.items) }
-                        warmNextUp(container, snapshot.rows.firstOrNull { it.id == "nextup" }?.items.orEmpty())
-                    }
-                }
-                .onFailure { if (home == null) error = explain(it) }
-            delay(90_000)
         }
     }
     if (offline) {
@@ -434,11 +439,16 @@ private fun BrowseScreen(
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
 ) {
+    val catalogBrowse by if (movies) {
+        container.catalog.movies.collectAsStateWithLifecycle()
+    } else {
+        container.catalog.shows.collectAsStateWithLifecycle()
+    }
     var library by remember(movies) { mutableStateOf(if (preview || offline) emptyList() else container.shelves.browse(movies)) }
     var error by remember { mutableStateOf<String?>(null) }
     var letter by remember { mutableStateOf("All") }
     var genre by remember { mutableStateOf("All") }
-    LaunchedEffect(movies, preview, offline) {
+    LaunchedEffect(movies, preview, offline, catalogBrowse) {
         if (offline) {
             library = container.offline.saved().filter { item ->
                 if (movies) item.type == MediaType.MOVIE else item.type == MediaType.EPISODE || item.type == MediaType.SERIES
@@ -451,18 +461,9 @@ private fun BrowseScreen(
                 .distinctBy { it.id }
             return@LaunchedEffect
         }
-        while (isActive) {
-            runCatching { container.backend.shelf(if (movies) "Movie" else "Series") }
-                .onSuccess { items ->
-                    error = null
-                    if (items != library) {
-                        library = items
-                        container.cache.remember(items)
-                        container.shelves.saveBrowse(movies, items)
-                    }
-                }
-                .onFailure { if (library.isEmpty()) error = explain(it) }
-            delay(90_000)
+        if (catalogBrowse.isNotEmpty() || library.isEmpty()) {
+            error = null
+            if (catalogBrowse != library) library = catalogBrowse
         }
     }
     val genres = listOf("All") + library.flatMap { it.genres }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -2235,6 +2236,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     if (spec == null) {
         LaunchedEffect(Unit) { navigator.back() }
         return
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            container.catalog.onTrigger(tv.netsky.app.data.CatalogHub.Trigger.PLAYBACK_FINISHED)
+        }
     }
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current

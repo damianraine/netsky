@@ -24,6 +24,8 @@ import tv.netsky.core.net.BasicAuth
 import tv.netsky.core.net.HttpDigest
 import tv.netsky.app.data.AuthHolder
 import tv.netsky.app.data.Backend
+import tv.netsky.app.data.CatalogHub
+import tv.netsky.app.data.JellyfinLibrarySocket
 import tv.netsky.app.data.LibraryCache
 import tv.netsky.app.data.OfflineShelf
 import tv.netsky.app.data.PlaybackPad
@@ -68,6 +70,8 @@ class AppContainer(context: android.content.Context) {
     val playStatus = PlayStatus()
     val playerKeys = PlayerKeys()
     val backend = Backend(context, session, settings, auth, http, series)
+    val librarySocket = JellyfinLibrarySocket(scope, session.deviceId(), http)
+    val catalog = CatalogHub(scope, backend, shelves, session, librarySocket, cache)
     val imageLoader: ImageLoader = ImageLoader.Builder(context)
         .components { add(OkHttpNetworkFetcherFactory(http)) }
         .crossfade(true)
