@@ -1,6 +1,7 @@
 package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,8 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +52,32 @@ import tv.netsky.core.thirdparty.ThirdPartyProvider
 import tv.netsky.core.thirdparty.ThirdPartyProviderCatalog
 import tv.netsky.core.thirdparty.ThirdPartyRow
 import tv.netsky.core.thirdparty.ThirdPartyShow
+
+@Composable
+private fun handheldLayout(): Boolean = LocalConfiguration.current.smallestScreenWidthDp < 600
+
+@Composable
+private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val lit = selected || focused
+    Text(
+        label,
+        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        fontSize = 20.sp,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(bottom = 8.dp)
+            .drawBehind {
+                if (lit) {
+                    drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                }
+            },
+    )
+}
 
 private enum class ThirdPartyPane(val label: String) {
     ALL("All"),
@@ -288,7 +320,7 @@ private fun ThirdPartyPosterRow(row: ThirdPartyRow, onOpen: (ThirdPartyShow) -> 
                             ProviderBadge(show.provider, Modifier.align(Alignment.TopStart).padding(6.dp))
                         }
                     }
-                    Text(show.title, color = Color.White, fontSize = adaptivePosterLabelSp(), maxLines = 2)
+                    Text(show.title, color = Color.White, fontSize = 14.sp, maxLines = 2)
                     show.subtitle?.let {
                         Text(it, color = Dim, fontSize = 12.sp, maxLines = 1)
                     }

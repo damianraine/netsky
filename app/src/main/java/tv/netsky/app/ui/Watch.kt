@@ -38,19 +38,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -83,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -101,7 +92,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -137,7 +127,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import tv.netsky.app.AppContainer
-import tv.netsky.app.data.UiFocusMemory
 import tv.netsky.core.playback.SubtitleSelection
 import tv.netsky.app.data.ZapStop
 import tv.netsky.core.catalog.Bonfire
@@ -389,7 +378,6 @@ private fun DemandScreen(
                 container = container,
                 preview = preview,
                 seriesFace = row.id == "nextup" || row.id == "resume" || row.id in SEASONAL_ROWS,
-                focusKey = "home:${row.id}",
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -407,26 +395,43 @@ private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies
 @Composable
 private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val keyboardFocus = keyboardFocusMode()
-    val interactionSource = rememberTvInteractionSource()
-    val scale = rememberTvScale(focused, interactionSource)
-    val lit = selected || (focused && keyboardFocus)
     Text(
         mark,
-        color = if (lit) Color.White else Dim,
-        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
-        fontSize = adaptiveGuideSp(),
+        color = if (selected || focused) Color.White else Dim,
+        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+        fontSize = 13.sp,
         modifier = Modifier
-            .scale(scale)
-            .handheldTouchTarget(handheldLayout())
             .padding(vertical = 1.dp)
             .onFocusChanged { focused = it.isFocused }
-            .focusable(interactionSource = interactionSource)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 3.dp)
             .drawBehind {
-                if (focused && keyboardFocus) drawChipFocusFill()
-                if (selected) drawChipSelectedUnderline(2.dp)
+                if (selected || focused) {
+                    drawRect(FocusRing, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                }
+            },
+    )
+}
+
+@Composable
+private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val lit = selected || focused
+    Text(
+        label,
+        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        fontSize = 20.sp,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(bottom = 8.dp)
+            .drawBehind {
+                if (lit) {
+                    drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                }
             },
     )
 }
@@ -503,33 +508,7 @@ private fun BrowseScreen(
             if (shown.isEmpty()) {
                 StatusLine(error ?: "Nothing filed under $letter")
             } else {
-                val browseKey = if (movies) "browse:movies" else "browse:shows"
-                val keyboardFocus = keyboardFocusMode()
-                val restoreId = remember(browseKey) { UiFocusMemory.peek(browseKey) }
-                var browseRestored by remember(browseKey) { mutableStateOf(restoreId == null) }
-                val browseFocus = remember { FocusRequester() }
-                val browseGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-                TrackLazyGridScroll(browseKey, browseGridState, enabled = !keyboardFocus)
-                LaunchedEffect(restoreId, shown.size, keyboardFocus) {
-                    if (!keyboardFocus) return@LaunchedEffect
-                    if (browseRestored || restoreId == null) return@LaunchedEffect
-                    val index = shown.indexOfFirst { it.id == restoreId }
-                    if (index < 0) {
-                        browseRestored = true
-                        return@LaunchedEffect
-                    }
-                    browseGridState.scrollToItem(index)
-                    repeat(6) {
-                        delay(40)
-                        if (runCatching { browseFocus.requestFocus() }.isSuccess) {
-                            browseRestored = true
-                            return@LaunchedEffect
-                        }
-                    }
-                    browseRestored = true
-                }
                 androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    state = browseGridState,
                     columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(108.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -537,32 +516,18 @@ private fun BrowseScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(shown, key = { it.id }) { item ->
-                        val landHere = keyboardFocus && !browseRestored && item.id == restoreId
                         Column(Modifier.fillMaxWidth()) {
-                            FocusCard(
-                                onClick = {
-                                    container.cache.remember(listOf(item))
-                                    navigator.push(Route.Detail(item.id))
-                                },
-                                onFocus = {
-                                    if (keyboardFocus) {
-                                        UiFocusMemory.remember(browseKey, item.id)
-                                        browseRestored = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(168.dp)
-                                    .then(if (landHere) Modifier.focusRequester(browseFocus) else Modifier),
-                                shape = RoundedCornerShape(4.dp),
-                            ) {
+                            FocusCard(onClick = {
+                                container.cache.remember(listOf(item))
+                                navigator.push(Route.Detail(item.id))
+                            }, modifier = Modifier.fillMaxWidth().height(168.dp), shape = RoundedCornerShape(4.dp)) {
                                 val urls = if (preview) emptyList() else container.backend.posterUrls(item)
                                 ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
                             }
                             Text(
                                 item.title,
                                 color = Color.White,
-                                fontSize = adaptivePosterLabelSp(),
+                                fontSize = 12.sp,
                                 maxLines = 2,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
@@ -590,7 +555,7 @@ private fun ListScreen(container: AppContainer, navigator: Navigator, preview: B
         StatusLine(error ?: "Nothing on your list yet. Mark a title as a favorite and it lands here.")
         return
     }
-    PosterRow("My List", items, container, preview || offline, focusKey = "list:mylist") {
+    PosterRow("My List", items, container, preview || offline) {
         if (offline && container.offline.has(it.id)) playSaved(container, navigator, it) else navigator.push(Route.Detail(it.id))
     }
 }
@@ -626,7 +591,7 @@ fun SearchScreen(container: AppContainer, navigator: Navigator) {
         if (query.length >= 2 && results.isEmpty()) {
             StatusLine("Nothing matched")
         } else if (results.isNotEmpty()) {
-            PosterRow("Results", results, container, vault.preview, focusKey = "search:results") { navigator.push(Route.Detail(it.id)) }
+            PosterRow("Results", results, container, vault.preview) { navigator.push(Route.Detail(it.id)) }
         }
     }
 }
@@ -643,7 +608,6 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
         container.backend.backdropUrls(item)
     }
     val resume = item.resumePositionMs ?: 0L
-    val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val wideHeroBox = LocalConfiguration.current.screenWidthDp >= 720
@@ -658,18 +622,13 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
         )
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wideHeroBox) 48.dp else 16.dp, vertical = if (wideHeroBox) 28.dp else 16.dp)) {
             if (look != HouseLook.ORDINARY) Text(look.label, color = houseAccent(look), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            if (logos.isNotEmpty()) {
-                val logoSize = rememberLogoSize()
-                LogoImage(logos, item.artworkSeed, item.title, Modifier.width(logoSize.width).height(logoSize.height))
-            } else {
-                Text(
-                    if (show) item.seriesName ?: item.title else item.title,
-                    color = Mist,
-                    fontSize = if (wideHeroBox) 48.sp else 28.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                if (show) item.seriesName ?: item.title else item.title,
+                color = Mist,
+                fontSize = if (wideHeroBox) 48.sp else 28.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+            )
             if (show) Text(episodeCaption(item), color = Dim, fontSize = 16.sp)
             val wideHero = LocalConfiguration.current.screenWidthDp >= 720
             Text(
@@ -701,7 +660,6 @@ private fun PosterRow(
     container: AppContainer,
     preview: Boolean,
     seriesFace: Boolean = false,
-    focusKey: String? = null,
     onOpen: (MediaItem) -> Unit,
 ) {
     val tone = when (title) {
@@ -710,7 +668,7 @@ private fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    Column(Modifier.padding(start = if (handheldLayout()) 16.dp else 36.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
         Text(
             when (title) {
                 "Christmas" -> "Christmas"
@@ -721,66 +679,30 @@ private fun PosterRow(
             color = tone,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 2,
         )
         Spacer(Modifier.height(10.dp))
-        val rowMemoryKey = focusKey ?: "row:${title}"
-        val keyboardFocus = keyboardFocusMode()
-        val restoreId = remember(rowMemoryKey) { UiFocusMemory.peek(rowMemoryKey) }
-        var rowRestored by remember(rowMemoryKey) { mutableStateOf(restoreId == null) }
-        val rowFocus = remember { FocusRequester() }
-        val rowState = rememberLazyListState()
-        TrackLazyListScroll(rowMemoryKey, rowState, enabled = !keyboardFocus)
-        LaunchedEffect(restoreId, items.size, keyboardFocus) {
-            if (!keyboardFocus) return@LaunchedEffect
-            if (rowRestored || restoreId == null) return@LaunchedEffect
-            val index = items.indexOfFirst { it.id == restoreId }
-            if (index < 0) {
-                rowRestored = true
-                return@LaunchedEffect
-            }
-            rowState.scrollToItem(index)
-            repeat(6) {
-                delay(40)
-                if (runCatching { rowFocus.requestFocus() }.isSuccess) {
-                    rowRestored = true
-                    return@LaunchedEffect
-                }
-            }
-            rowRestored = true
-        }
-        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id }) { item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
-                val landHere = keyboardFocus && !rowRestored && item.id == restoreId
                 Column(Modifier.width(136.dp)) {
-                    FocusCard(
-                        onClick = { onOpen(item) },
-                        onFocus = {
-                            if (keyboardFocus) {
-                                UiFocusMemory.remember(rowMemoryKey, item.id)
-                                rowRestored = true
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp)
-                            .then(if (landHere) Modifier.focusRequester(rowFocus) else Modifier),
-                        shape = RoundedCornerShape(4.dp),
-                    ) {
-                        val urls = if (preview) {
-                            emptyList()
-                        } else if (show) {
-                            container.backend.showPosterUrls(item)
-                        } else {
-                            container.backend.posterUrls(item)
-                        }
-                        ServerImage(urls, item.artworkSeed, headline, Modifier.fillMaxSize())
+                FocusCard(
+                    onClick = { onOpen(item) },
+                    modifier = Modifier.fillMaxWidth().height(200.dp),
+                    shape = RoundedCornerShape(4.dp),
+                ) {
+                    val urls = if (preview) {
+                        emptyList()
+                    } else if (show) {
+                        container.backend.showPosterUrls(item)
+                    } else {
+                        container.backend.posterUrls(item)
                     }
-                    Text(headline, color = Color.White, fontSize = adaptivePosterLabelSp(), maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                    if (caption != null) Text(caption, color = Dim, fontSize = adaptiveGuideSp(), maxLines = 1)
+                    ServerImage(urls, item.artworkSeed, headline, Modifier.fillMaxSize())
+                }
+                Text(headline, color = Color.White, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                if (caption != null) Text(caption, color = Dim, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
@@ -955,25 +877,18 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         val season = seasons.firstOrNull { it.seasonNumber == number }
                         val label = season?.title ?: "Season $number"
                         val selected = number == openSeason
-                        var tabFocused by remember(number) { mutableStateOf(false) }
-                        val keyboardFocus = keyboardFocusMode()
-                        val tabInteraction = rememberTvInteractionSource()
-                        val tabScale = rememberTvScale(tabFocused, tabInteraction)
                         Text(
                             label,
-                            color = if (selected || (tabFocused && keyboardFocus)) Mist else Dim,
+                            color = if (selected) Mist else Dim,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             modifier = Modifier
-                                .scale(tabScale)
-                                .handheldTouchTarget(handheldLayout())
-                                .onFocusChanged { tabFocused = it.isFocused }
-                                .focusable(interactionSource = tabInteraction)
-                                .clickable(interactionSource = tabInteraction, indication = null) { seasonNumber = number }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .clickable { seasonNumber = number }
+                                .padding(bottom = 8.dp)
                                 .drawBehind {
-                                    if (tabFocused && keyboardFocus) drawChipFocusFill()
-                                    if (selected) drawChipSelectedUnderline()
+                                    if (selected) {
+                                        drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                                    }
                                 },
                         )
                     }
@@ -986,17 +901,12 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     FactChips(episode)
                     Synopsis(episode.overview, tvLines = 3)
                 }
-                val episodeMemoryKey = "detail:series:${series.id}:episodes"
-                val keyboardFocus = keyboardFocusMode()
                 val episodeRow = rememberLazyListState()
                 val episodeFocus = remember { FocusRequester() }
                 var landedCount by remember(series.id) { mutableStateOf(-1) }
-                val restoreEpisodeId = focusEpisodeId ?: if (keyboardFocus) UiFocusMemory.peek(episodeMemoryKey) else null
-                TrackLazyListScroll(episodeMemoryKey, episodeRow, enabled = !keyboardFocus)
-                LaunchedEffect(restoreEpisodeId, inSeason.size, keyboardFocus) {
-                    if (!keyboardFocus) return@LaunchedEffect
-                    if (restoreEpisodeId == null || landedCount == inSeason.size) return@LaunchedEffect
-                    val index = inSeason.indexOfFirst { it.id == restoreEpisodeId }
+                LaunchedEffect(focusedId, inSeason.size) {
+                    if (focusEpisodeId == null || landedCount == inSeason.size) return@LaunchedEffect
+                    val index = inSeason.indexOfFirst { it.id == focusEpisodeId }
                     if (index < 0) return@LaunchedEffect
                     episodeRow.scrollToItem(index)
                     repeat(5) {
@@ -1010,11 +920,10 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 LazyRow(state = episodeRow, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
                     items(inSeason, key = { it.id }) { episode ->
                         val selected = episode.id == focused?.id
-                        val landHere = keyboardFocus && restoreEpisodeId != null && landedCount != inSeason.size && episode.id == restoreEpisodeId
+                        val landHere = focusEpisodeId != null && landedCount != inSeason.size && episode.id == focusEpisodeId
                         FocusCard(
                             onClick = {
                                 focusedId = episode.id
-                                if (keyboardFocus) UiFocusMemory.remember(episodeMemoryKey, episode.id)
                                 if (!preview) {
                                     val at = episode.resumePositionMs ?: 0L
                                     scope.openAndPlay(container, navigator) {
@@ -1024,7 +933,6 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                             },
                             onFocus = {
                                 focusedId = episode.id
-                                if (keyboardFocus) UiFocusMemory.remember(episodeMemoryKey, episode.id)
                                 if (episode.id != pinnedEpisode) pinnedEpisode = null
                             },
                             modifier = Modifier
@@ -1118,8 +1026,7 @@ private fun SeriesHeading(logos: List<String>, current: MediaItem) {
 @Composable
 private fun SeriesMark(logos: List<String>, current: MediaItem) {
     if (logos.isNotEmpty()) {
-        val logoSize = rememberLogoSize()
-        LogoImage(logos, current.artworkSeed, current.title, Modifier.width(logoSize.width).height(logoSize.height))
+        ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(84.dp))
     } else {
         val wide = LocalConfiguration.current.screenWidthDp >= 720
         Text(current.title, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 3)
@@ -1129,53 +1036,19 @@ private fun SeriesMark(logos: List<String>, current: MediaItem) {
 @Composable
 private fun DetailDisc(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val keyboardFocus = keyboardFocusMode()
-    val interactionSource = rememberTvInteractionSource()
-    val scale = rememberTvScale(focused, interactionSource)
-    val shape = CircleShape
-    val focusCaption = detailDiscCaption(label)
-    val showCaption = !keyboardFocus || focused
-    val discLit = focused && keyboardFocus
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(end = if (handheldLayout()) 8.dp else 12.dp),
+    Box(
+        Modifier
+            .padding(end = 12.dp)
+            .size(54.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
+            .border(if (focused) 3.dp else 1.5.dp, if (focused) Color(0xFFB388FF) else Color.White.copy(alpha = 0.75f), CircleShape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .handheldTouchTarget(handheldLayout())
-                .scale(scale)
-                .size(if (handheldLayout()) MinTouchTarget else 54.dp)
-                .tvFocusRingWhenFocused(focused, shape)
-                .clip(shape)
-                .background(if (discLit) Color.White else Color.White.copy(alpha = 0.16f))
-                .onFocusChanged { focused = it.isFocused }
-                .focusable(interactionSource = interactionSource)
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = if (discLit) Ink else Color.White, modifier = Modifier.size(26.dp))
-        }
-        if (showCaption) {
-            Text(
-                focusCaption,
-                color = Mist,
-                fontSize = adaptiveGuideSp(),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
+        Icon(icon, contentDescription = label, tint = if (focused) Ink else Color.White, modifier = Modifier.size(26.dp))
     }
-}
-
-private fun detailDiscCaption(label: String): String = when {
-    label.contains("Resume", ignoreCase = true) || label == "Play" -> "Play"
-    label.contains("From start", ignoreCase = true) -> "From start"
-    label.contains("unplayed", ignoreCase = true) -> "Unplayed"
-    label.contains("watched", ignoreCase = true) -> "Watched"
-    label.contains("Remove favorite", ignoreCase = true) -> "Unfavourite"
-    label.contains("Favorite", ignoreCase = true) -> "Favourite"
-    else -> label
 }
 
 @Composable
@@ -1210,7 +1083,7 @@ private fun PeopleRow(title: String, people: List<tv.netsky.core.model.Credit>, 
                 ServerImage(face, person.name.hashCode(), person.name, Modifier.size(78.dp).clip(CircleShape))
                 Text(person.name, color = Mist, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                 person.role?.let {
-                    Text(it, color = Dim, fontSize = adaptivePersonRoleSp(), maxLines = 1, textAlign = TextAlign.Center)
+                    Text(it, color = Dim, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -1825,7 +1698,7 @@ private fun LiveScreen(
                     ) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
                             if (settings.live.showChannelNumbers && lane.channel.numberLabel.isNotBlank()) {
-                                Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                                Text(lane.channel.numberLabel, color = Sky, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                             }
                             Text(lane.channel.name, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2, fontSize = 14.sp)
                         }
@@ -1849,11 +1722,11 @@ private fun LiveScreen(
                                         Text(
                                             guideSpan(airing.startEpochSec, airing.endEpochSec),
                                             color = if (current) Gold else Dim,
-                                            fontSize = 13.sp,
+                                            fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace,
                                             maxLines = 1,
                                         )
-                                        Text(airing.title, color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 14.sp)
+                                        Text(airing.title, color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -1867,7 +1740,7 @@ private fun LiveScreen(
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Column(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
-                                        Text("No guide", color = Dim, fontSize = 13.sp)
+                                        Text("No guide", color = Dim, fontSize = 11.sp)
                                         Text(lane.channel.name, color = Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
                                     }
                                 }
@@ -1907,7 +1780,7 @@ private fun GuideRuler(startSec: Long, endSec: Long, width: androidx.compose.ui.
                 Text(
                     label,
                     color = Dim,
-                    fontSize = 13.sp,
+                    fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     modifier = Modifier.offset(x = left).width(hourWidth),
@@ -2085,11 +1958,11 @@ private fun RetroScreen(
                                         Text(
                                             guideTime.format(java.util.Date(slot.startEpochMs)),
                                             color = if (current) color else Dim,
-                                            fontSize = 13.sp,
+                                            fontSize = 11.sp,
                                             fontFamily = FontFamily.Monospace,
                                             maxLines = 1,
                                         )
-                                        Text(title, color = if (slot.endEpochMs <= now) Dim else Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 14.sp)
+                                        Text(title, color = if (slot.endEpochMs <= now) Dim else Mist, fontWeight = FontWeight.SemiBold, maxLines = 1, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -2474,19 +2347,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     val pauseFocus = remember { FocusRequester() }
     val nextUpFocus = remember { FocusRequester() }
     var nextCountdown by remember(spec.url) { mutableIntStateOf(NextUpPrompt.COUNTDOWN_SECONDS) }
-    var nextUpProgress by remember(spec.url) { mutableStateOf(1f) }
-    var nextUpVisible by remember(spec.url) { mutableStateOf(false) }
-    var playbackBuffering by remember(spec.url) { mutableStateOf(false) }
-    var recoveringPlayback by remember(spec.url) { mutableStateOf(false) }
-    val skipFocus = remember { FocusRequester() }
-    val errorBackFocus = remember { FocusRequester() }
-    var seekFocused by remember(spec.url) { mutableStateOf(false) }
     var whoosh by remember { mutableStateOf<String?>(null) }
     var showEndSeasonWarning by remember(spec.url) { mutableStateOf(spec.endSeasonWarning != null) }
     LaunchedEffect(spec.url, spec.endSeasonWarning) {
         val level = spec.endSeasonWarning ?: return@LaunchedEffect
         showEndSeasonWarning = true
-        kotlinx.coroutines.delay(EndSeasonWarning.DISPLAY_MS + 450L)
+        kotlinx.coroutines.delay(EndSeasonWarning.DISPLAY_MS)
         showEndSeasonWarning = false
     }
     var nextHold by remember(spec.url) { mutableStateOf(false) }
@@ -2535,24 +2401,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         if (showNext) {
             chrome = false
             closePickers()
-            nextUpVisible = true
-        } else {
-            nextUpVisible = false
         }
     }
     LaunchedEffect(showNext, nextHold, spec.url) {
         if (!showNext || nextHold) return@LaunchedEffect
         nextCountdown = NextUpPrompt.COUNTDOWN_SECONDS
-        nextUpProgress = 1f
         delay(50)
         runCatching { nextUpFocus.requestFocus() }
-        val startMs = System.currentTimeMillis()
-        while (isActive && showNext && !nextHold) {
-            val elapsed = System.currentTimeMillis() - startMs
-            nextUpProgress = NextUpPrompt.countdownProgress(elapsed)
-            nextCountdown = NextUpPrompt.secondsRemaining(elapsed)
-            if (elapsed >= NextUpPrompt.COUNTDOWN_MS) break
-            delay(32)
+        while (isActive && nextCountdown > 0 && showNext && !nextHold) {
+            delay(1_000)
+            nextCountdown -= 1
         }
         if (!isActive || nextHold || !showNext) return@LaunchedEffect
         val next = spec.upNext ?: return@LaunchedEffect
@@ -2591,9 +2449,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 ended = state == Player.STATE_ENDED
-                playbackBuffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
-                    recoveringPlayback = false
                     subsReady = true
                     loadedSubtitles = loadedSubtitles(player)
                 }
@@ -2662,7 +2518,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         playIntent = false
                     }
                     is tv.netsky.core.playback.PlaybackRecovery.Decision.Retry -> {
-                        recoveringPlayback = true
                         if (decision.preferSoftwareVideoDecoder) preferSoftwareVideo = true
                         seekOnGeneration = decision.resumePositionMs
                         playerGeneration += 1
@@ -2791,24 +2646,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
             -> {
                 if (showing || event.repeatCount > 0) false else {
-                    val skipMark = segments.firstOrNull {
-                        position in it.startMs until it.endMs &&
-                            !(it.type.contains("credit", ignoreCase = true) || it.type.contains("outro", ignoreCase = true))
-                    }
-                    if (!surfLinear && skipMark != null) {
-                        player.seekTo(skipMark.endMs)
-                        true
+                    if (player.isPlaying) {
+                        player.pause()
+                        playIntent = false
                     } else {
-                        if (player.isPlaying) {
-                            player.pause()
-                            playIntent = false
-                        } else {
-                            player.play()
-                            playIntent = true
-                        }
-                        poke()
-                        true
+                        player.play()
+                        playIntent = true
                     }
+                    poke()
+                    true
                 }
             }
             else -> false
@@ -2847,9 +2693,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     Key.DirectionCenter, Key.Enter -> {
                         if (showNext || chrome || picking) {
                             false
-                        } else if (!surfLinear && skip != null && !credits) {
-                            player.seekTo(skip.endMs)
-                            true
                         } else {
                             if (player.isPlaying) {
                                 player.pause()
@@ -2904,108 +2747,36 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(Color.White))
             }
         }
-        val keyboardFocus = keyboardFocusMode()
-        val compactPlayer = handheldLayout()
-        LaunchedEffect(skip?.endMs, chrome, credits, surfLinear, keyboardFocus) {
-            if (keyboardFocus && !surfLinear && skip != null && !credits && !chrome) {
-                delay(80)
-                runCatching { skipFocus.requestFocus() }
-            }
-        }
         if (!surfLinear && skip != null && !credits && !chrome) {
-            ActionButton(
-                "Skip ${skip.type.lowercase()}",
-                modifier = Modifier
-                    .align(if (compactPlayer) Alignment.BottomCenter else Alignment.BottomEnd)
-                    .padding(if (compactPlayer) 12.dp else 28.dp)
-                    .then(if (keyboardFocus) Modifier.focusRequester(skipFocus) else Modifier),
-            ) {
+            ActionButton("Skip ${skip.type.lowercase()}", modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp)) {
                 player.seekTo(skip.endMs)
             }
         }
         val coming = spec.upNext
-        val playNowCaption = if (nextCountdown > 0) "Play now (${nextCountdown}s)" else "Play now"
-        val nextUpPortrait = LocalConfiguration.current.screenHeightDp > LocalConfiguration.current.screenWidthDp
-        AnimatedVisibility(
-            visible = showNext && coming != null && nextUpVisible,
-            enter = fadeIn(animationSpec = tween(200)) + slideInVertically(animationSpec = tween(200)) { it / 3 },
-            exit = fadeOut(animationSpec = tween(120)) + slideOutVertically(animationSpec = tween(120)) { it / 3 },
-            modifier = Modifier
-                .align(if (compactPlayer) Alignment.BottomCenter else Alignment.BottomEnd)
-                .padding(if (compactPlayer) 12.dp else 28.dp)
-                .fillMaxWidth(
-                    when {
-                        !compactPlayer -> 0.55f
-                        nextUpPortrait -> 1f
-                        else -> 0.75f
-                    },
-                ),
-        ) {
-            if (coming != null) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                ) {
-                    Text("Up next", color = Dim, fontSize = 13.sp)
-                    Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2)
-                    if (nextCountdown > 0) {
-                        Text("Starting in ${nextCountdown}s", color = Dim, fontSize = 13.sp)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.25f)),
+        if (showNext && coming != null) {
+            val playLabel = if (nextCountdown > 0) "Play now (${nextCountdown}s)" else "Play now"
+            Column(
+                Modifier.align(Alignment.BottomEnd).padding(28.dp).background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(16.dp),
+            ) {
+                Text("Up next", color = Dim, fontSize = 12.sp)
+                Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (nextCountdown > 0) {
+                    Text("Starting in ${nextCountdown}s", color = Dim, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton(
+                        playLabel,
+                        primary = true,
+                        modifier = Modifier.focusRequester(nextUpFocus).focusable(),
                     ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(nextUpProgress)
-                                .height(4.dp)
-                                .background(FocusRing),
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (compactPlayer && nextUpPortrait) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionButton(
-                                playNowCaption,
-                                primary = true,
-                                tabularFigures = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(nextUpFocus),
-                            ) {
-                                nextHold = true
-                                val at = coming.resumePositionMs ?: 0L
-                                scope.launch {
-                                    runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
-                                }
-                            }
-                            ActionButton("Cancel", modifier = Modifier.fillMaxWidth()) { nextHold = true }
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionButton(
-                                playNowCaption,
-                                primary = true,
-                                tabularFigures = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(nextUpFocus),
-                            ) {
-                                nextHold = true
-                                val at = coming.resumePositionMs ?: 0L
-                                scope.launch {
-                                    runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
-                                }
-                            }
-                            ActionButton("Cancel", modifier = Modifier.weight(1f)) { nextHold = true }
+                        nextHold = true
+                        val at = coming.resumePositionMs ?: 0L
+                        scope.launch {
+                            runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
                         }
                     }
+                    ActionButton("Cancel", modifier = Modifier.focusable()) { nextHold = true }
                 }
             }
         }
@@ -3029,19 +2800,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     )
                     val seekBarModifier = Modifier
                         .weight(1f)
-                        .height(if (compactPlayer && !surfLinear) 48.dp else 32.dp)
-                        .then(
-                            if (surfLinear) {
-                                Modifier
-                            } else {
-                                Modifier
-                                    .onFocusChanged { seekFocused = it.isFocused }
-                                    .focusable()
-                            },
-                        )
-                    val seekChrome = seekFocused && !surfLinear && keyboardFocus
-                    val trackHeight = if (seekChrome) 6.dp else 4.dp
-                    val knobSize = if (seekChrome || (compactPlayer && !surfLinear)) 18.dp else 14.dp
+                        .height(28.dp)
+                        .then(if (surfLinear) Modifier else Modifier.focusable())
                     BoxWithConstraints(
                         if (surfLinear) {
                             seekBarModifier
@@ -3090,14 +2850,13 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                 }
                         },
                     ) {
-                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.35f)))
-                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(trackHeight).background(Color(0xFFE4D4FF)))
+                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
+                        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(fraction).height(4.dp).background(Color(0xFFE4D4FF)))
                         Box(
                             Modifier
                                 .align(Alignment.CenterStart)
-                                .offset(x = (maxWidth * fraction - knobSize / 2).coerceAtLeast(0.dp))
-                                .size(knobSize)
-                                .then(if (seekChrome) Modifier.border(3.dp, FocusRing, CircleShape) else Modifier)
+                                .offset(x = (maxWidth * fraction - 7.dp).coerceAtLeast(0.dp))
+                                .size(14.dp)
                                 .background(Color.White, CircleShape),
                         )
                     }
@@ -3323,66 +3082,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        LaunchedEffect(playbackError, keyboardFocus) {
-            if (playbackError != null && keyboardFocus) {
-                delay(60)
-                runCatching { errorBackFocus.requestFocus() }
-            }
-        }
         playbackError?.let { message ->
-            fun retryPlayback() {
-                val at = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
-                playbackError = null
-                recoveryState = tv.netsky.core.playback.PlaybackRecovery.State()
-                preferSoftwareVideo = false
-                seekOnGeneration = at
-                playIntent = true
-                recoveringPlayback = true
-                playerGeneration += 1
-            }
-            val errorPortrait = LocalConfiguration.current.screenHeightDp > LocalConfiguration.current.screenWidthDp
             Column(
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(if (compactPlayer) 16.dp else 32.dp)
-                    .fillMaxWidth(if (compactPlayer) 0.94f else 0.72f)
-                    .background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp))
-                    .padding(if (compactPlayer) 18.dp else 24.dp),
+                Modifier.align(Alignment.Center).padding(32.dp).background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp)).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    "Could not play this",
-                    color = ErrorTitle,
-                    fontSize = if (compactPlayer) 22.sp else 28.sp,
-                    fontWeight = FontWeight.Black,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    message,
-                    color = Mist,
-                    fontSize = if (compactPlayer) 16.sp else 18.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
-                )
-                if (compactPlayer && errorPortrait) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        ActionButton("Back", primary = true, modifier = Modifier.fillMaxWidth().focusRequester(errorBackFocus)) { navigator.back() }
-                        ActionButton("Try again", modifier = Modifier.fillMaxWidth()) { retryPlayback() }
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionButton("Back", primary = true, modifier = Modifier.focusRequester(errorBackFocus)) { navigator.back() }
-                        ActionButton("Try again") { retryPlayback() }
-                    }
-                }
+                Text("Could not play this", color = Coral, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+                ActionButton("Back", primary = true) { navigator.back() }
             }
-        }
-        if ((playbackBuffering || recoveringPlayback) && playbackError == null && !showNext) {
-            CircularProgressIndicator(
-                color = Mist,
-                strokeWidth = 4.dp,
-                modifier = Modifier.align(Alignment.Center).size(56.dp),
-            )
         }
     }
 }
@@ -3390,28 +3098,16 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
 @Composable
 private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Modifier = Modifier) {
     val message = EndSeasonWarning.message(level)
-    val compact = handheldLayout()
-    var visible by remember(level) { mutableStateOf(false) }
-    LaunchedEffect(level) {
-        visible = true
-        delay(EndSeasonWarning.DISPLAY_MS)
-        visible = false
-    }
-    val enterScale by animateFloatAsState(if (visible) 1f else 0.92f, animationSpec = tween(250), label = "endSeasonScale")
-    val enterAlpha by animateFloatAsState(if (visible) 1f else 0f, animationSpec = tween(if (visible) 250 else 400), label = "endSeasonAlpha")
-    val pulse = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(level) {
-        pulse.snapTo(0.82f)
-        pulse.animateTo(1f, animationSpec = repeatable(iterations = 2, animation = tween(900), repeatMode = RepeatMode.Reverse))
-    }
-    val widthFrac = if (compact) {
-        0.94f
-    } else {
-        when (level) {
-            EndSeasonWarning.Level.PENULTIMATE -> 0.62f
-            EndSeasonWarning.Level.SEASON_FINALE -> 0.78f
-            EndSeasonWarning.Level.SERIES_FINALE -> 0.94f
-        }
+    val pulse = rememberInfiniteTransition(label = "endSeasonPulse").animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(700), repeatMode = RepeatMode.Reverse),
+        label = "endSeasonAlpha",
+    )
+    val widthFrac = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 0.62f
+        EndSeasonWarning.Level.SEASON_FINALE -> 0.78f
+        EndSeasonWarning.Level.SERIES_FINALE -> 0.94f
     }
     val borderWidth = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> 2.dp
@@ -3433,18 +3129,10 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
         EndSeasonWarning.Level.SEASON_FINALE -> 24.dp
         EndSeasonWarning.Level.SERIES_FINALE -> 36.dp
     }
-    val titleSize = if (compact) {
-        when (level) {
-            EndSeasonWarning.Level.PENULTIMATE -> 18.sp
-            EndSeasonWarning.Level.SEASON_FINALE -> 22.sp
-            EndSeasonWarning.Level.SERIES_FINALE -> 26.sp
-        }
-    } else {
-        when (level) {
-            EndSeasonWarning.Level.PENULTIMATE -> 22.sp
-            EndSeasonWarning.Level.SEASON_FINALE -> 28.sp
-            EndSeasonWarning.Level.SERIES_FINALE -> 34.sp
-        }
+    val titleSize = when (level) {
+        EndSeasonWarning.Level.PENULTIMATE -> 22.sp
+        EndSeasonWarning.Level.SEASON_FINALE -> 28.sp
+        EndSeasonWarning.Level.SERIES_FINALE -> 34.sp
     }
     val iconSize = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> 36.dp
@@ -3453,8 +3141,8 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
     }
     val borderColor = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> Gold.copy(alpha = 0.85f)
-        EndSeasonWarning.Level.SEASON_FINALE -> Ember.copy(alpha = pulse.value.coerceIn(0f, 1f))
-        EndSeasonWarning.Level.SERIES_FINALE -> Coral.copy(alpha = pulse.value.coerceIn(0f, 1f))
+        EndSeasonWarning.Level.SEASON_FINALE -> Ember.copy(alpha = pulse.value)
+        EndSeasonWarning.Level.SERIES_FINALE -> Coral.copy(alpha = pulse.value)
     }
     val bgColor = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> Color(0xE6121212)
@@ -3466,28 +3154,27 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
         EndSeasonWarning.Level.SEASON_FINALE -> Color(0xFFFFE4C4)
         EndSeasonWarning.Level.SERIES_FINALE -> Color.White
     }
-    if (enterAlpha > 0.01f) {
-        Column(
-            modifier
-                .scale(enterScale)
-                .fillMaxWidth(widthFrac)
-                .background(bgColor.copy(alpha = bgColor.alpha * enterAlpha), RoundedCornerShape(corner))
-                .border(borderWidth, borderColor.copy(alpha = borderColor.alpha * enterAlpha), RoundedCornerShape(corner))
-                .padding(horizontal = padH, vertical = padV),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        modifier
+            .fillMaxWidth(widthFrac)
+            .background(bgColor, RoundedCornerShape(corner))
+            .border(borderWidth, borderColor, RoundedCornerShape(corner))
+            .padding(horizontal = padH, vertical = padV),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (level != EndSeasonWarning.Level.PENULTIMATE) {
                 Icon(Icons.Default.Warning, contentDescription = null, tint = borderColor, modifier = Modifier.size(iconSize))
-                Text(
-                    message,
-                    color = textColor.copy(alpha = enterAlpha),
-                    fontSize = titleSize,
-                    fontWeight = FontWeight.Black,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                if (level != EndSeasonWarning.Level.PENULTIMATE) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = borderColor, modifier = Modifier.size(iconSize))
-                }
+            }
+            Text(
+                message,
+                color = textColor,
+                fontSize = titleSize,
+                fontWeight = FontWeight.Black,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            if (level != EndSeasonWarning.Level.PENULTIMATE) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = borderColor, modifier = Modifier.size(iconSize))
             }
         }
     }
@@ -3495,24 +3182,6 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
 
 @Composable
 fun ServerImage(urls: List<String>, seed: Int, title: String, modifier: Modifier) {
-    ArtworkImage(urls, seed, title, modifier, ContentScale.Crop)
-}
-
-@Composable
-fun LogoImage(urls: List<String>, seed: Int, title: String, modifier: Modifier) {
-    Box(modifier, contentAlignment = Alignment.CenterStart) {
-        ArtworkImage(urls, seed, title, Modifier.fillMaxSize(), ContentScale.Fit)
-    }
-}
-
-@Composable
-private fun ArtworkImage(
-    urls: List<String>,
-    seed: Int,
-    title: String,
-    modifier: Modifier,
-    contentScale: ContentScale,
-) {
     var index by remember(urls) { mutableStateOf(0) }
     if (urls.isEmpty() || index >= urls.size) {
         TitlePlate(title, seed, modifier)
@@ -3521,7 +3190,7 @@ private fun ArtworkImage(
             model = urls[index],
             contentDescription = title,
             modifier = modifier,
-            contentScale = contentScale,
+            contentScale = ContentScale.Crop,
             onError = { _ -> index += 1 },
         )
     }
