@@ -48,10 +48,16 @@ jobs:
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "NetSky versionCode=${VERSION_CODE} versionName=${VERSION_NAME}"
 
+      - name: Verify TMDB secret is configured
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: test -n "${TMDB_API_KEY}"
+
       - name: Test and assemble the sideload APK
         env:
           NETSKY_VERSION_CODE: ${{ steps.appver.outputs.code }}
           NETSKY_VERSION_NAME: ${{ steps.appver.outputs.name }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
           ./gradlew :core:test :app:assembleRelease exportApk --stacktrace \

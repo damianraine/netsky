@@ -70,6 +70,8 @@ data class MediaItem(
     val audioLabel: String? = null,
     val subtitleLabel: String? = null,
     val subtitleExtra: Int = 0,
+    /** TMDB id from Jellyfin ProviderIds when the server sends it. */
+    val tmdbId: Int? = null,
 )
 
 @Serializable
@@ -340,12 +342,21 @@ data class DiscoverySettings(
 )
 
 @Serializable
+data class WhatsNewSettings(
+    /** Overrides BuildConfig.TMDB_API_KEY when non-empty. */
+    val tmdbApiKeyOverride: String = "",
+    val jellyseerrUrl: String = "",
+    val jellyseerrApiKey: String = "",
+)
+
+@Serializable
 data class NetSkySettings(
     val onDemand: OnDemandSettings = OnDemandSettings(),
     val live: LiveSettings = LiveSettings(),
     val retro: RetroSettings = RetroSettings(),
     val playback: PlaybackSettings = PlaybackSettings(),
     val discovery: DiscoverySettings = DiscoverySettings(),
+    val whatsNew: WhatsNewSettings = WhatsNewSettings(),
     val allowInsecureHttp: Boolean = true,
     val hour12: Boolean = false,
     val theme: ThemeStyle = ThemeStyle.CINEMA,

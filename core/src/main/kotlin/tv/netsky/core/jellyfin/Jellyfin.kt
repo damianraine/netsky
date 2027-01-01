@@ -121,6 +121,7 @@ data class JellyfinItemDto(
     @SerialName("PremiereDate") val premiereDate: String? = null,
     @SerialName("Status") val status: String? = null,
     @SerialName("People") val people: List<JellyfinPersonDto> = emptyList(),
+    @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
 )
 
 data class JellyfinServerInfo(
@@ -450,7 +451,19 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         audioLabel = facts.audio,
         subtitleLabel = facts.subtitles,
         subtitleExtra = facts.extra,
+        tmdbId = providerIds.tmdbId(),
     )
+}
+
+private fun Map<String, String>.tmdbId(): Int? {
+    val raw = entries.firstNotNullOfOrNull { (key, value) ->
+        if (key.equals("Tmdb", ignoreCase = true) || key.equals("TmdbId", ignoreCase = true) || key.equals("TMDB", ignoreCase = true)) {
+            value.trim().ifBlank { null }
+        } else {
+            null
+        }
+    }
+    return raw?.toIntOrNull()
 }
 
 private fun fullCredits(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
@@ -712,7 +725,7 @@ object JellyfinUrls {
     fun authenticate(baseUrl: String): String = "${baseUrl.trimEnd('/')}/Users/AuthenticateByName"
 
     private fun fields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber,Status",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber,Status,ProviderIds",
     )
 
     private fun detailFields(): String = FormEncoding.encode(
