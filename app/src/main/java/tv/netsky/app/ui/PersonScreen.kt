@@ -2,7 +2,8 @@ package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -137,7 +138,8 @@ fun PersonScreen(container: AppContainer, navigator: Navigator, personId: String
 @Composable
 private fun PersonDetails(person: PersonProfile, modifier: Modifier = Modifier) {
     var expanded by remember(person.id) { mutableStateOf(false) }
-  var moreFocused by remember { mutableStateOf(false) }
+    val moreInteraction = remember { MutableInteractionSource() }
+    val moreFocused by moreInteraction.collectIsFocusedAsState()
     Column(modifier) {
         person.birthDate?.let { Text("Born $it${person.birthPlace?.let { p -> " · $p" } ?: ""}", color = Dim, fontSize = 14.sp) }
         person.deathDate?.let { Text("Died $it", color = Dim, fontSize = 14.sp) }
@@ -160,9 +162,7 @@ private fun PersonDetails(person: PersonProfile, modifier: Modifier = Modifier) 
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .focusable()
-                        .onFocusChanged { moreFocused = it.isFocused }
-                        .clickable { expanded = !expanded }
+                        .clickable(moreInteraction, indication = null) { expanded = !expanded }
                         .padding(vertical = 4.dp),
                 )
             }

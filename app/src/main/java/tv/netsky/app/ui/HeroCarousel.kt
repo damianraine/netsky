@@ -60,7 +60,7 @@ private const val AUTO_MS = 8_000L
 private const val PAUSE_MS = 15_000L
 
 private fun heroBannerHeight(uiTelevision: Boolean, widthDp: Int, heightDp: Int): Dp = when {
-    uiTelevision -> 400.dp
+    uiTelevision -> minOf(300, heightDp - 240).coerceAtLeast(240).dp
     widthDp >= 840 -> 380.dp
     widthDp >= 720 -> if (heightDp > widthDp) 340.dp else 300.dp
     heightDp > widthDp -> 320.dp
@@ -80,6 +80,7 @@ fun HeroCarousel(
     sideRailVisible: Boolean,
     menuOpen: Boolean,
     onOpenMenu: () -> Unit,
+    onEnterRail: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
@@ -121,10 +122,12 @@ fun HeroCarousel(
         }
     }
 
+    val tvPadTop = if (uiTelevision) TvSafeArea.vertical else 0.dp
     Box(
         modifier
             .fillMaxWidth()
-            .height(bannerHeight)
+            .height(bannerHeight + tvPadTop)
+            .padding(top = tvPadTop)
             .pointerInput(slides.size) {
                 var total = 0f
                 detectHorizontalDragGestures(
@@ -149,7 +152,10 @@ fun HeroCarousel(
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.85f))))
-                .padding(horizontal = if (wide) 48.dp else 16.dp, vertical = if (wide) 24.dp else 14.dp),
+                .padding(
+                    horizontal = if (uiTelevision) TvSafeArea.horizontal else if (wide) 48.dp else 16.dp,
+                    vertical = if (wide) 18.dp else 14.dp,
+                ),
         ) {
             val slide = slides[index]
             HeroCopy(slide, container, preview, wide, bannerHeight)
@@ -164,6 +170,7 @@ fun HeroCarousel(
                     slideCount = slides.size,
                     onStep = ::step,
                     onOpenMenu = onOpenMenu,
+                    onEnterRail = onEnterRail,
                 ),
             ) {
                 val resume = slide.item.resumePositionMs ?: 0L

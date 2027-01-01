@@ -12,7 +12,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import tv.netsky.core.ui.DeviceFormFactor
+
+/** Typical 1080p TV overscan inset (≈5% each side). */
+object TvSafeArea {
+    val horizontal = 48.dp
+    val vertical = 27.dp
+}
 
 @Composable
 fun rememberTvDevice(): Boolean {

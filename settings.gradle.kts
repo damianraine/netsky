@@ -11,6 +11,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        val testDeps = File(rootDir, "test-deps-maven")
+        if (testDeps.exists()) {
+            maven { url = uri(testDeps) }
+        }
     }
 }
 

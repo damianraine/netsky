@@ -4,11 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,10 +37,14 @@ import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -91,6 +95,9 @@ private val NAV_ENTRIES = listOf(
 val SideRailWidth = 56.dp
 private val DrawerWidth = 268.dp
 
+/** TV: request focus on the persistent icon rail (D-pad Left from content). */
+val LocalEnterSideRail = compositionLocalOf { {} }
+
 /** Touch phones and tablets: hamburger + drawer. Fire TV and leanback keep the icon rail. */
 @Composable
 fun rememberTouchLayout(): Boolean {
@@ -118,7 +125,17 @@ fun SideNavShell(
     val persistentRail = landscapeTablet && !touchLayout
     val density = LocalDensity.current
     val edgeWidthPx = with(density) { 28.dp.toPx() }
-    val drawerFocus = rememberDrawerSectionFocus(current, menuOpen, enabled = touchLayout)
+    val drawerFocus = rememberDrawerSectionFocus(current, menuOpen, enabled = touchLayout || (!touchLayout && menuOpen))
+    val railFocusRequesters = remember { List(NAV_ENTRIES.size) { FocusRequester() } }
+    val enterSideRail: () -> Unit = remember(current, railFocusRequesters) {
+        {
+            val idx = NAV_ENTRIES.indexOfFirst { it.section == current }.takeIf { it >= 0 }
+                ?: NAV_ENTRIES.indexOfFirst { it.section == Section.HOME }
+            if (idx >= 0) {
+                runCatching { railFocusRequesters[idx].requestFocus() }
+            }
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -143,12 +160,14 @@ fun SideNavShell(
                 },
             ),
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp),
-        ) {
-            content()
+        CompositionLocalProvider(LocalEnterSideRail provides enterSideRail) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp),
+            ) {
+                content()
+            }
         }
         if (touchLayout && !menuOpen) {
             MenuTap(
@@ -165,6 +184,7 @@ fun SideNavShell(
             SideRail(
                 current = current,
                 expanded = menuOpen,
+                railFocusRequesters = railFocusRequesters,
                 onOpenMenu = { onMenuOpenChange(true) },
                 onPick = { entry ->
                     when {
@@ -205,6 +225,7 @@ fun SideNavShell(
         if (menuOpen && !touchLayout && !persistentRail) {
             Box(
                 Modifier
+                    .zIndex(5f)
                     .fillMaxHeight()
                     .width(DrawerWidth)
                     .background(Panel.copy(alpha = 0.97f)),
@@ -215,9 +236,10 @@ fun SideNavShell(
         if (persistentRail && menuOpen) {
             Box(
                 Modifier
+                    .zIndex(5f)
                     .fillMaxHeight()
                     .width(DrawerWidth)
-                    .background(Panel.copy(alpha = 0.97f)),
+                    .background(InkDeep),
             ) {
                 DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection, drawerFocus)
             }
@@ -251,6 +273,7 @@ private fun MenuTap(open: Boolean, onClick: () -> Unit, modifier: Modifier = Mod
 private fun SideRail(
     current: Section,
     expanded: Boolean,
+    railFocusRequesters: List<FocusRequester>,
     onOpenMenu: () -> Unit,
     onPick: (NavEntry) -> Unit,
 ) {
@@ -262,36 +285,38 @@ private fun SideRail(
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        NAV_ENTRIES.forEach { entry ->
+        NAV_ENTRIES.forEachIndexed { index, entry ->
             val selected = entry.section == current
-            SideIcon(entry.icon, selected) {
-                if (expanded) onPick(entry) else if (entry.search) onPick(entry) else {
-                    entry.section?.let { onPick(entry) } ?: onOpenMenu()
-                }
-            }
+            SideIcon(
+                entry.icon,
+                selected,
+                onClick = {
+                    if (expanded) onPick(entry) else if (entry.search) onPick(entry) else {
+                        entry.section?.let { onPick(entry) } ?: onOpenMenu()
+                    }
+                },
+                modifier = Modifier.focusRequester(railFocusRequesters[index]),
+            )
             Spacer(Modifier.height(6.dp))
         }
     }
 }
 
 @Composable
-private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     Box(
-        Modifier
+        modifier
             .size(44.dp)
             .padding(4.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .focusable()
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .then(
-                if (focused) {
-                    Modifier.border(2.dp, FocusRing, RoundedCornerShape(10.dp))
-                } else {
-                    Modifier
-                },
+            .border(
+                2.dp,
+                if (focused) FocusRing else Color.Transparent,
+                RoundedCornerShape(10.dp),
             )
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .drawBehind {
                 if (selected && !focused) {
                     drawRect(
@@ -325,7 +350,7 @@ private fun DrawerPanel(
     onSection: (Section) -> Unit,
     drawerFocus: FocusRequester,
 ) {
-    Column(
+    LazyColumn(
         Modifier
             .fillMaxSize()
             .padding(horizontal = 18.dp, vertical = 24.dp)
@@ -340,9 +365,11 @@ private fun DrawerPanel(
                 }
             },
     ) {
-        Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
-        Spacer(Modifier.height(20.dp))
-        NAV_ENTRIES.forEach { entry ->
+        item {
+            Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
+            Spacer(Modifier.height(20.dp))
+        }
+        itemsIndexed(NAV_ENTRIES) { _, entry ->
             DrawerRow(
                 entry,
                 selected = entry.section == current,
@@ -361,14 +388,13 @@ private fun DrawerPanel(
 
 @Composable
 private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     Row(
         modifier
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(8.dp))
-            .focusable()
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .then(
                 if (focused) {
                     Modifier

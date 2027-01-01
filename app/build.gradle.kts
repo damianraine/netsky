@@ -120,6 +120,7 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testRuntimeOnly(libs.junit.platform.launcher)
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
 }
 
 tasks.withType<Test>().configureEach {
