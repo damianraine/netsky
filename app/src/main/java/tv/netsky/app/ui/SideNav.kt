@@ -164,7 +164,8 @@ fun SideNavShell(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp),
+                    .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp)
+                    .tvContentSafeArea(enabled = !touchLayout),
             ) {
                 content()
             }
@@ -279,6 +280,7 @@ private fun SideRail(
 ) {
     Column(
         Modifier
+            .padding(start = TvSafeArea.railInsetStart)
             .width(SideRailWidth)
             .fillMaxHeight()
             .background(InkDeep)
