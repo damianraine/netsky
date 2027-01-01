@@ -405,22 +405,25 @@ private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies
 @Composable
 private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val keyboardFocus = keyboardFocusMode()
     val interactionSource = rememberTvInteractionSource()
     val scale = rememberTvScale(focused, interactionSource)
+    val lit = selected || (focused && keyboardFocus)
     Text(
         mark,
-        color = if (selected || focused) Color.White else Dim,
-        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-        fontSize = 14.sp,
+        color = if (lit) Color.White else Dim,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        fontSize = adaptiveGuideSp(),
         modifier = Modifier
             .scale(scale)
+            .handheldTouchTarget(handheldLayout())
             .padding(vertical = 1.dp)
             .onFocusChanged { focused = it.isFocused }
             .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 3.dp)
             .drawBehind {
-                if (focused) drawChipFocusFill()
+                if (focused && keyboardFocus) drawChipFocusFill()
                 if (selected) drawChipSelectedUnderline(2.dp)
             },
     )
@@ -429,7 +432,8 @@ private fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val lit = selected || focused
+    val keyboardFocus = keyboardFocusMode()
+    val lit = selected || (focused && keyboardFocus)
     val interactionSource = rememberTvInteractionSource()
     val scale = rememberTvScale(focused, interactionSource)
     Text(
@@ -440,13 +444,14 @@ private fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
         maxLines = 1,
         modifier = Modifier
             .scale(scale)
+            .handheldTouchTarget(handheldLayout())
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .onFocusChanged { focused = it.isFocused }
             .focusable(interactionSource = interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(bottom = 8.dp)
             .drawBehind {
-                if (focused) drawChipFocusFill()
+                if (focused && keyboardFocus) drawChipFocusFill()
                 if (selected) drawChipSelectedUnderline()
             },
     )
@@ -525,11 +530,14 @@ private fun BrowseScreen(
                 StatusLine(error ?: "Nothing filed under $letter")
             } else {
                 val browseKey = if (movies) "browse:movies" else "browse:shows"
+                val keyboardFocus = keyboardFocusMode()
                 val restoreId = remember(browseKey) { UiFocusMemory.peek(browseKey) }
                 var browseRestored by remember(browseKey) { mutableStateOf(restoreId == null) }
                 val browseFocus = remember { FocusRequester() }
                 val browseGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-                LaunchedEffect(restoreId, shown.size) {
+                TrackLazyGridScroll(browseKey, browseGridState, enabled = !keyboardFocus)
+                LaunchedEffect(restoreId, shown.size, keyboardFocus) {
+                    if (!keyboardFocus) return@LaunchedEffect
                     if (browseRestored || restoreId == null) return@LaunchedEffect
                     val index = shown.indexOfFirst { it.id == restoreId }
                     if (index < 0) {
@@ -555,7 +563,7 @@ private fun BrowseScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(shown, key = { it.id }) { item ->
-                        val landHere = !browseRestored && item.id == restoreId
+                        val landHere = keyboardFocus && !browseRestored && item.id == restoreId
                         Column(Modifier.fillMaxWidth()) {
                             FocusCard(
                                 onClick = {
@@ -563,8 +571,10 @@ private fun BrowseScreen(
                                     navigator.push(Route.Detail(item.id))
                                 },
                                 onFocus = {
-                                    UiFocusMemory.remember(browseKey, item.id)
-                                    browseRestored = true
+                                    if (keyboardFocus) {
+                                        UiFocusMemory.remember(browseKey, item.id)
+                                        browseRestored = true
+                                    }
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -578,7 +588,7 @@ private fun BrowseScreen(
                             Text(
                                 item.title,
                                 color = Color.White,
-                                fontSize = 13.sp,
+                                fontSize = adaptivePosterLabelSp(),
                                 maxLines = 2,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
@@ -659,6 +669,7 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
         container.backend.backdropUrls(item)
     }
     val resume = item.resumePositionMs ?: 0L
+    val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val clock = java.util.Calendar.getInstance()
     val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val wideHeroBox = LocalConfiguration.current.screenWidthDp >= 720
@@ -673,13 +684,18 @@ private fun Hero(container: AppContainer, navigator: Navigator, item: MediaItem,
         )
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wideHeroBox) 48.dp else 16.dp, vertical = if (wideHeroBox) 28.dp else 16.dp)) {
             if (look != HouseLook.ORDINARY) Text(look.label, color = houseAccent(look), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            Text(
-                if (show) item.seriesName ?: item.title else item.title,
-                color = Mist,
-                fontSize = if (wideHeroBox) 48.sp else 28.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-            )
+            if (logos.isNotEmpty()) {
+                val logoSize = rememberLogoSize()
+                LogoImage(logos, item.artworkSeed, item.title, Modifier.width(logoSize.width).height(logoSize.height))
+            } else {
+                Text(
+                    if (show) item.seriesName ?: item.title else item.title,
+                    color = Mist,
+                    fontSize = if (wideHeroBox) 48.sp else 28.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                )
+            }
             if (show) Text(episodeCaption(item), color = Dim, fontSize = 16.sp)
             val wideHero = LocalConfiguration.current.screenWidthDp >= 720
             Text(
@@ -720,7 +736,7 @@ private fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = if (handheldLayout()) 16.dp else 36.dp, top = 8.dp)) {
         Text(
             when (title) {
                 "Christmas" -> "Christmas"
@@ -731,14 +747,18 @@ private fun PosterRow(
             color = tone,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 2,
         )
         Spacer(Modifier.height(10.dp))
         val rowMemoryKey = focusKey ?: "row:${title}"
+        val keyboardFocus = keyboardFocusMode()
         val restoreId = remember(rowMemoryKey) { UiFocusMemory.peek(rowMemoryKey) }
         var rowRestored by remember(rowMemoryKey) { mutableStateOf(restoreId == null) }
         val rowFocus = remember { FocusRequester() }
         val rowState = rememberLazyListState()
-        LaunchedEffect(restoreId, items.size) {
+        TrackLazyListScroll(rowMemoryKey, rowState, enabled = !keyboardFocus)
+        LaunchedEffect(restoreId, items.size, keyboardFocus) {
+            if (!keyboardFocus) return@LaunchedEffect
             if (rowRestored || restoreId == null) return@LaunchedEffect
             val index = items.indexOfFirst { it.id == restoreId }
             if (index < 0) {
@@ -760,13 +780,15 @@ private fun PosterRow(
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
-                val landHere = !rowRestored && item.id == restoreId
+                val landHere = keyboardFocus && !rowRestored && item.id == restoreId
                 Column(Modifier.width(136.dp)) {
                     FocusCard(
                         onClick = { onOpen(item) },
                         onFocus = {
-                            UiFocusMemory.remember(rowMemoryKey, item.id)
-                            rowRestored = true
+                            if (keyboardFocus) {
+                                UiFocusMemory.remember(rowMemoryKey, item.id)
+                                rowRestored = true
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -783,8 +805,8 @@ private fun PosterRow(
                         }
                         ServerImage(urls, item.artworkSeed, headline, Modifier.fillMaxSize())
                     }
-                    Text(headline, color = Color.White, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-                    if (caption != null) Text(caption, color = Dim, fontSize = 13.sp, maxLines = 1)
+                    Text(headline, color = Color.White, fontSize = adaptivePosterLabelSp(), maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                    if (caption != null) Text(caption, color = Dim, fontSize = adaptiveGuideSp(), maxLines = 1)
                 }
             }
         }
@@ -960,21 +982,23 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         val label = season?.title ?: "Season $number"
                         val selected = number == openSeason
                         var tabFocused by remember(number) { mutableStateOf(false) }
+                        val keyboardFocus = keyboardFocusMode()
                         val tabInteraction = rememberTvInteractionSource()
                         val tabScale = rememberTvScale(tabFocused, tabInteraction)
                         Text(
                             label,
-                            color = if (selected || tabFocused) Mist else Dim,
+                            color = if (selected || (tabFocused && keyboardFocus)) Mist else Dim,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             modifier = Modifier
                                 .scale(tabScale)
+                                .handheldTouchTarget(handheldLayout())
                                 .onFocusChanged { tabFocused = it.isFocused }
                                 .focusable(interactionSource = tabInteraction)
                                 .clickable(interactionSource = tabInteraction, indication = null) { seasonNumber = number }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .drawBehind {
-                                    if (tabFocused) drawChipFocusFill()
+                                    if (tabFocused && keyboardFocus) drawChipFocusFill()
                                     if (selected) drawChipSelectedUnderline()
                                 },
                         )
@@ -989,11 +1013,14 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     Synopsis(episode.overview, tvLines = 3)
                 }
                 val episodeMemoryKey = "detail:series:${series.id}:episodes"
+                val keyboardFocus = keyboardFocusMode()
                 val episodeRow = rememberLazyListState()
                 val episodeFocus = remember { FocusRequester() }
                 var landedCount by remember(series.id) { mutableStateOf(-1) }
-                val restoreEpisodeId = focusEpisodeId ?: UiFocusMemory.peek(episodeMemoryKey)
-                LaunchedEffect(restoreEpisodeId, inSeason.size) {
+                val restoreEpisodeId = focusEpisodeId ?: if (keyboardFocus) UiFocusMemory.peek(episodeMemoryKey) else null
+                TrackLazyListScroll(episodeMemoryKey, episodeRow, enabled = !keyboardFocus)
+                LaunchedEffect(restoreEpisodeId, inSeason.size, keyboardFocus) {
+                    if (!keyboardFocus) return@LaunchedEffect
                     if (restoreEpisodeId == null || landedCount == inSeason.size) return@LaunchedEffect
                     val index = inSeason.indexOfFirst { it.id == restoreEpisodeId }
                     if (index < 0) return@LaunchedEffect
@@ -1009,11 +1036,11 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 LazyRow(state = episodeRow, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 14.dp).height(140.dp)) {
                     items(inSeason, key = { it.id }) { episode ->
                         val selected = episode.id == focused?.id
-                        val landHere = restoreEpisodeId != null && landedCount != inSeason.size && episode.id == restoreEpisodeId
+                        val landHere = keyboardFocus && restoreEpisodeId != null && landedCount != inSeason.size && episode.id == restoreEpisodeId
                         FocusCard(
                             onClick = {
                                 focusedId = episode.id
-                                UiFocusMemory.remember(episodeMemoryKey, episode.id)
+                                if (keyboardFocus) UiFocusMemory.remember(episodeMemoryKey, episode.id)
                                 if (!preview) {
                                     val at = episode.resumePositionMs ?: 0L
                                     scope.openAndPlay(container, navigator) {
@@ -1023,7 +1050,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                             },
                             onFocus = {
                                 focusedId = episode.id
-                                UiFocusMemory.remember(episodeMemoryKey, episode.id)
+                                if (keyboardFocus) UiFocusMemory.remember(episodeMemoryKey, episode.id)
                                 if (episode.id != pinnedEpisode) pinnedEpisode = null
                             },
                             modifier = Modifier
@@ -1117,7 +1144,8 @@ private fun SeriesHeading(logos: List<String>, current: MediaItem) {
 @Composable
 private fun SeriesMark(logos: List<String>, current: MediaItem) {
     if (logos.isNotEmpty()) {
-        LogoImage(logos, current.artworkSeed, current.title, Modifier.width(360.dp).height(120.dp))
+        val logoSize = rememberLogoSize()
+        LogoImage(logos, current.artworkSeed, current.title, Modifier.width(logoSize.width).height(logoSize.height))
     } else {
         val wide = LocalConfiguration.current.screenWidthDp >= 720
         Text(current.title, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 3)
@@ -1127,30 +1155,41 @@ private fun SeriesMark(logos: List<String>, current: MediaItem) {
 @Composable
 private fun DetailDisc(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val keyboardFocus = keyboardFocusMode()
     val interactionSource = rememberTvInteractionSource()
     val scale = rememberTvScale(focused, interactionSource)
     val shape = CircleShape
     val focusCaption = detailDiscCaption(label)
+    val showCaption = !keyboardFocus || focused
+    val discLit = focused && keyboardFocus
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.padding(end = 12.dp),
+        modifier = Modifier.padding(end = if (handheldLayout()) 8.dp else 12.dp),
     ) {
         Box(
             Modifier
+                .handheldTouchTarget(handheldLayout())
                 .scale(scale)
-                .size(54.dp)
-                .tvFocusRing(focused, shape)
+                .size(if (handheldLayout()) MinTouchTarget else 54.dp)
+                .tvFocusRingWhenFocused(focused, shape)
                 .clip(shape)
-                .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
+                .background(if (discLit) Color.White else Color.White.copy(alpha = 0.16f))
                 .onFocusChanged { focused = it.isFocused }
                 .focusable(interactionSource = interactionSource)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = if (focused) Ink else Color.White, modifier = Modifier.size(26.dp))
+            Icon(icon, contentDescription = label, tint = if (discLit) Ink else Color.White, modifier = Modifier.size(26.dp))
         }
-        if (focused) {
-            Text(focusCaption, color = Mist, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+        if (showCaption) {
+            Text(
+                focusCaption,
+                color = Mist,
+                fontSize = adaptiveGuideSp(),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -1197,7 +1236,7 @@ private fun PeopleRow(title: String, people: List<tv.netsky.core.model.Credit>, 
                 ServerImage(face, person.name.hashCode(), person.name, Modifier.size(78.dp).clip(CircleShape))
                 Text(person.name, color = Mist, fontSize = 12.sp, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
                 person.role?.let {
-                    Text(it, color = Dim, fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.Center)
+                    Text(it, color = Dim, fontSize = adaptivePersonRoleSp(), maxLines = 1, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -2891,8 +2930,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(Color.White))
             }
         }
-        LaunchedEffect(skip?.endMs, chrome, credits, surfLinear) {
-            if (!surfLinear && skip != null && !credits && !chrome) {
+        val keyboardFocus = keyboardFocusMode()
+        val compactPlayer = handheldLayout()
+        LaunchedEffect(skip?.endMs, chrome, credits, surfLinear, keyboardFocus) {
+            if (keyboardFocus && !surfLinear && skip != null && !credits && !chrome) {
                 delay(80)
                 runCatching { skipFocus.requestFocus() }
             }
@@ -2900,25 +2941,41 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         if (!surfLinear && skip != null && !credits && !chrome) {
             ActionButton(
                 "Skip ${skip.type.lowercase()}",
-                modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp).focusRequester(skipFocus),
+                modifier = Modifier
+                    .align(if (compactPlayer) Alignment.BottomCenter else Alignment.BottomEnd)
+                    .padding(if (compactPlayer) 12.dp else 28.dp)
+                    .then(if (keyboardFocus) Modifier.focusRequester(skipFocus) else Modifier),
             ) {
                 player.seekTo(skip.endMs)
             }
         }
         val coming = spec.upNext
         val playNowCaption = if (nextCountdown > 0) "Play now (${nextCountdown}s)" else "Play now"
+        val nextUpPortrait = LocalConfiguration.current.screenHeightDp > LocalConfiguration.current.screenWidthDp
         AnimatedVisibility(
             visible = showNext && coming != null && nextUpVisible,
             enter = fadeIn(animationSpec = tween(200)) + slideInVertically(animationSpec = tween(200)) { it / 3 },
             exit = fadeOut(animationSpec = tween(120)) + slideOutVertically(animationSpec = tween(120)) { it / 3 },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp),
+            modifier = Modifier
+                .align(if (compactPlayer) Alignment.BottomCenter else Alignment.BottomEnd)
+                .padding(if (compactPlayer) 12.dp else 28.dp)
+                .fillMaxWidth(
+                    when {
+                        !compactPlayer -> 0.55f
+                        nextUpPortrait -> 1f
+                        else -> 0.75f
+                    },
+                ),
         ) {
             if (coming != null) {
                 Column(
-                    Modifier.background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(16.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp))
+                        .padding(16.dp),
                 ) {
                     Text("Up next", color = Dim, fontSize = 13.sp)
-                    Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(coming.title, color = Mist, fontWeight = FontWeight.Bold, maxLines = 2)
                     if (nextCountdown > 0) {
                         Text("Starting in ${nextCountdown}s", color = Dim, fontSize = 13.sp)
                     }
@@ -2938,22 +2995,42 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(
-                            playNowCaption,
-                            primary = true,
-                            tabularFigures = true,
-                            modifier = Modifier
-                                .width(196.dp)
-                                .focusRequester(nextUpFocus),
-                        ) {
-                            nextHold = true
-                            val at = coming.resumePositionMs ?: 0L
-                            scope.launch {
-                                runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
+                    if (compactPlayer && nextUpPortrait) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton(
+                                playNowCaption,
+                                primary = true,
+                                tabularFigures = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(nextUpFocus),
+                            ) {
+                                nextHold = true
+                                val at = coming.resumePositionMs ?: 0L
+                                scope.launch {
+                                    runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
+                                }
                             }
+                            ActionButton("Cancel", modifier = Modifier.fillMaxWidth()) { nextHold = true }
                         }
-                        ActionButton("Cancel") { nextHold = true }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton(
+                                playNowCaption,
+                                primary = true,
+                                tabularFigures = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(nextUpFocus),
+                            ) {
+                                nextHold = true
+                                val at = coming.resumePositionMs ?: 0L
+                                scope.launch {
+                                    runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
+                                }
+                            }
+                            ActionButton("Cancel", modifier = Modifier.weight(1f)) { nextHold = true }
+                        }
                     }
                 }
             }
@@ -2978,7 +3055,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     )
                     val seekBarModifier = Modifier
                         .weight(1f)
-                        .height(32.dp)
+                        .height(if (compactPlayer && !surfLinear) 48.dp else 32.dp)
                         .then(
                             if (surfLinear) {
                                 Modifier
@@ -2988,8 +3065,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                     .focusable()
                             },
                         )
-                    val trackHeight = if (seekFocused && !surfLinear) 6.dp else 4.dp
-                    val knobSize = if (seekFocused && !surfLinear) 18.dp else 14.dp
+                    val seekChrome = seekFocused && !surfLinear && keyboardFocus
+                    val trackHeight = if (seekChrome) 6.dp else 4.dp
+                    val knobSize = if (seekChrome || (compactPlayer && !surfLinear)) 18.dp else 14.dp
                     BoxWithConstraints(
                         if (surfLinear) {
                             seekBarModifier
@@ -3045,7 +3123,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                 .align(Alignment.CenterStart)
                                 .offset(x = (maxWidth * fraction - knobSize / 2).coerceAtLeast(0.dp))
                                 .size(knobSize)
-                                .then(if (seekFocused && !surfLinear) Modifier.border(3.dp, FocusRing, CircleShape) else Modifier)
+                                .then(if (seekChrome) Modifier.border(3.dp, FocusRing, CircleShape) else Modifier)
                                 .background(Color.White, CircleShape),
                         )
                     }
@@ -3271,8 +3349,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 modifier = Modifier.align(Alignment.Center),
             )
         }
-        LaunchedEffect(playbackError) {
-            if (playbackError != null) {
+        LaunchedEffect(playbackError, keyboardFocus) {
+            if (playbackError != null && keyboardFocus) {
                 delay(60)
                 runCatching { errorBackFocus.requestFocus() }
             }
@@ -3288,15 +3366,40 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 recoveringPlayback = true
                 playerGeneration += 1
             }
+            val errorPortrait = LocalConfiguration.current.screenHeightDp > LocalConfiguration.current.screenWidthDp
             Column(
-                Modifier.align(Alignment.Center).padding(32.dp).background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp)).padding(24.dp),
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(if (compactPlayer) 16.dp else 32.dp)
+                    .fillMaxWidth(if (compactPlayer) 0.94f else 0.72f)
+                    .background(Color.Black.copy(alpha = 0.86f), RoundedCornerShape(16.dp))
+                    .padding(if (compactPlayer) 18.dp else 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("Could not play this", color = ErrorTitle, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionButton("Back", primary = true, modifier = Modifier.focusRequester(errorBackFocus)) { navigator.back() }
-                    ActionButton("Try again") { retryPlayback() }
+                Text(
+                    "Could not play this",
+                    color = ErrorTitle,
+                    fontSize = if (compactPlayer) 22.sp else 28.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    message,
+                    color = Mist,
+                    fontSize = if (compactPlayer) 16.sp else 18.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp),
+                )
+                if (compactPlayer && errorPortrait) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        ActionButton("Back", primary = true, modifier = Modifier.fillMaxWidth().focusRequester(errorBackFocus)) { navigator.back() }
+                        ActionButton("Try again", modifier = Modifier.fillMaxWidth()) { retryPlayback() }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ActionButton("Back", primary = true, modifier = Modifier.focusRequester(errorBackFocus)) { navigator.back() }
+                        ActionButton("Try again") { retryPlayback() }
+                    }
                 }
             }
         }
@@ -3313,6 +3416,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
 @Composable
 private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Modifier = Modifier) {
     val message = EndSeasonWarning.message(level)
+    val compact = handheldLayout()
     var visible by remember(level) { mutableStateOf(false) }
     LaunchedEffect(level) {
         visible = true
@@ -3326,10 +3430,14 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
         pulse.snapTo(0.82f)
         pulse.animateTo(1f, animationSpec = repeatable(iterations = 2, animation = tween(900), repeatMode = RepeatMode.Reverse))
     }
-    val widthFrac = when (level) {
-        EndSeasonWarning.Level.PENULTIMATE -> 0.62f
-        EndSeasonWarning.Level.SEASON_FINALE -> 0.78f
-        EndSeasonWarning.Level.SERIES_FINALE -> 0.94f
+    val widthFrac = if (compact) {
+        0.94f
+    } else {
+        when (level) {
+            EndSeasonWarning.Level.PENULTIMATE -> 0.62f
+            EndSeasonWarning.Level.SEASON_FINALE -> 0.78f
+            EndSeasonWarning.Level.SERIES_FINALE -> 0.94f
+        }
     }
     val borderWidth = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> 2.dp
@@ -3351,10 +3459,18 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
         EndSeasonWarning.Level.SEASON_FINALE -> 24.dp
         EndSeasonWarning.Level.SERIES_FINALE -> 36.dp
     }
-    val titleSize = when (level) {
-        EndSeasonWarning.Level.PENULTIMATE -> 22.sp
-        EndSeasonWarning.Level.SEASON_FINALE -> 28.sp
-        EndSeasonWarning.Level.SERIES_FINALE -> 34.sp
+    val titleSize = if (compact) {
+        when (level) {
+            EndSeasonWarning.Level.PENULTIMATE -> 18.sp
+            EndSeasonWarning.Level.SEASON_FINALE -> 22.sp
+            EndSeasonWarning.Level.SERIES_FINALE -> 26.sp
+        }
+    } else {
+        when (level) {
+            EndSeasonWarning.Level.PENULTIMATE -> 22.sp
+            EndSeasonWarning.Level.SEASON_FINALE -> 28.sp
+            EndSeasonWarning.Level.SERIES_FINALE -> 34.sp
+        }
     }
     val iconSize = when (level) {
         EndSeasonWarning.Level.PENULTIMATE -> 36.dp

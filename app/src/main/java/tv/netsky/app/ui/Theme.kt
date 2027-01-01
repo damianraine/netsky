@@ -85,18 +85,21 @@ fun ActionButton(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val keyboardFocus = keyboardFocusMode()
     val interactionSource = rememberTvInteractionSource()
     val scale = rememberTvScale(focused, interactionSource)
     val shape = RoundedCornerShape(4.dp)
+    val focusedFill = primary || (focused && keyboardFocus)
     val fill = when {
-        primary || focused -> ButtonFill
+        focusedFill -> ButtonFill
         else -> look(Color(0xFF333333), Color(0xFF163044), Color(0xFF3A2418))
     }
-    val labelColor = if (primary || focused) ButtonInk else Color.White
+    val labelColor = if (focusedFill) ButtonInk else Color.White
     Box(
         modifier
+            .handheldTouchTarget(handheldLayout())
             .scale(scale)
-            .tvFocusRing(focused, shape)
+            .tvFocusRingWhenFocused(focused, shape)
             .clip(shape)
             .background(fill)
             .onFocusChanged { focused = it.isFocused }
@@ -137,7 +140,7 @@ fun FocusCard(
     Box(
         modifier
             .scale(scale)
-            .tvFocusRing(focused, shape)
+            .tvFocusRingWhenFocused(focused, shape)
             .clip(shape)
             .background(Panel)
             .onFocusChanged {
