@@ -13,7 +13,11 @@ import tv.netsky.core.thirdparty.My5CoronaCatalogSource
 import tv.netsky.core.thirdparty.ThirdPartyCatalogService
 import tv.netsky.core.thirdparty.ThirdPartyCatalogSnapshot
 
-class ThirdPartyHub(scope: CoroutineScope, http: OkHttpClient, fireTv: Boolean) {
+class ThirdPartyHub(
+    private val scope: CoroutineScope,
+    http: OkHttpClient,
+    fireTv: Boolean,
+) {
     private val fetcher = OkHttpThirdPartyFetcher(http)
     private val my5Platform = if (fireTv) "my5androidtv" else "my5android"
     private val service = ThirdPartyCatalogService(
