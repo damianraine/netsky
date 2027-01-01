@@ -38,6 +38,10 @@ object PlaybackRecovery {
 
     fun isRecoverableCodecError(errorCode: Int): Boolean = errorCode in RECOVERABLE_CODEC_ERRORS
 
+    /** Do not rebuild the player while the viewer intentionally paused. */
+    fun shouldRecoverFromError(userWantsPlayback: Boolean, errorCode: Int): Boolean =
+        userWantsPlayback && isRecoverableCodecError(errorCode)
+
     fun looksLikeSoftwareDecoder(decoderName: String): Boolean {
         val lower = decoderName.lowercase()
         return lower.contains("google") ||

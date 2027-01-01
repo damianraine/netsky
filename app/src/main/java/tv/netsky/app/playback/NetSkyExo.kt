@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.DefaultTrackSelector
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -24,12 +25,15 @@ object NetSkyExo {
     ): ExoPlayer {
         val renderers = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(decoderSelector(preferSoftwareVideoDecoder))
-            .apply {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                }
-            }
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .build()
+        }
         val load = if (live) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
@@ -55,6 +59,7 @@ object NetSkyExo {
         }
         return ExoPlayer.Builder(context)
             .setRenderersFactory(renderers)
+            .setTrackSelector(trackSelector)
             .setLoadControl(load)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()

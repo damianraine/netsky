@@ -142,6 +142,8 @@ data class StreamRequest(
     val startMs: Long = 0,
     val compatible: Boolean = false,
     val maxBitrate: Int = 120_000_000,
+    val container: String? = null,
+    val audioStreamIndex: Int? = null,
 )
 
 object JellyfinAuthHeader {
@@ -473,6 +475,10 @@ object JellyfinUrls {
         if (request.startMs > 0) {
             params += "StartTimeTicks=${request.startMs * 10_000}"
         }
+        request.container?.takeIf { it.isNotBlank() }?.let {
+            params += "Container=${FormEncoding.encode(it)}"
+        }
+        request.audioStreamIndex?.let { params += "AudioStreamIndex=$it" }
         return if (request.compatible) {
             params += "VideoCodec=h264,hevc"
             params += "AudioCodec=aac,mp3,opus"
