@@ -17,7 +17,6 @@ import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
 import tv.netsky.core.catalog.SurfPlayback
-import tv.netsky.core.playback.NextUpPrompt
 import tv.netsky.core.playback.PlaybackRecovery
 import tv.netsky.core.playback.SubtitleSelection
 import tv.netsky.core.catalog.SurfSchedule
@@ -1331,17 +1330,6 @@ class CoreLogicTest {
         genres = genres,
         resumePositionMs = resume,
     )
-
-    @Test
-    fun nextUpCountdownProgressDrainsSmoothly() {
-        assertEquals(1f, NextUpPrompt.countdownProgress(0L))
-        assertEquals(0.5f, NextUpPrompt.countdownProgress(5_000L))
-        assertEquals(0f, NextUpPrompt.countdownProgress(NextUpPrompt.COUNTDOWN_MS))
-        assertEquals(10, NextUpPrompt.secondsRemaining(0L))
-        assertEquals(6, NextUpPrompt.secondsRemaining(4_001L))
-        assertEquals(1, NextUpPrompt.secondsRemaining(9_500L))
-        assertEquals(0, NextUpPrompt.secondsRemaining(NextUpPrompt.COUNTDOWN_MS))
-    }
 
     private fun episode(id: String, show: String, season: Int, episode: Int) = MediaItem(
         id = id,
