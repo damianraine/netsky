@@ -32,9 +32,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -91,6 +95,22 @@ class Navigator : ViewModel() {
 @Composable
 fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
     val settings by container.settings.settings.collectAsStateWithLifecycle()
+    val vault by container.session.vault.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                container.catalog.onTrigger(tv.netsky.app.data.CatalogHub.Trigger.RESUME)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(vault.jellyfin?.accessToken, vault.offline, vault.preview) {
+        if (!vault.offline && !vault.preview && !vault.jellyfin?.accessToken.isNullOrBlank()) {
+            container.catalog.onTrigger(tv.netsky.app.data.CatalogHub.Trigger.APP_START)
+        }
+    }
     SideEffect { ThemeGate.style.value = settings.theme }
     val opening by container.playStatus.opening.collectAsStateWithLifecycle()
     val failure by container.playStatus.error.collectAsStateWithLifecycle()

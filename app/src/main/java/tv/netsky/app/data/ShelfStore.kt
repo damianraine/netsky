@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import tv.netsky.core.catalog.BrowseCache
+import tv.netsky.core.catalog.CatalogRefresh
 import tv.netsky.core.json.NetSkyJson
 import tv.netsky.core.model.GuideSnapshot
 import tv.netsky.core.model.MediaItem
@@ -31,6 +32,12 @@ class ShelfStore(context: Context) {
         write(browseFile(movies), items, ListSerializer(MediaItem.serializer()))
 
     private fun browseFile(movies: Boolean): String = "browse-v2-${if (movies) "movies" else "shows"}.json"
+
+    fun catalogMeta(): CatalogRefresh.CatalogMeta =
+        read("catalog-meta.json", CatalogRefresh.CatalogMeta.serializer()) ?: CatalogRefresh.CatalogMeta()
+
+    fun saveCatalogMeta(meta: CatalogRefresh.CatalogMeta) =
+        write("catalog-meta.json", meta, CatalogRefresh.CatalogMeta.serializer())
 
     fun guide(): GuideSnapshot? {
         val file = File(dir, "guide.json")

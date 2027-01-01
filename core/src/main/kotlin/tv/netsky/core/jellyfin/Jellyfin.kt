@@ -332,6 +332,23 @@ object JellyfinParsing {
         return LibraryPage(parsed.items, parsed.total, start)
     }
 
+    fun parseLibraryFingerprint(raw: String): tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint(0, null)
+        }
+        if (element !is JsonObject) {
+            return tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint(0, null)
+        }
+        val total = (element["TotalRecordCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        val array = element["Items"] as? JsonArray
+        val latest = array?.firstOrNull()?.let { node ->
+            ((node as? JsonObject)?.get("DateCreated") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        return tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint(total, latest)
+    }
+
     private inline fun <reified T> decode(raw: String): T? = try {
         NetSkyJson.json.decodeFromString<T>(raw)
     } catch (_: Exception) {
@@ -567,6 +584,16 @@ object JellyfinUrls {
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
             "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
             "&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=${fields()}"
+
+    /** One row sorted by DateCreated so TotalRecordCount and the newest stamp can be compared cheaply. */
+    fun libraryFingerprint(
+        baseUrl: String,
+        userId: String,
+        itemTypes: String,
+    ): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&SortBy=DateCreated&SortOrder=Descending&StartIndex=0&Limit=1&Fields=DateCreated"
 
     fun genreList(baseUrl: String, userId: String, itemTypes: String, start: Int = 0, limit: Int = 200): String =
         "${baseUrl.trimEnd('/')}/Genres?UserId=${FormEncoding.encode(userId)}" +

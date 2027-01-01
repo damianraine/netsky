@@ -1187,6 +1187,44 @@ class CoreLogicTest {
     }
 
     @Test
+    fun catalogRefreshRespectsStalenessWindow() {
+        val now = 1_000_000L
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(null, now))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(0L, now))
+        assertFalse(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(now - 30_000L, now))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(now - 130_000L, now))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(now - 130_000L, now, force = false))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.shouldRefresh(now - 1L, now, force = true))
+    }
+
+    @Test
+    fun libraryFingerprintChangeDetection() {
+        val cached = tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint(100, "2025-01-01T00:00:00Z")
+        val same = cached.copy()
+        val more = cached.copy(totalCount = 101)
+        val newer = cached.copy(latestCreated = "2025-02-01T00:00:00Z")
+        assertFalse(tv.netsky.core.catalog.CatalogRefresh.libraryChanged(cached, same))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.libraryChanged(cached, more))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.libraryChanged(cached, newer))
+        assertTrue(tv.netsky.core.catalog.CatalogRefresh.libraryChanged(null, same))
+    }
+
+    @Test
+    fun jellyfinParsesLibraryFingerprintFromItemsPayload() {
+        val raw = """
+            {
+              "TotalRecordCount": 812,
+              "Items": [
+                { "Id": "a1", "DateCreated": "2025-11-02T14:22:10Z" }
+              ]
+            }
+        """.trimIndent()
+        val fp = JellyfinParsing.parseLibraryFingerprint(raw)
+        assertEquals(812, fp.totalCount)
+        assertEquals("2025-11-02T14:22:10Z", fp.latestCreated)
+    }
+
+    @Test
     fun browseCacheFlagsOldFourHundredTitleShelf() {
         val stub = buildList {
             ('A'..'S').forEach { letter -> add(movie("$letter-1", title = "$letter Title")) }

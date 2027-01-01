@@ -888,6 +888,14 @@ class Backend(
         jellyfinAllByType(stored, jellyfinHeaders(stored.accessToken), kind)
     }
 
+    suspend fun libraryFingerprint(itemTypes: String): tv.netsky.core.catalog.CatalogRefresh.LibraryFingerprint =
+        withContext(Dispatchers.IO) {
+            val stored = requireJellyfin()
+            val headers = jellyfinHeaders(stored.accessToken)
+            val raw = get(JellyfinUrls.libraryFingerprint(stored.baseUrl, stored.userId, itemTypes), headers)
+            JellyfinParsing.parseLibraryFingerprint(raw)
+        }
+
     suspend fun favorites(): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext plexFavorites(stored)
