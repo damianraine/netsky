@@ -2360,9 +2360,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     LaunchedEffect(spec.itemId) { segments = container.backend.segments(spec.itemId) }
     LaunchedEffect(player, manualSubtitle, loadedSubtitles, subsReady, spec.subtitles) {
         if (manualSubtitle == null) {
-            player.trackSelectionParameters = tv.netsky.app.playback.NetSkyExo.subtitleOffDefaults(
-                player.trackSelectionParameters.buildUpon(),
-            ).build()
+            val off = player.trackSelectionParameters.buildUpon()
+                .also { tv.netsky.app.playback.NetSkyExo.subtitleOffDefaults(it) }
+            player.trackSelectionParameters = off.build()
         } else {
             player.applyManualSubtitleChoice(manualSubtitle!!, loadedSubtitles, spec.subtitles)
         }
