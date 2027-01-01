@@ -642,6 +642,24 @@ object JellyfinUrls {
             "&Genres=${FormEncoding.encode(genre)}&SortBy=SortName&SortOrder=Ascending" +
             "&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
+    fun byGenreRated(
+        baseUrl: String,
+        userId: String,
+        genre: String,
+        itemTypes: String,
+        limit: Int,
+        start: Int = 0,
+    ): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&Genres=${FormEncoding.encode(genre)}&SortBy=CommunityRating&SortOrder=Descending" +
+            "&StartIndex=$start&Limit=$limit&Fields=${fields()}"
+
+    fun recentByType(baseUrl: String, userId: String, itemTypes: String, limit: Int): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
+            "&SortBy=DateCreated&SortOrder=Descending&StartIndex=0&Limit=$limit&Fields=${fields()}"
+
     fun byType(
         baseUrl: String,
         userId: String,

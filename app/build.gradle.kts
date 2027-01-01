@@ -79,6 +79,10 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 base {
@@ -111,6 +115,15 @@ dependencies {
     implementation(libs.media3.ui)
     coreLibraryDesugaring(libs.desugar)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.kotlin.test.junit5)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
 }
 
 tasks.register<Copy>("exportApk") {

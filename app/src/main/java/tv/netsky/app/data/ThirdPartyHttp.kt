@@ -1,13 +1,15 @@
 package tv.netsky.app.data
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import tv.netsky.core.thirdparty.ThirdPartyFetcher
+import tv.netsky.core.thirdparty.ThirdPartyHttpResult
 
 class OkHttpThirdPartyFetcher(private val http: OkHttpClient) : ThirdPartyFetcher {
-    override suspend fun get(url: String, headers: Map<String, String>): String? = withContext(Dispatchers.IO) {
+    override suspend fun fetch(url: String, headers: Map<String, String>): ThirdPartyHttpResult = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json, text/html;q=0.9,*/*;q=0.8")
@@ -17,20 +19,16 @@ class OkHttpThirdPartyFetcher(private val http: OkHttpClient) : ThirdPartyFetche
             .build()
         runCatching {
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@runCatching null
-                response.body?.string()
+                val code = response.code
+                val body = response.body?.string()
+                if (code !in 200..299) {
+                    Log.w("NetSkyThirdParty", "${response.request.method} ${response.request.url} -> $code")
+                }
+                ThirdPartyHttpResult(code, body)
             }
-        }.getOrNull()
+        }.getOrElse { error ->
+            Log.w("NetSkyThirdParty", "GET $url failed", error)
+            ThirdPartyHttpResult(statusCode = -1, body = error.message)
+        }
     }
-}
-
-object ItvxClientHeaders {
-    val html = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-        "Accept" to "text/html,application/xhtml+xml",
-    )
-    val search = mapOf(
-        "User-Agent" to "ITVX/4.0 (Android TV)",
-        "Accept" to "application/json",
-    )
 }

@@ -133,11 +133,15 @@ fun ThirdPartyScreen(container: AppContainer) {
         }
         val data = snapshot
         when (pane) {
-            ThirdPartyPane.ALL -> AllThirdPartyView(data, onOpen = { openShow(context, it) { installPrompt = it } })
-            ThirdPartyPane.BBC -> ProviderThirdPartyView(data, ThirdPartyProvider.BBC, onOpen = { openShow(context, it) { installPrompt = it } })
-            ThirdPartyPane.ITV -> ProviderThirdPartyView(data, ThirdPartyProvider.ITV, onOpen = { openShow(context, it) { installPrompt = it } })
-            ThirdPartyPane.CHANNEL4 -> ProviderThirdPartyView(data, ThirdPartyProvider.CHANNEL4, onOpen = { openShow(context, it) { installPrompt = it } })
-            ThirdPartyPane.MY5 -> ProviderThirdPartyView(data, ThirdPartyProvider.MY5, onOpen = { openShow(context, it) { installPrompt = it } })
+            ThirdPartyPane.ALL -> AllThirdPartyView(
+                container,
+                data,
+                onOpen = { openShow(context, it) { installPrompt = it } },
+            )
+            ThirdPartyPane.BBC -> ProviderThirdPartyView(container, data, ThirdPartyProvider.BBC, onOpen = { openShow(context, it) { installPrompt = it } })
+            ThirdPartyPane.ITV -> ProviderThirdPartyView(container, data, ThirdPartyProvider.ITV, onOpen = { openShow(context, it) { installPrompt = it } })
+            ThirdPartyPane.CHANNEL4 -> ProviderThirdPartyView(container, data, ThirdPartyProvider.CHANNEL4, onOpen = { openShow(context, it) { installPrompt = it } })
+            ThirdPartyPane.MY5 -> ProviderThirdPartyView(container, data, ThirdPartyProvider.MY5, onOpen = { openShow(context, it) { installPrompt = it } })
         }
     }
 }
@@ -159,6 +163,7 @@ private fun openShow(
 
 @Composable
 private fun AllThirdPartyView(
+    container: AppContainer,
     snapshot: ThirdPartyCatalogSnapshot?,
     onOpen: (ThirdPartyShow) -> Unit,
 ) {
@@ -171,7 +176,16 @@ private fun AllThirdPartyView(
         }
         val rows = snapshot?.combinedRows.orEmpty()
         if (rows.isEmpty()) {
-            item { ThirdPartyStatus("Catalogues are still loading or unavailable — you can open an app below.") }
+            item {
+                ProviderLoadFailure(
+                    label = "catch-up catalogues",
+                    detail = snapshot?.providers?.filter { !it.available }?.joinToString(" ") { catalog ->
+                        "${catalog.provider.displayName}: ${catalog.errorMessage ?: "unavailable"}"
+                    }?.takeIf { it.isNotBlank() },
+                    onRetry = { container.thirdParty.refresh() },
+                    onOpenApp = null,
+                )
+            }
         } else {
             items(rows, key = { it.title }) { row ->
                 ThirdPartyPosterRow(row, onOpen)
@@ -189,6 +203,7 @@ private fun placeholderShow(provider: ThirdPartyProvider): ThirdPartyShow = when
 
 @Composable
 private fun ProviderThirdPartyView(
+    container: AppContainer,
     snapshot: ThirdPartyCatalogSnapshot?,
     provider: ThirdPartyProvider,
     onOpen: (ThirdPartyShow) -> Unit,
@@ -200,10 +215,12 @@ private fun ProviderThirdPartyView(
         }
         if (catalog == null || !catalog.available) {
             item {
-                Column(Modifier.padding(horizontal = if (handheldLayout()) 16.dp else 36.dp)) {
-                    ThirdPartyStatus("${provider.displayName} catalogue could not be loaded.")
-                    ActionButton("Open ${provider.displayName}") { onOpen(placeholderShow(provider)) }
-                }
+                ProviderLoadFailure(
+                    label = provider.displayName,
+                    detail = catalog?.errorMessage,
+                    onRetry = { container.thirdParty.refresh() },
+                    onOpenApp = { onOpen(placeholderShow(provider)) },
+                )
             }
         } else {
             items(catalog.rows, key = { it.title }) { row ->
@@ -371,6 +388,35 @@ private fun ProviderBadge(provider: ThirdPartyProvider, modifier: Modifier = Mod
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
         )
+    }
+}
+
+@Composable
+private fun ProviderLoadFailure(
+    label: String,
+    detail: String?,
+    onRetry: () -> Unit,
+    onOpenApp: (() -> Unit)?,
+) {
+    Column(Modifier.padding(horizontal = if (handheldLayout()) 16.dp else 36.dp, vertical = 16.dp)) {
+        Text(
+            "Couldn't load $label",
+            color = Color.White,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            detail ?: "Check your connection and try again.",
+            color = Dim,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionButton("Retry", primary = true, onClick = onRetry)
+            if (onOpenApp != null) {
+                ActionButton("Open app", onClick = onOpenApp)
+            }
+        }
     }
 }
 

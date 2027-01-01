@@ -26,6 +26,8 @@ data class ThirdPartyProviderCatalog(
     val provider: ThirdPartyProvider,
     val available: Boolean,
     val rows: List<ThirdPartyRow>,
+    /** Shown when [available] is false after all fallbacks were tried. */
+    val errorMessage: String? = null,
 )
 
 data class ThirdPartyCatalogSnapshot(

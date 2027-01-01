@@ -2,7 +2,10 @@ package tv.netsky.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -12,14 +15,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import tv.netsky.core.ui.DeviceFormFactor
 
 /** Fire TV: open the labelled menu from content when Left cannot move within the row. */
 fun Modifier.tvOpenMenuOnLeft(
     menuOpen: Boolean,
-    touchLayout: Boolean,
+    sideRailVisible: Boolean,
     onOpenMenu: () -> Unit,
 ): Modifier {
-    if (touchLayout || menuOpen) return this
+    if (!DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible) || menuOpen) return this
     return onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (event.key) {
@@ -36,9 +40,9 @@ fun Modifier.tvOpenMenuOnLeft(
     }
 }
 
-/** Hero Play row: Left/Right changes slides; on first slide Left opens the menu (TV only). */
+/** Hero Play row: Left/Right changes slides; on first slide Left opens the menu when there is no rail. */
 fun Modifier.heroSlideKeys(
-    touchLayout: Boolean,
+    sideRailVisible: Boolean,
     menuOpen: Boolean,
     slideIndex: Int,
     slideCount: Int,
@@ -52,7 +56,7 @@ fun Modifier.heroSlideKeys(
             if (slideIndex > 0) {
                 onStep(-1)
                 true
-            } else if (!touchLayout && !menuOpen) {
+            } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible) && !menuOpen) {
                 onOpenMenu()
                 true
             } else {
@@ -69,13 +73,18 @@ fun Modifier.heroSlideKeys(
 }
 
 @Composable
-fun rememberDrawerSectionFocus(section: Section, menuOpen: Boolean): FocusRequester {
+fun rememberDrawerSectionFocus(section: Section, menuOpen: Boolean, enabled: Boolean): FocusRequester {
     val requester = remember { FocusRequester() }
-    LaunchedEffect(menuOpen, section) {
-        if (menuOpen) {
-            kotlinx.coroutines.delay(80)
-            runCatching { requester.requestFocus() }
+    var moved by remember(section) { mutableStateOf(false) }
+    LaunchedEffect(menuOpen, section, enabled) {
+        if (!enabled || !menuOpen || moved) return@LaunchedEffect
+        kotlinx.coroutines.delay(80)
+        if (runCatching { requester.requestFocus() }.isSuccess) {
+            moved = true
         }
+    }
+    LaunchedEffect(menuOpen) {
+        if (!menuOpen) moved = false
     }
     return requester
 }

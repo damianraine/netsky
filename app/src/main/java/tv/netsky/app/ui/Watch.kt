@@ -97,6 +97,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -275,6 +276,9 @@ private fun DemandScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
+    val touchLayout = rememberTouchLayout()
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val sideRailVisible = rememberSideRailVisible(touchLayout, navigator.menuOpen, wide)
     val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
     var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -403,7 +407,8 @@ private fun DemandScreen(
                     preview = preview,
                     slideIndex = memory.heroSlideIndex,
                     onSlideIndexChange = { memory.heroSlideIndex = it },
-                    touchLayout = rememberTouchLayout(),
+                    touchLayout = touchLayout,
+                    sideRailVisible = sideRailVisible,
                     menuOpen = navigator.menuOpen,
                     onOpenMenu = { navigator.openMenu() },
                     onOpenDetail = { item ->
@@ -428,6 +433,7 @@ private fun DemandScreen(
                 homeMemory = memory,
                 menuOpen = navigator.menuOpen,
                 onOpenMenu = { navigator.openMenu() },
+                sideRailVisible = sideRailVisible,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -464,23 +470,29 @@ internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun NavChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val lit = selected || focused
     Text(
         label,
-        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        color = if (focused) Color.White else Color(0xFFE8E8E8),
         fontSize = 20.sp,
-        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
-        modifier = Modifier
+        modifier = modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .focusable()
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(bottom = 8.dp)
             .drawBehind {
-                if (lit) {
+                if (focused) {
                     drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                } else if (selected) {
+                    drawRect(
+                        Color.White.copy(alpha = 0.35f),
+                        topLeft = Offset(0f, size.height - 2.dp.toPx()),
+                        size = Size(size.width, 2.dp.toPx()),
+                    )
                 }
             },
     )
@@ -495,14 +507,13 @@ private fun BrowseScreen(
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
 ) {
-    val catalogBrowse by if (movies) {
-        container.catalog.movies.collectAsStateWithLifecycle()
+    val shelfState by if (movies) {
+        container.catalog.moviesShelf.collectAsStateWithLifecycle()
     } else {
-        container.catalog.shows.collectAsStateWithLifecycle()
+        container.catalog.showsShelf.collectAsStateWithLifecycle()
     }
     var library by remember(movies) { mutableStateOf(if (preview || offline) emptyList() else container.shelves.browse(movies)) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(movies, preview, offline, catalogBrowse) {
+    LaunchedEffect(movies, preview, offline, shelfState.items) {
         if (offline) {
             library = container.offline.saved().filter { item ->
                 if (movies) item.type == MediaType.MOVIE else item.type == MediaType.EPISODE || item.type == MediaType.SERIES
@@ -515,37 +526,43 @@ private fun BrowseScreen(
                 .distinctBy { it.id }
             return@LaunchedEffect
         }
-        if (catalogBrowse.isNotEmpty() || library.isEmpty()) {
-            error = null
-            if (catalogBrowse != library) library = catalogBrowse
-        }
+        if (shelfState.items != library) library = shelfState.items
     }
     val homeCatalog by container.catalog.home.collectAsStateWithLifecycle()
-    val serverGenres = if (movies) {
-        homeCatalog?.movieGenres.orEmpty()
-    } else {
-        homeCatalog?.showGenres.orEmpty()
+    var serverGenres by remember(movies) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(movies, preview, offline, homeCatalog?.movieGenres, homeCatalog?.showGenres) {
+        if (preview || offline) return@LaunchedEffect
+        val fromHome = if (movies) homeCatalog?.movieGenres.orEmpty() else homeCatalog?.showGenres.orEmpty()
+        serverGenres = if (fromHome.isNotEmpty()) {
+            fromHome
+        } else {
+            runCatching { container.backend.genreNames(movies) }.getOrDefault(emptyList())
+        }
     }
-    if (library.isEmpty()) {
-        StatusLine(
-            error ?: when {
-                offline -> "Nothing downloaded in this section."
-                movies -> "Updating the films"
-                else -> "Updating the shows"
-            },
+    when {
+        shelfState.phase == tv.netsky.core.catalog.BrowseShelf.Phase.Error && library.isEmpty() -> {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+                StatusLine(shelfState.error ?: "Could not load your library.")
+                ActionButton("Retry", primary = true) { container.catalog.retryBrowse(movies) }
+            }
+        }
+        offline && library.isEmpty() -> {
+            StatusLine("Nothing downloaded in this section.")
+        }
+        else -> BrowseLanding(
+            container = container,
+            navigator = navigator,
+            preview = preview,
+            offline = offline,
+            movies = movies,
+            library = library,
+            serverGenres = serverGenres,
+            shelfError = shelfState.error,
+            appending = shelfState.appending,
+            loadingShelf = shelfState.phase == tv.netsky.core.catalog.BrowseShelf.Phase.Loading && shelfState.items.isEmpty(),
+            onRetry = { container.catalog.retryBrowse(movies) },
         )
-        return
     }
-    BrowseLanding(
-        container = container,
-        navigator = navigator,
-        preview = preview,
-        offline = offline,
-        movies = movies,
-        library = library,
-        serverGenres = serverGenres,
-        error = error,
-    )
 }
 
 @Composable
@@ -673,22 +690,24 @@ internal fun PosterRow(
     homeMemory: HomeMemory? = null,
     menuOpen: Boolean = false,
     onOpenMenu: (() -> Unit)? = null,
+    sideRailVisible: Boolean = false,
+    sectionStart: Dp = 36.dp,
     onOpen: (MediaItem) -> Unit,
 ) {
-    val touchLayout = rememberTouchLayout()
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
-    LaunchedEffect(homeMemory?.itemId, items.size) {
+    LaunchedEffect(homeMemory?.itemId, rowHash) {
         val targetId = homeMemory?.itemId ?: return@LaunchedEffect
         if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
         val idx = items.indexOfFirst { it.id == targetId }
         if (idx < 0) return@LaunchedEffect
         listState.scrollToItem(idx)
-        delay(60)
-        runCatching { restoreRequester.requestFocus() }
-        restored = true
+        delay(80)
+        if (runCatching { restoreRequester.requestFocus() }.isSuccess) {
+            restored = true
+        }
     }
     val tone = when (title) {
         "Christmas", "Christmas TV", "Christmas Movies" -> Gold
@@ -696,7 +715,7 @@ internal fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = sectionStart, top = 8.dp)) {
         Text(
             when (title) {
                 "Christmas" -> "Christmas"
@@ -715,8 +734,8 @@ internal fun PosterRow(
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
                 val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
-                val edgeMod = if (index == 0 && !touchLayout && onOpenMenu != null) {
-                    Modifier.tvOpenMenuOnLeft(menuOpen, touchLayout = false, onOpenMenu)
+                val edgeMod = if (index == 0 && onOpenMenu != null) {
+                    Modifier.tvOpenMenuOnLeft(menuOpen, sideRailVisible, onOpenMenu)
                 } else {
                     Modifier
                 }
@@ -821,7 +840,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     var seriesCredits by remember(current.id) { mutableStateOf(current.people) }
-    LaunchedEffect(current.id, preview) {
+    LaunchedEffect(current.id, current.people.size, preview) {
         seriesCredits = if (preview) current.people
         else runCatching { container.backend.itemCredits(current) }.getOrDefault(current.people)
     }
@@ -1050,7 +1069,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 }
                 val epCredits = episode ?: current
                 var episodeCast by remember(epCredits.id) { mutableStateOf(epCredits.people) }
-                LaunchedEffect(epCredits.id, preview) {
+                LaunchedEffect(epCredits.id, epCredits.people.size, preview) {
                     episodeCast = if (preview) epCredits.people
                     else runCatching { container.backend.itemCredits(epCredits) }.getOrDefault(epCredits.people)
                 }
@@ -1086,11 +1105,39 @@ private fun SeriesHeading(logos: List<String>, current: MediaItem) {
 
 @Composable
 private fun SeriesMark(logos: List<String>, current: MediaItem) {
-    if (logos.isNotEmpty()) {
-        ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(84.dp))
-    } else {
+    ItemTitleLogo(logos, current.artworkSeed, current.title)
+}
+
+@Composable
+private fun ItemTitleLogo(logos: List<String>, artworkSeed: Int, fallbackTitle: String) {
+    if (logos.isEmpty()) {
         val wide = LocalConfiguration.current.screenWidthDp >= 720
-        Text(current.title, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 3)
+        Text(
+            fallbackTitle,
+            color = Mist,
+            fontSize = if (wide) 40.sp else 28.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 3,
+        )
+        return
+    }
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val maxLogoHeight = if (wide) 120.dp else 96.dp
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth(if (wide) 0.68f else 1f)
+            .heightIn(max = maxLogoHeight),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        ServerImage(
+            logos,
+            artworkSeed,
+            fallbackTitle,
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight),
+            contentScale = ContentScale.Fit,
+        )
     }
 }
 
@@ -1206,7 +1253,7 @@ private fun DetailRelatedRows(
     var producerItems by remember(item.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
     val director = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryDirector(item.people) }
     val producer = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryProducer(item.people) }
-    LaunchedEffect(item.id, preview) {
+    LaunchedEffect(item.id, item.people.size, preview) {
         if (preview) return@LaunchedEffect
         similar = runCatching { container.backend.similarItems(item.id) }.getOrDefault(emptyList())
         container.cache.remember(similar)
@@ -1223,14 +1270,14 @@ private fun DetailRelatedRows(
         }
     }
     if (similar.isNotEmpty()) {
-        PosterRow("More like this", similar, container, preview) {
+        PosterRow("More like this", similar, container, preview, sectionStart = 0.dp) {
             container.cache.remember(listOf(it))
             navigator.push(Route.Detail(it.id))
         }
     }
     director?.let { person ->
         if (directorItems.isNotEmpty()) {
-            PosterRow("More from ${person.name}", directorItems, container, preview) {
+            PosterRow("More from ${person.name}", directorItems, container, preview, sectionStart = 0.dp) {
                 container.cache.remember(listOf(it))
                 navigator.push(Route.Detail(it.id))
             }
@@ -1238,7 +1285,7 @@ private fun DetailRelatedRows(
     }
     producer?.let { person ->
         if (producerItems.isNotEmpty()) {
-            PosterRow("More from ${person.name}", producerItems, container, preview) {
+            PosterRow("More from ${person.name}", producerItems, container, preview, sectionStart = 0.dp) {
                 container.cache.remember(listOf(it))
                 navigator.push(Route.Detail(it.id))
             }
@@ -1491,7 +1538,7 @@ private fun MoviePage(
     val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val resume = item.resumePositionMs ?: 0L
     var credits by remember(item.id) { mutableStateOf(item.people) }
-    LaunchedEffect(item.id, preview) {
+    LaunchedEffect(item.id, item.people.size, preview) {
         if (preview) {
             credits = item.people
         } else {

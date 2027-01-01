@@ -63,7 +63,10 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.border
+import tv.netsky.core.ui.DeviceFormFactor
 
 data class NavEntry(
     val label: String,
@@ -88,17 +91,15 @@ private val NAV_ENTRIES = listOf(
 val SideRailWidth = 56.dp
 private val DrawerWidth = 268.dp
 
-/** Touch phones and tablets: hamburger + drawer. Leanback TVs without a touchscreen keep the rail. */
+/** Touch phones and tablets: hamburger + drawer. Fire TV and leanback keep the icon rail. */
 @Composable
 fun rememberTouchLayout(): Boolean {
     val context = LocalContext.current
     val config = LocalConfiguration.current
     val pm = context.packageManager
     val touchscreen = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-    val leanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-    val uiTelevision = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
-        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-    return touchscreen || (!leanback && !uiTelevision)
+    val television = televisionFeatures(pm, config)
+    return DeviceFormFactor.useTouchNavigation(touchscreen, television)
 }
 
 @Composable
@@ -117,7 +118,7 @@ fun SideNavShell(
     val persistentRail = landscapeTablet && !touchLayout
     val density = LocalDensity.current
     val edgeWidthPx = with(density) { 28.dp.toPx() }
-    val drawerFocus = rememberDrawerSectionFocus(current, menuOpen)
+    val drawerFocus = rememberDrawerSectionFocus(current, menuOpen, enabled = touchLayout)
     Box(
         Modifier
             .fillMaxSize()
@@ -232,6 +233,7 @@ private fun MenuTap(open: Boolean, onClick: () -> Unit, modifier: Modifier = Mod
             .size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Ink.copy(alpha = 0.72f))
+            .focusProperties { canFocus = false }
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -275,27 +277,43 @@ private fun SideRail(
 @Composable
 private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val lit = selected || focused
-    Icon(
-        icon,
-        contentDescription = null,
-        tint = if (lit) Color.White else Dim,
-        modifier = Modifier
+    Box(
+        Modifier
             .size(44.dp)
-            .padding(8.dp)
+            .padding(4.dp)
+            .clip(RoundedCornerShape(10.dp))
             .focusable()
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
+            .then(
+                if (focused) {
+                    Modifier.border(2.dp, FocusRing, RoundedCornerShape(10.dp))
+                } else {
+                    Modifier
+                },
+            )
             .drawBehind {
-                if (lit) {
+                if (selected && !focused) {
                     drawRect(
-                        FocusRing,
-                        topLeft = Offset(0f, size.height * 0.15f),
-                        size = Size(3.dp.toPx(), size.height * 0.7f),
+                        Color.White.copy(alpha = 0.35f),
+                        topLeft = Offset(0f, size.height * 0.12f),
+                        size = Size(3.dp.toPx(), size.height * 0.76f),
                     )
                 }
             },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = when {
+                focused -> Color.White
+                selected -> Mist
+                else -> Dim
+            },
+            modifier = Modifier.size(24.dp),
+        )
+    }
 }
 
 @Composable
@@ -344,27 +362,49 @@ private fun DrawerPanel(
 @Composable
 private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    val lit = selected || focused
     Row(
         modifier
             .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
             .focusable()
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .drawBehind {
-                if (lit) {
-                    drawRect(
-                        FocusRing,
-                        topLeft = Offset(0f, size.height - 3.dp.toPx()),
-                        size = Size(size.width, 3.dp.toPx()),
-                    )
-                }
-            }
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(FocusRing.copy(alpha = 0.22f))
+                        .border(2.dp, FocusRing, RoundedCornerShape(8.dp))
+                } else if (selected) {
+                    Modifier.drawBehind {
+                        drawRect(
+                            Color.White.copy(alpha = 0.12f),
+                            topLeft = Offset(0f, size.height - 3.dp.toPx()),
+                            size = Size(size.width, 3.dp.toPx()),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(vertical = 10.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(entry.icon, contentDescription = null, tint = if (lit) Color.White else Dim, modifier = Modifier.size(26.dp))
+        Icon(
+            entry.icon,
+            contentDescription = null,
+            tint = when {
+                focused -> Color.White
+                selected -> Mist
+                else -> Dim
+            },
+            modifier = Modifier.size(26.dp),
+        )
         Spacer(Modifier.width(14.dp))
-        Text(entry.label, color = if (lit) Color.White else Mist, fontSize = 20.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Text(
+            entry.label,
+            color = if (focused) Color.White else Mist,
+            fontSize = 20.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        )
     }
 }

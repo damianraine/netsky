@@ -12,6 +12,7 @@ object JellyfinItemPages {
     fun collect(
         pageSize: Int = DEFAULT_PAGE_SIZE,
         maxItems: Int = Int.MAX_VALUE,
+        onPage: ((items: List<MediaItem>, complete: Boolean) -> Unit)? = null,
         fetchPage: (start: Int, limit: Int) -> ParsedItems?,
     ): List<MediaItem> {
         if (maxItems <= 0) return emptyList()
@@ -27,12 +28,14 @@ object JellyfinItemPages {
                 found += item
                 if (found.size >= maxItems) break
             }
+            onPage?.invoke(found.toList(), false)
             val nextStart = start + page.items.size
             val total = page.total
             if (total > 0 && nextStart >= total) break
             if (page.items.size < limit) break
             start = nextStart
         }
+        onPage?.invoke(found.toList(), true)
         return found
     }
 }
