@@ -299,6 +299,25 @@ object JellyfinParsing {
         return dto.toMedia()
     }
 
+    fun parsePersonSummaries(raw: String): List<Pair<String, String>> {
+        val element = try {
+            NetSkyJson.json.parseToJsonElement(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val array = when (element) {
+            is JsonArray -> element
+            is JsonObject -> element["Items"] as? JsonArray ?: return emptyList()
+            else -> return emptyList()
+        }
+        return array.mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val id = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (obj["Name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (id.isBlank() || name.isBlank()) null else id to name
+        }
+    }
+
     fun parsePerson(raw: String): PersonProfile? {
         val dto = decode<JellyfinPersonItemDto>(raw) ?: return null
         if (dto.id.isBlank() || dto.name.isBlank()) return null
@@ -446,6 +465,8 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
         seriesStatus = status?.trim()?.ifBlank { null }?.takeIf { mediaType == MediaType.SERIES },
         people = fullCredits(people),
+        tmdbId = providerIds["Tmdb"]?.ifBlank { null } ?: providerIds["tmdb"]?.ifBlank { null },
+        imdbId = providerIds["Imdb"]?.ifBlank { null } ?: providerIds["imdb"]?.ifBlank { null },
         resolution = facts.resolution,
         videoCodec = facts.video,
         audioLabel = facts.audio,
@@ -681,6 +702,21 @@ object JellyfinUrls {
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(personId)}" +
             "?Fields=${personFields()}"
 
+    fun personsSearch(baseUrl: String, searchTerm: String, limit: Int = 6): String =
+        "${baseUrl.trimEnd('/')}/Persons?searchTerm=${FormEncoding.encode(searchTerm)}&Limit=$limit"
+
+    fun itemsByPersonName(
+        baseUrl: String,
+        userId: String,
+        personName: String,
+        itemTypes: String,
+        limit: Int = 200,
+        start: Int = 0,
+    ): String =
+        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
+            "?Person=${FormEncoding.encode(personName)}&Recursive=true" +
+            "&IncludeItemTypes=${FormEncoding.encode(itemTypes)}&SortBy=SortName&StartIndex=$start&Limit=$limit&Fields=${fields()}"
+
     fun played(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/PlayedItems/${FormEncoding.encode(itemId)}"
 
@@ -729,7 +765,7 @@ object JellyfinUrls {
     )
 
     private fun detailFields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status,ProviderIds,SeriesName,SeriesId",
     )
 
     private fun personFields(): String = FormEncoding.encode(

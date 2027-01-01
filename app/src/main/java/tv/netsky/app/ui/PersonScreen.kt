@@ -1,6 +1,8 @@
 package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,8 +27,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.async
@@ -37,66 +42,135 @@ import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.PersonProfile
 
 @Composable
-fun PersonScreen(container: AppContainer, navigator: Navigator, personId: String, fallbackName: String) {
+fun PersonScreen(container: AppContainer, navigator: Navigator, personId: String, fallbackName: String, tmdbPersonId: String? = null) {
     var profile by remember(personId) { mutableStateOf<PersonProfile?>(null) }
     var movies by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
     var shows by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(personId) {
+    LaunchedEffect(personId, tmdbPersonId, fallbackName) {
         error = null
         coroutineScope {
-            val profileJob = async { runCatching { container.backend.fetchPerson(personId) }.getOrNull() }
-            val moviesJob = async { runCatching { container.backend.itemsFeaturingPerson(personId, movies = true) }.getOrDefault(emptyList()) }
-            val showsJob = async { runCatching { container.backend.itemsFeaturingPerson(personId, movies = false) }.getOrDefault(emptyList()) }
-            profile = profileJob.await() ?: PersonProfile(id = personId, name = fallbackName)
+            val profileJob = async {
+                runCatching { container.backend.fetchPersonProfile(personId, fallbackName, tmdbPersonId) }.getOrNull()
+            }
+            val resolved = profileJob.await() ?: PersonProfile(id = personId.ifBlank { "tmdb:$tmdbPersonId" }, name = fallbackName)
+            profile = resolved
+            val jellyId = resolved.id.takeIf { it.isNotBlank() && !tv.netsky.core.tmdb.CreditsMerge.isTmdbOnly(it) }
+                ?: runCatching { container.backend.resolveJellyfinPersonId(resolved.name) }.getOrNull()
+            val moviesJob = async {
+                if (jellyId != null) {
+                    runCatching { container.backend.itemsFeaturingPerson(jellyId, movies = true) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val showsJob = async {
+                if (jellyId != null) {
+                    runCatching { container.backend.itemsFeaturingPerson(jellyId, movies = false) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
             movies = moviesJob.await()
             shows = showsJob.await()
             container.cache.remember(movies + shows)
         }
     }
     val person = profile ?: PersonProfile(personId, fallbackName)
-    val face = Credit(person.id, person.name, imageTag = person.imageTag)
-    Column(Modifier.fillMaxSize().background(Ink).padding(24.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ActionButton("Back") { navigator.back() }
-            Spacer(Modifier.width(12.dp))
-            Text(person.name, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black)
+    val face = Credit(person.id, person.name, imageTag = person.imageTag, tmdbPersonId = person.tmdbPersonId, imageUrl = person.imageUrl)
+    val stacked = LocalConfiguration.current.screenWidthDp < 600
+    LazyColumn(
+        Modifier.fillMaxSize().background(Ink).padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ActionButton("Back") { navigator.back() }
+                Spacer(Modifier.width(12.dp))
+                Text(person.name, color = Mist, fontSize = 28.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            val urls = container.backend.personUrls(face)
-            ServerImage(urls, person.name.hashCode(), person.name, Modifier.size(140.dp).clip(CircleShape))
-            Column(Modifier.padding(start = 20.dp).weight(1f)) {
-                person.birthDate?.let { Text("Born $it${person.birthPlace?.let { p -> " · $p" } ?: ""}", color = Dim, fontSize = 14.sp) }
-                person.deathDate?.let { Text("Died $it", color = Dim, fontSize = 14.sp) }
-                person.overview?.let {
-                    Text(it, color = Mist, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 10.dp))
+        item {
+            if (stacked) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val urls = container.backend.personUrls(face)
+                    ServerImage(urls, person.name.hashCode(), person.name, Modifier.size(140.dp).clip(CircleShape))
+                    PersonDetails(person, Modifier.fillMaxWidth().padding(top = 16.dp))
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    val urls = container.backend.personUrls(face)
+                    ServerImage(urls, person.name.hashCode(), person.name, Modifier.size(140.dp).clip(CircleShape))
+                    PersonDetails(person, Modifier.padding(start = 20.dp).weight(1f))
                 }
             }
         }
-        if (error != null) Text(error!!, color = Ember)
-        LazyColumn(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (movies.isNotEmpty()) {
-                item { Text("Movies", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-                items(movies, key = { it.id }) { item ->
-                    PersonTitleRow(item, container) {
-                        container.cache.remember(listOf(item))
-                        navigator.push(Route.Detail(item.id))
-                    }
+        if (error != null) {
+            item { Text(error!!, color = Ember) }
+        }
+        if (movies.isNotEmpty()) {
+            item {
+                Text("Movies", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+            }
+            items(movies, key = { it.id }) { item ->
+                PersonTitleRow(item, container) {
+                    container.cache.remember(listOf(item))
+                    navigator.push(Route.Detail(item.id))
                 }
             }
-            if (shows.isNotEmpty()) {
-                item { Text("Shows", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
-                items(shows, key = { it.id }) { item ->
-                    PersonTitleRow(item, container) {
-                        container.cache.remember(listOf(item))
-                        navigator.push(Route.Detail(item.id))
-                    }
+        }
+        if (shows.isNotEmpty()) {
+            item {
+                Text("Shows", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+            }
+            items(shows, key = { it.id }) { item ->
+                PersonTitleRow(item, container) {
+                    container.cache.remember(listOf(item))
+                    navigator.push(Route.Detail(item.id))
                 }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun PersonDetails(person: PersonProfile, modifier: Modifier = Modifier) {
+    var expanded by remember(person.id) { mutableStateOf(false) }
+  var moreFocused by remember { mutableStateOf(false) }
+    Column(modifier) {
+        person.birthDate?.let { Text("Born $it${person.birthPlace?.let { p -> " · $p" } ?: ""}", color = Dim, fontSize = 14.sp) }
+        person.deathDate?.let { Text("Died $it", color = Dim, fontSize = 14.sp) }
+        val bio = person.overview?.trim().orEmpty()
+        if (bio.isNotEmpty()) {
+            Text(
+                bio,
+                color = Mist,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                maxLines = if (expanded) Int.MAX_VALUE else 6,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            if (bio.lineCount() > 6 || bio.length > 320) {
+                Text(
+                    if (expanded) "Less" else "More",
+                    color = if (moreFocused) Color.White else FocusRing,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .focusable()
+                        .onFocusChanged { moreFocused = it.isFocused }
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 4.dp),
+                )
             }
         }
     }
 }
+
+private fun String.lineCount(): Int = lines().size
 
 @Composable
 private fun PersonTitleRow(item: MediaItem, container: AppContainer, onOpen: () -> Unit) {

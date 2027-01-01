@@ -5,8 +5,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -52,6 +57,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +88,19 @@ private val NAV_ENTRIES = listOf(
 val SideRailWidth = 56.dp
 private val DrawerWidth = 268.dp
 
+/** Touch phones and tablets: hamburger + drawer. Leanback TVs without a touchscreen keep the rail. */
+@Composable
+fun rememberTouchLayout(): Boolean {
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val pm = context.packageManager
+    val touchscreen = pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    val leanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    val uiTelevision = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    return touchscreen || (!leanback && !uiTelevision)
+}
+
 @Composable
 fun SideNavShell(
     navigator: Navigator,
@@ -94,23 +115,51 @@ fun SideNavShell(
 ) {
     val landscapeTablet = wide && LocalConfiguration.current.screenHeightDp < LocalConfiguration.current.screenWidthDp
     val persistentRail = landscapeTablet && !touchLayout
-  Box(Modifier.fillMaxSize()) {
+    val density = LocalDensity.current
+    val edgeWidthPx = with(density) { 28.dp.toPx() }
+    val drawerFocus = rememberDrawerSectionFocus(current, menuOpen)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(
+                if (touchLayout && !menuOpen) {
+                    Modifier.pointerInput(Unit) {
+                        var fromEdge = false
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset -> fromEdge = offset.x <= edgeWidthPx },
+                            onDragEnd = { fromEdge = false },
+                            onDragCancel = { fromEdge = false },
+                            onHorizontalDrag = { _, drag ->
+                                if (fromEdge && drag > 36f) {
+                                    onMenuOpenChange(true)
+                                    fromEdge = false
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp),
         ) {
-            if (touchLayout) {
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(start = 8.dp, top = 8.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    MenuTap(open = menuOpen) { onMenuOpenChange(!menuOpen) }
-                }
-            }
             content()
+        }
+        if (touchLayout && !menuOpen) {
+            MenuTap(
+                open = menuOpen,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(2f)
+                    .statusBarsPadding()
+                    .padding(start = 8.dp, top = 6.dp),
+            ) {
+                onMenuOpenChange(true)
+            }
         }
         if (!touchLayout) {
             SideRail(
@@ -149,7 +198,7 @@ fun SideNavShell(
                             }
                         },
                 ) {
-                    DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+                    DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection, drawerFocus)
                 }
             }
         }
@@ -160,7 +209,7 @@ fun SideNavShell(
                     .width(DrawerWidth)
                     .background(Panel.copy(alpha = 0.97f)),
             ) {
-                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection, drawerFocus)
             }
         }
         if (persistentRail && menuOpen) {
@@ -170,25 +219,31 @@ fun SideNavShell(
                     .width(DrawerWidth)
                     .background(Panel.copy(alpha = 0.97f)),
             ) {
-                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection)
+                DrawerPanel(current, menuOpen, onMenuOpenChange, onSearch, onSection, drawerFocus)
             }
         }
     }
 }
 
 @Composable
-private fun MenuTap(open: Boolean, onClick: () -> Unit) {
+private fun MenuTap(open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    Icon(
-        Icons.Filled.Menu,
-        contentDescription = "Menu",
-        tint = if (focused) Color.White else Mist,
-        modifier = Modifier
+    Box(
+        modifier
             .size(48.dp)
-            .padding(10.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Ink.copy(alpha = 0.72f))
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Menu,
+            contentDescription = "Menu",
+            tint = if (focused) Color.White else Mist,
+            modifier = Modifier.size(28.dp),
+        )
+    }
 }
 
 @Composable
@@ -251,6 +306,7 @@ private fun DrawerPanel(
     onMenuOpenChange: (Boolean) -> Unit,
     onSearch: () -> Unit,
     onSection: (Section) -> Unit,
+    drawerFocus: FocusRequester,
 ) {
     Column(
         Modifier
@@ -270,7 +326,11 @@ private fun DrawerPanel(
         Text("NETSKY", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
         Spacer(Modifier.height(20.dp))
         NAV_ENTRIES.forEach { entry ->
-            DrawerRow(entry, selected = entry.section == current) {
+            DrawerRow(
+                entry,
+                selected = entry.section == current,
+                modifier = Modifier.drawerSectionFocus(current, entry.section, drawerFocus),
+            ) {
                 when {
                     entry.search -> onSearch()
                     entry.section != null -> onSection(entry.section)
@@ -282,12 +342,13 @@ private fun DrawerPanel(
 }
 
 @Composable
-private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit) {
+private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val lit = selected || focused
     Row(
-        Modifier
+        modifier
             .padding(vertical = 6.dp)
+            .focusable()
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .drawBehind {
@@ -305,19 +366,5 @@ private fun DrawerRow(entry: NavEntry, selected: Boolean, onClick: () -> Unit) {
         Icon(entry.icon, contentDescription = null, tint = if (lit) Color.White else Dim, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(14.dp))
         Text(entry.label, color = if (lit) Color.White else Mist, fontSize = 20.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-    }
-}
-
-/** TV: D-pad Left on the left-most focusable should open the menu. */
-fun Modifier.openMenuOnLeftEdge(menuOpen: Boolean, onOpenMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    if (menuOpen || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-    if (event.key == Key.Menu) {
-        onOpenMenu()
-        true
-    } else if (event.key == Key.DirectionLeft) {
-        onOpenMenu()
-        true
-    } else {
-        false
     }
 }

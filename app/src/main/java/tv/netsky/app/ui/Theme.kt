@@ -3,6 +3,7 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -124,6 +125,7 @@ fun FocusCard(
     val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
     Box(
         modifier
+            .focusable()
             .scale(scale)
             .clip(shape)
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)

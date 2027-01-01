@@ -56,7 +56,10 @@ import tv.netsky.core.jellyfin.jellyfinItemTypes
 import tv.netsky.core.plex.PlexPages
 import kotlinx.serialization.json.JsonElement
 import tv.netsky.core.model.Airing
+import tv.netsky.app.BuildConfig
 import tv.netsky.core.model.CollectionKind
+import tv.netsky.core.model.Credit
+import tv.netsky.core.tmdb.CreditsMerge
 import tv.netsky.core.model.DiscoveredServer
 import tv.netsky.core.model.GuideSnapshot
 import tv.netsky.core.model.LiveChannel
@@ -101,6 +104,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.KeyStore
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -341,6 +345,8 @@ class Backend(
         .readTimeout(1_200, TimeUnit.MILLISECONDS)
         .callTimeout(2_500, TimeUnit.MILLISECONDS)
         .build()
+    private val tmdb = TmdbGateway(http, BuildConfig.TMDB_API_KEY)
+    private val creditsCache = ConcurrentHashMap<String, List<Credit>>()
 
     fun remembered(): List<DiscoveredServer> {
         val vault = session.vault.value
@@ -634,6 +640,16 @@ class Backend(
         }.getOrNull()
     }
 
+    suspend fun fetchPersonProfile(personId: String, fallbackName: String, tmdbPersonId: String?): tv.netsky.core.model.PersonProfile? =
+        withContext(Dispatchers.IO) {
+            if (personId.isNotBlank() && !CreditsMerge.isTmdbOnly(personId)) {
+                fetchPerson(personId)?.copy(tmdbPersonId = tmdbPersonId)
+            } else {
+                val tmdbId = tmdbPersonId ?: personId.removePrefix("tmdb:").takeIf { CreditsMerge.isTmdbOnly(personId) }
+                tmdbId?.let { tmdb.personProfile(it) } ?: PersonProfile(id = personId, name = fallbackName)
+            }
+        }
+
     suspend fun genrePick(movie: Boolean, genre: String, limit: Int = 24): List<MediaItem> = withContext(Dispatchers.IO) {
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext emptyList()
@@ -653,6 +669,48 @@ class Backend(
             return@withContext PlexParsing.metadata(get(PlexUrls.metadata(stored.baseUrl, itemId), plexHeaders(stored))).firstOrNull()
         }
         JellyfinParsing.parseItem(get(JellyfinUrls.item(stored.baseUrl, stored.userId, itemId), jellyfinHeaders(stored.accessToken)))
+    }
+
+    suspend fun itemCredits(item: MediaItem): List<Credit> = withContext(Dispatchers.IO) {
+        creditsCache[item.id]?.let { return@withContext it }
+        var merged = item.people
+        if (item.type == MediaType.EPISODE) {
+            val seriesId = item.seriesId?.takeIf { it.isNotBlank() }
+            if (seriesId != null) {
+                val seriesPeople = fetchItem(seriesId)?.people.orEmpty()
+                merged = CreditsMerge.union(seriesPeople, merged)
+            }
+        }
+        if (tmdb.enabled()) {
+            var tmdbShowId = item.tmdbId
+            if (tmdbShowId.isNullOrBlank()) {
+                item.imdbId?.let { tmdb.tmdbIdForImdb(it) }?.let { tmdbShowId = it }
+            }
+            if (item.type == MediaType.EPISODE && tmdbShowId.isNullOrBlank()) {
+                item.seriesId?.let { fetchItem(it) }?.let { series ->
+                    tmdbShowId = series.tmdbId ?: series.imdbId?.let { tmdb.tmdbIdForImdb(it) }
+                }
+            }
+            if (!tmdbShowId.isNullOrBlank()) {
+                val kind = if (item.type == MediaType.MOVIE) MediaType.MOVIE else MediaType.SERIES
+                tmdb.creditsFor(tmdbShowId!!, kind)?.let { lines ->
+                    merged = CreditsMerge.merge(merged, lines)
+                }
+            }
+        }
+        creditsCache[item.id] = merged
+        merged
+    }
+
+    suspend fun resolveJellyfinPersonId(name: String): String? = withContext(Dispatchers.IO) {
+        val stored = requireJellyfin()
+        if (stored.product == "plex" || name.isBlank()) return@withContext null
+        val headers = jellyfinHeaders(stored.accessToken)
+        val hits = runCatching {
+            JellyfinParsing.parsePersonSummaries(get(JellyfinUrls.personsSearch(stored.baseUrl, name), headers))
+        }.getOrDefault(emptyList())
+        hits.firstOrNull { it.second.equals(name, ignoreCase = true) }?.first
+            ?: hits.firstOrNull()?.first
     }
 
     suspend fun setPlayed(item: MediaItem, played: Boolean): MediaItem = withContext(Dispatchers.IO) {
@@ -1277,8 +1335,9 @@ class Backend(
     }
 
     fun personUrls(person: tv.netsky.core.model.Credit): List<String> {
+        person.imageUrl?.takeIf { it.isNotBlank() }?.let { return listOf(it) }
         val base = session.vault.value.jellyfin?.baseUrl ?: return emptyList()
-        if (person.id.isBlank()) return emptyList()
+        if (person.id.isBlank() || CreditsMerge.isTmdbOnly(person.id)) return emptyList()
         return listOf(
             tv.netsky.core.jellyfin.JellyfinUrls.image(base, person.id, tv.netsky.core.jellyfin.ImageKind.PRIMARY, person.imageTag, 240),
         )

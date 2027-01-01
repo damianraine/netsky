@@ -1368,6 +1368,31 @@ class CoreLogicTest {
     }
 
     @Test
+    fun homeBackChainFromHomeOpensMenuThenExit() {
+        val openMenu = tv.netsky.core.navigation.HomeBack.decide(
+            canPopStack = false,
+            menuOpen = false,
+            onHomeSection = true,
+            atSectionRoot = true,
+        )
+        assertEquals(tv.netsky.core.navigation.HomeBackAction.OPEN_MENU, openMenu)
+        val exit = tv.netsky.core.navigation.HomeBack.decide(
+            canPopStack = false,
+            menuOpen = true,
+            onHomeSection = true,
+            atSectionRoot = true,
+        )
+        assertEquals(tv.netsky.core.navigation.HomeBackAction.CONFIRM_EXIT, exit)
+        val closeElsewhere = tv.netsky.core.navigation.HomeBack.decide(
+            canPopStack = false,
+            menuOpen = true,
+            onHomeSection = false,
+            atSectionRoot = true,
+        )
+        assertEquals(tv.netsky.core.navigation.HomeBackAction.CLOSE_MENU, closeElsewhere)
+    }
+
+    @Test
     fun genreShelfPrefersUnwatched() {
         val watched = movie("w", genres = listOf("Action")).copy(played = true, communityRating = 5f)
         val fresh = movie("f", genres = listOf("Action")).copy(played = false, communityRating = 4f)

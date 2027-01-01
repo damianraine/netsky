@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -181,8 +182,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     }
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp >= 720
-    val touchLayout = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) !=
-        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    val touchLayout = rememberTouchLayout()
     LaunchedEffect(section) {
         navigator.sectionAtRoot = true
         navigator.subBackHandler = null
@@ -403,6 +403,9 @@ private fun DemandScreen(
                     preview = preview,
                     slideIndex = memory.heroSlideIndex,
                     onSlideIndexChange = { memory.heroSlideIndex = it },
+                    touchLayout = rememberTouchLayout(),
+                    menuOpen = navigator.menuOpen,
+                    onOpenMenu = { navigator.openMenu() },
                     onOpenDetail = { item ->
                         val seriesId = item.seriesId
                         if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -421,6 +424,10 @@ private fun DemandScreen(
                 container = container,
                 preview = preview,
                 seriesFace = row.id == "nextup" || row.id == "resume" || row.id in SEASONAL_ROWS,
+                rowKey = row.id,
+                homeMemory = memory,
+                menuOpen = navigator.menuOpen,
+                onOpenMenu = { navigator.openMenu() },
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -662,8 +669,27 @@ internal fun PosterRow(
     container: AppContainer,
     preview: Boolean,
     seriesFace: Boolean = false,
+    rowKey: String? = null,
+    homeMemory: HomeMemory? = null,
+    menuOpen: Boolean = false,
+    onOpenMenu: (() -> Unit)? = null,
     onOpen: (MediaItem) -> Unit,
 ) {
+    val touchLayout = rememberTouchLayout()
+    val rowHash = (rowKey ?: title).hashCode()
+    val listState = rememberLazyListState()
+    val restoreRequester = remember { FocusRequester() }
+    var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
+    LaunchedEffect(homeMemory?.itemId, items.size) {
+        val targetId = homeMemory?.itemId ?: return@LaunchedEffect
+        if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
+        val idx = items.indexOfFirst { it.id == targetId }
+        if (idx < 0) return@LaunchedEffect
+        listState.scrollToItem(idx)
+        delay(60)
+        runCatching { restoreRequester.requestFocus() }
+        restored = true
+    }
     val tone = when (title) {
         "Christmas", "Christmas TV", "Christmas Movies" -> Gold
         "Halloween" -> Ember
@@ -683,16 +709,30 @@ internal fun PosterRow(
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items, key = { it.id }) { item ->
+        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
+                val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
+                val edgeMod = if (index == 0 && !touchLayout && onOpenMenu != null) {
+                    Modifier.tvOpenMenuOnLeft(menuOpen, touchLayout = false, onOpenMenu)
+                } else {
+                    Modifier
+                }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
-                    modifier = Modifier.fillMaxWidth().height(200.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .then(edgeMod)
+                        .then(if (restoreHere) Modifier.focusRequester(restoreRequester) else Modifier),
                     shape = RoundedCornerShape(4.dp),
+                    onFocus = {
+                        homeMemory?.rowId = rowHash
+                        homeMemory?.itemId = item.id
+                    },
                 ) {
                     val urls = if (preview) {
                         emptyList()
@@ -780,6 +820,11 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     }
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
+    var seriesCredits by remember(current.id) { mutableStateOf(current.people) }
+    LaunchedEffect(current.id, preview) {
+        seriesCredits = if (preview) current.people
+        else runCatching { container.backend.itemCredits(current) }.getOrDefault(current.people)
+    }
     val backdrop = if (preview) emptyList() else container.backend.backdropUrls(current)
     val logos = if (preview) emptyList() else container.backend.logoUrls(current)
     Box(Modifier.fillMaxSize().background(Ink)) {
@@ -876,7 +921,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                         }
                     }
                 }
-                CreditsBlock(current.people, container, navigator, preview)
+                CreditsBlock(seriesCredits, container, navigator, preview)
                 DetailRelatedRows(container, navigator, current, preview)
             } else {
                 Row(
@@ -1083,15 +1128,32 @@ private fun FactChips(item: MediaItem) {
 }
 
 @Composable
+private fun openPerson(navigator: Navigator, person: tv.netsky.core.model.Credit) {
+    val tmdb = person.tmdbPersonId
+        ?: person.id.removePrefix("tmdb:").takeIf { tv.netsky.core.tmdb.CreditsMerge.isTmdbOnly(person.id) }
+    when {
+        person.id.isNotBlank() && !tv.netsky.core.tmdb.CreditsMerge.isTmdbOnly(person.id) ->
+            navigator.push(Route.Person(person.id, person.name, tmdb))
+        !tmdb.isNullOrBlank() -> navigator.push(Route.Person("", person.name, tmdb))
+        person.name.isNotBlank() -> navigator.push(Route.Person("", person.name, null))
+    }
+}
+
+@Composable
 private fun CreditsBlock(people: List<tv.netsky.core.model.Credit>, container: AppContainer, navigator: Navigator, preview: Boolean) {
     if (people.isEmpty()) return
     val organized = tv.netsky.core.catalog.PeopleCredits.organize(people)
-    if (organized.cast.isNotEmpty()) {
-        PeopleRow("Cast", organized.cast, container, navigator, preview)
-    }
-    val crew = organized.directors + organized.writers + organized.producers
-    if (crew.isNotEmpty()) {
-        PeopleRow("Crew", crew.distinctBy { "${it.id}:${it.name}" }, container, navigator, preview)
+    var showAllCast by remember(people) { mutableStateOf(false) }
+    val narrow = LocalConfiguration.current.screenWidthDp < 720
+    val castVisible = if (!narrow || showAllCast) organized.cast else organized.cast.take(18)
+    if (organized.directors.isNotEmpty()) PeopleRow("Directors", organized.directors, container, navigator, preview)
+    if (organized.writers.isNotEmpty()) PeopleRow("Writers", organized.writers, container, navigator, preview)
+    if (organized.producers.isNotEmpty()) PeopleRow("Producers", organized.producers, container, navigator, preview)
+    if (organized.composers.isNotEmpty()) PeopleRow("Composers", organized.composers, container, navigator, preview)
+    if (organized.cinematographers.isNotEmpty()) PeopleRow("Cinematography", organized.cinematographers, container, navigator, preview)
+    if (castVisible.isNotEmpty()) PeopleRow("Cast", castVisible, container, navigator, preview)
+    if (narrow && organized.cast.size > castVisible.size) {
+        ActionButton("See all cast (${organized.cast.size})") { showAllCast = true }
     }
 }
 
@@ -1109,9 +1171,7 @@ private fun PeopleRow(
         items(people, key = { "${it.id}:${it.name}:${it.role}" }) { person ->
             FocusCard(
                 onClick = {
-                    if (person.id.isNotBlank()) {
-                        navigator.push(Route.Person(person.id, person.name))
-                    }
+                    openPerson(navigator, person)
                 },
                 modifier = Modifier.width(96.dp),
                 shape = CircleShape,
@@ -1425,6 +1485,14 @@ private fun MoviePage(
     val urls = if (preview) emptyList() else container.backend.backdropUrls(item)
     val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val resume = item.resumePositionMs ?: 0L
+    var credits by remember(item.id) { mutableStateOf(item.people) }
+    LaunchedEffect(item.id, preview) {
+        if (preview) {
+            credits = item.people
+        } else {
+            credits = runCatching { container.backend.itemCredits(item) }.getOrDefault(item.people)
+        }
+    }
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (wide) {
             ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
@@ -1499,7 +1567,7 @@ private fun MoviePage(
                     }
                 }
             }
-            CreditsBlock(item.people, container, navigator, preview)
+            CreditsBlock(credits, container, navigator, preview)
             DetailRelatedRows(container, navigator, item, preview)
         }
     }
@@ -2495,11 +2563,12 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         }
     }
     val skip = segments.firstOrNull { position in it.startMs until it.endMs }
-    val picking = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen || statsOpen || castOpen
+    val pickerOpen = audioOpen || subsOpen || speedOpen || chaptersOpen || infoOpen || guideOpen || statsOpen
+    val picking = pickerOpen || castOpen
     LaunchedEffect(spec.itemId, castOpen) {
         if (!castOpen || spec.itemId.isNullOrBlank()) return@LaunchedEffect
-        val item = runCatching { container.backend.fetchItem(spec.itemId!!) }.getOrNull()
-        castPeople = item?.people.orEmpty()
+        val item = runCatching { container.backend.fetchItem(spec.itemId!!) }.getOrNull() ?: return@LaunchedEffect
+        castPeople = runCatching { container.backend.itemCredits(item) }.getOrDefault(item.people)
     }
     val credits = skip?.type?.contains("credit", ignoreCase = true) == true || skip?.type?.contains("outro", ignoreCase = true) == true
     val showNext = spec.upNext != null && spec.surfChannel == null && !nextHold && ended
@@ -2518,8 +2587,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         chrome = true
         chromeTick += 1
     }
-    LaunchedEffect(chromeTick, picking) {
-        if (!chrome || picking) return@LaunchedEffect
+    LaunchedEffect(chromeTick, pickerOpen) {
+        if (!chrome || pickerOpen) return@LaunchedEffect
         delay(4_000)
         chrome = false
     }
@@ -2772,7 +2841,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
             android.view.KeyEvent.KEYCODE_MEDIA_PAUSE,
             -> {
-                if (showing || event.repeatCount > 0) false else {
+                if (castOpen || showing || event.repeatCount > 0) false else {
                     if (player.isPlaying) {
                         player.pause()
                         playIntent = false
@@ -2800,7 +2869,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.Menu, Key.DirectionUp, Key.DirectionDown -> {
-                        if (chrome || picking) false else {
+                        if (castOpen || chrome || picking) false else {
                             poke()
                             true
                         }
@@ -3210,8 +3279,14 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 personDetail = castPerson,
                 onPerson = { credit ->
                     scope.launch {
-                        castPerson = runCatching { container.backend.fetchPerson(credit.id) }
-                            .getOrNull() ?: tv.netsky.core.model.PersonProfile(credit.id, credit.name, overview = null)
+                        castPerson = runCatching {
+                            container.backend.fetchPersonProfile(credit.id, credit.name, credit.tmdbPersonId)
+                        }.getOrNull() ?: tv.netsky.core.model.PersonProfile(
+                            credit.id.ifBlank { "tmdb:${credit.tmdbPersonId}" },
+                            credit.name,
+                            imageUrl = credit.imageUrl,
+                            tmdbPersonId = credit.tmdbPersonId,
+                        )
                     }
                 },
                 onClosePerson = { castPerson = null },
@@ -3256,36 +3331,58 @@ private fun PlayerCastPanel(
     modifier: Modifier = Modifier,
 ) {
     val organized = tv.netsky.core.catalog.PeopleCredits.organize(people)
-    Column(modifier.padding(16.dp)) {
+    val groups = listOfNotNull(
+        "Directors" to organized.directors,
+        "Writers" to organized.writers,
+        "Producers" to organized.producers,
+        "Composers" to organized.composers,
+        "Cinematography" to organized.cinematographers,
+        "Cast" to organized.cast,
+    ).filter { it.second.isNotEmpty() }
+    Column(
+        modifier
+            .padding(16.dp)
+            .heightIn(max = 420.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
         Text("Cast & Crew", color = Mist, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         if (personDetail != null) {
             Spacer(Modifier.height(8.dp))
             ActionButton("Back to cast") { onClosePerson() }
             Spacer(Modifier.height(8.dp))
-            val face = tv.netsky.core.model.Credit(personDetail.id, personDetail.name, imageTag = personDetail.imageTag)
+            val face = tv.netsky.core.model.Credit(
+                personDetail.id,
+                personDetail.name,
+                imageTag = personDetail.imageTag,
+                tmdbPersonId = personDetail.tmdbPersonId,
+                imageUrl = personDetail.imageUrl,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ServerImage(container.backend.personUrls(face), personDetail.name.hashCode(), personDetail.name, Modifier.size(72.dp).clip(CircleShape))
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(personDetail.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    personDetail.overview?.let { Text(it.take(220), color = Dim, fontSize = 13.sp, maxLines = 4) }
+                    personDetail.overview?.let { Text(it, color = Dim, fontSize = 13.sp, maxLines = 8) }
                 }
             }
         } else {
             Spacer(Modifier.height(10.dp))
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                (organized.cast + organized.directors + organized.writers + organized.producers)
-                    .distinctBy { "${it.id}:${it.name}" }
-                    .forEach { person ->
-                        FocusCard(onClick = { if (person.id.isNotBlank()) onPerson(person) }, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(8.dp)) {
-                            Row(Modifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ServerImage(container.backend.personUrls(person), person.name.hashCode(), person.name, Modifier.size(48.dp).clip(CircleShape))
-                                Column(Modifier.padding(start = 10.dp)) {
-                                    Text(person.name, color = Mist, fontSize = 14.sp, maxLines = 1)
-                                    person.role?.let { Text(it, color = Dim, fontSize = 12.sp, maxLines = 1) }
-                                }
+            groups.forEach { (label, group) ->
+                Text(label, color = Dim, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
+                group.forEach { person ->
+                    FocusCard(
+                        onClick = { onPerson(person) },
+                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Row(Modifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ServerImage(container.backend.personUrls(person), person.name.hashCode(), person.name, Modifier.size(48.dp).clip(CircleShape))
+                            Column(Modifier.padding(start = 10.dp)) {
+                                Text(person.name, color = Mist, fontSize = 14.sp, maxLines = 1)
+                                person.role?.let { Text(it, color = Dim, fontSize = 12.sp, maxLines = 1) }
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -3377,7 +3474,13 @@ private fun EndSeasonWarningOverlay(level: EndSeasonWarning.Level, modifier: Mod
 }
 
 @Composable
-fun ServerImage(urls: List<String>, seed: Int, title: String, modifier: Modifier) {
+fun ServerImage(
+    urls: List<String>,
+    seed: Int,
+    title: String,
+    modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
     var index by remember(urls) { mutableStateOf(0) }
     if (urls.isEmpty() || index >= urls.size) {
         TitlePlate(title, seed, modifier)
@@ -3386,7 +3489,7 @@ fun ServerImage(urls: List<String>, seed: Int, title: String, modifier: Modifier
             model = urls[index],
             contentDescription = title,
             modifier = modifier,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             onError = { _ -> index += 1 },
         )
     }

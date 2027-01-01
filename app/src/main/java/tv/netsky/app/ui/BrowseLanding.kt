@@ -52,6 +52,18 @@ fun BrowseLanding(
     var mode by remember(movies) { mutableStateOf(BrowseMode.LANDING) }
     var genre by remember(movies) { mutableStateOf("All") }
     LaunchedEffect(movies) { mode = BrowseMode.LANDING; genre = "All" }
+    LaunchedEffect(mode) {
+        navigator.sectionAtRoot = mode == BrowseMode.LANDING
+        navigator.subBackHandler = if (mode == BrowseMode.LANDING) {
+            null
+        } else {
+            {
+                mode = BrowseMode.LANDING
+                genre = "All"
+                true
+            }
+        }
+    }
     var letter by remember { mutableStateOf("All") }
     var genreRows by remember { mutableStateOf<Map<String, List<MediaItem>>>(emptyMap()) }
     val genres = listOf("All") + (if (serverGenres.isNotEmpty()) serverGenres else library.flatMap { it.genres }.distinct().sorted())

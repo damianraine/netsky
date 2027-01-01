@@ -3,19 +3,19 @@ package tv.netsky.app.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -33,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -42,9 +41,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -54,10 +55,17 @@ import tv.netsky.core.catalog.HeroSlideKind
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
 import tv.netsky.core.text.Durations
-import kotlin.math.absoluteValue
 
 private const val AUTO_MS = 8_000L
 private const val PAUSE_MS = 15_000L
+
+private fun heroBannerHeight(uiTelevision: Boolean, widthDp: Int, heightDp: Int): Dp = when {
+    uiTelevision -> 400.dp
+    widthDp >= 840 -> 380.dp
+    widthDp >= 720 -> if (heightDp > widthDp) 340.dp else 300.dp
+    heightDp > widthDp -> 320.dp
+    else -> 280.dp
+}
 
 @Composable
 fun HeroCarousel(
@@ -68,20 +76,31 @@ fun HeroCarousel(
     slideIndex: Int,
     onSlideIndexChange: (Int) -> Unit,
     onOpenDetail: (MediaItem) -> Unit,
+    touchLayout: Boolean,
+    menuOpen: Boolean,
+    onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
-    val wide = LocalConfiguration.current.screenWidthDp >= 720
-    val bannerHeight = if (wide) 340.dp else 280.dp
+    val config = LocalConfiguration.current
+    val wide = config.screenWidthDp >= 720
+    val uiTelevision = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+    val bannerHeight = heroBannerHeight(uiTelevision, config.screenWidthDp, config.screenHeightDp)
     var index by remember(slides) { mutableIntStateOf(slideIndex.coerceIn(0, slides.lastIndex)) }
     LaunchedEffect(slideIndex) {
         if (slideIndex in slides.indices) index = slideIndex
     }
     LaunchedEffect(index) { onSlideIndexChange(index) }
-    var heroFocused by remember { mutableStateOf(false) }
     var pauseUntil by remember { mutableLongStateOf(0L) }
     val playRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(slides.isNotEmpty()) {
+        if (!touchLayout && slides.isNotEmpty()) {
+            kotlinx.coroutines.delay(120)
+            runCatching { playRequester.requestFocus() }
+        }
+    }
 
     fun bumpPause() {
         pauseUntil = System.currentTimeMillis() + PAUSE_MS
@@ -93,13 +112,13 @@ fun HeroCarousel(
         bumpPause()
     }
 
-    LaunchedEffect(slides.size, heroFocused, pauseUntil) {
+    LaunchedEffect(slides.size, pauseUntil) {
         while (true) {
             delay(500)
             val now = System.currentTimeMillis()
-            if (!heroFocused && now >= pauseUntil) {
+            if (now >= pauseUntil) {
                 delay(AUTO_MS)
-                if (!heroFocused && System.currentTimeMillis() >= pauseUntil) {
+                if (System.currentTimeMillis() >= pauseUntil) {
                     index = (index + 1).mod(slides.size)
                 }
             }
@@ -110,22 +129,6 @@ fun HeroCarousel(
         modifier
             .fillMaxWidth()
             .height(bannerHeight)
-            .focusable()
-            .onFocusChanged { heroFocused = it.hasFocus }
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        step(-1)
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        step(1)
-                        true
-                    }
-                    else -> false
-                }
-            }
             .pointerInput(slides.size) {
                 var total = 0f
                 detectHorizontalDragGestures(
@@ -143,21 +146,29 @@ fun HeroCarousel(
     ) {
         Crossfade(targetState = index, animationSpec = tween(450), label = "hero") { page ->
             val slide = slides[page]
-            HeroSlideView(slide, container, preview, wide)
+            HeroSlideView(slide, container, preview)
         }
         Column(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.85f))))
-                .padding(horizontal = if (wide) 48.dp else 16.dp, vertical = if (wide) 24.dp else 16.dp),
+                .padding(horizontal = if (wide) 48.dp else 16.dp, vertical = if (wide) 24.dp else 14.dp),
         ) {
             val slide = slides[index]
-            HeroCopy(slide, wide)
-            Spacer(Modifier.height(12.dp))
+            HeroCopy(slide, container, preview, wide, bannerHeight)
+            Spacer(Modifier.height(10.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.heroSlideKeys(
+                    touchLayout = touchLayout,
+                    menuOpen = menuOpen,
+                    slideIndex = index,
+                    slideCount = slides.size,
+                    onStep = ::step,
+                    onOpenMenu = onOpenMenu,
+                ),
             ) {
                 val resume = slide.item.resumePositionMs ?: 0L
                 ActionButton(
@@ -175,12 +186,12 @@ fun HeroCarousel(
             if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {
                 val runtime = slide.item.runtimeMs ?: return@Column
                 val frac = ((slide.item.resumePositionMs ?: 0L).toFloat() / runtime).coerceIn(0.05f, 1f)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f))) {
                     Box(Modifier.fillMaxWidth(frac).height(4.dp).background(FocusRing))
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 slides.indices.forEach { dot ->
                     val on = dot == index
@@ -197,7 +208,7 @@ fun HeroCarousel(
 }
 
 @Composable
-private fun HeroSlideView(slide: HeroSlide, container: AppContainer, preview: Boolean, wide: Boolean) {
+private fun HeroSlideView(slide: HeroSlide, container: AppContainer, preview: Boolean) {
     val item = slide.item
     val show = item.type == MediaType.EPISODE
     val urls = when {
@@ -209,27 +220,14 @@ private fun HeroSlideView(slide: HeroSlide, container: AppContainer, preview: Bo
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.15f), Ink.copy(alpha = 0.55f))),
+                Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.12f), Ink.copy(alpha = 0.55f))),
             ),
         )
-        val logos = if (preview) emptyList() else container.backend.logoUrls(item)
-        if (logos.isNotEmpty()) {
-            ServerImage(
-                logos,
-                item.artworkSeed,
-                item.title,
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = if (wide) 48.dp else 16.dp, top = if (wide) 28.dp else 18.dp)
-                    .height(if (wide) 72.dp else 52.dp)
-                    .width(if (wide) 280.dp else 200.dp),
-            )
-        }
     }
 }
 
 @Composable
-private fun HeroCopy(slide: HeroSlide, wide: Boolean) {
+private fun HeroCopy(slide: HeroSlide, container: AppContainer, preview: Boolean, wide: Boolean, bannerHeight: Dp) {
     val item = slide.item
     val headline = if (item.type == MediaType.EPISODE) item.seriesName ?: item.title else item.title
     val eyebrow = when (slide.kind) {
@@ -237,21 +235,55 @@ private fun HeroCopy(slide: HeroSlide, wide: Boolean) {
         HeroSlideKind.BECAUSE_YOU_WATCHED -> slide.becauseOfTitle?.let { "Because you watched $it" } ?: "Recommended for you"
         HeroSlideKind.NEWLY_ADDED -> "Newly added"
     }
+    val logos = if (preview) emptyList() else container.backend.logoUrls(item)
+    val hasLogo = logos.isNotEmpty()
+    val logoMaxHeight = bannerHeight * 0.25f
+
     Text(eyebrow, color = Dim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-    Text(headline, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (hasLogo) {
+        BoxWithConstraints(
+            Modifier
+                .padding(top = 6.dp)
+                .fillMaxWidth(0.7f)
+                .heightIn(max = logoMaxHeight),
+        ) {
+            ServerImage(
+                logos,
+                item.artworkSeed,
+                headline,
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight),
+                contentScale = ContentScale.Fit,
+            )
+        }
+    } else {
+        Text(
+            headline,
+            color = Mist,
+            fontSize = if (wide) 40.sp else 28.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
     if (item.type == MediaType.EPISODE) {
-        Text(episodeCaption(item), color = Dim, fontSize = 14.sp, maxLines = 1)
+        Text(episodeCaption(item), color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     val runtime = item.runtimeMs?.let { Durations.format(it) }
     val meta = listOfNotNull(runtime).joinToString("  ·  ")
     if (meta.isNotBlank()) Text(meta, color = Dim, fontSize = 13.sp)
-    Text(
-        item.overview.orEmpty().take(if (wide) 140 else 90),
-        color = Mist.copy(alpha = 0.9f),
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        maxLines = if (wide) 2 else 3,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 6.dp),
-    )
+    val overview = item.overview?.trim().orEmpty()
+    if (overview.isNotEmpty()) {
+        Text(
+            overview,
+            color = Mist.copy(alpha = 0.9f),
+            fontSize = 15.sp,
+            lineHeight = 21.sp,
+            maxLines = if (wide) 3 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
 }
