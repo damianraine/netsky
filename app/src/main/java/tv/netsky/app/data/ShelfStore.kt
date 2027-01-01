@@ -33,10 +33,11 @@ class ShelfStore(context: Context) {
 
     private fun browseFile(movies: Boolean): String = "browse-v2-${if (movies) "movies" else "shows"}.json"
 
-    fun catalogMeta(): CatalogMeta =
-        read("catalog-meta.json", CatalogMeta.serializer()) ?: CatalogMeta()
+    fun catalogMeta(): CatalogRefresh.CatalogMeta =
+        read("catalog-meta.json", CatalogRefresh.CatalogMeta.serializer()) ?: CatalogRefresh.CatalogMeta()
 
-    fun saveCatalogMeta(meta: CatalogMeta) = write("catalog-meta.json", meta, CatalogMeta.serializer())
+    fun saveCatalogMeta(meta: CatalogRefresh.CatalogMeta) =
+        write("catalog-meta.json", meta, CatalogRefresh.CatalogMeta.serializer())
 
     fun guide(): GuideSnapshot? {
         val file = File(dir, "guide.json")
@@ -76,12 +77,3 @@ class ShelfStore(context: Context) {
         }
     }
 }
-
-@kotlinx.serialization.Serializable
-data class CatalogMeta(
-    val homeFetchedAtMs: Long = 0L,
-    val moviesFetchedAtMs: Long = 0L,
-    val showsFetchedAtMs: Long = 0L,
-    val moviesFingerprint: CatalogRefresh.LibraryFingerprint? = null,
-    val showsFingerprint: CatalogRefresh.LibraryFingerprint? = null,
-)

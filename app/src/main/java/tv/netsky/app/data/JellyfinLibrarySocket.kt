@@ -14,7 +14,6 @@ import tv.netsky.core.NetSkyInfo
 import tv.netsky.core.jellyfin.JellyfinAuthHeader
 import tv.netsky.core.json.NetSkyJson
 import tv.netsky.core.model.StoredJellyfin
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
@@ -112,22 +111,15 @@ class JellyfinLibrarySocket(
     }
 
     private fun sessionStartJson(stored: StoredJellyfin): String {
-        val start = SessionsStart(
-            applicationVersion = NetSkyInfo.VERSION,
-            deviceId = deviceId,
-            deviceName = NetSkyInfo.DEVICE,
-            clientName = NetSkyInfo.CLIENT,
-            userId = stored.userId,
-        )
-        return NetSkyJson.json.encodeToString(SessionsStart.serializer(), start)
+        fun esc(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"")
+        return buildString {
+            append('{')
+            append("\"ApplicationVersion\":\"").append(esc(NetSkyInfo.VERSION)).append('"')
+            append(",\"DeviceId\":\"").append(esc(deviceId)).append('"')
+            append(",\"DeviceName\":\"").append(esc(NetSkyInfo.DEVICE)).append('"')
+            append(",\"ClientName\":\"").append(esc(NetSkyInfo.CLIENT)).append('"')
+            append(",\"UserId\":\"").append(esc(stored.userId)).append('"')
+            append('}')
+        }
     }
-
-    @kotlinx.serialization.Serializable
-    private data class SessionsStart(
-        @SerialName("ApplicationVersion") val applicationVersion: String,
-        @SerialName("DeviceId") val deviceId: String,
-        @SerialName("DeviceName") val deviceName: String,
-        @SerialName("ClientName") val clientName: String,
-        @SerialName("UserId") val userId: String,
-    )
 }

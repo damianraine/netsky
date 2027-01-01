@@ -24,4 +24,13 @@ object CatalogRefresh {
         if (cached.totalCount != server.totalCount) return true
         return cached.latestCreated != server.latestCreated
     }
+
+    @Serializable
+    data class CatalogMeta(
+        val homeFetchedAtMs: Long = 0L,
+        val moviesFetchedAtMs: Long = 0L,
+        val showsFetchedAtMs: Long = 0L,
+        val moviesFingerprint: LibraryFingerprint? = null,
+        val showsFingerprint: LibraryFingerprint? = null,
+    )
 }
