@@ -274,9 +274,10 @@ fun WhatsNewDetailScreen(
                     Text(it, color = Mist, fontSize = 16.sp, lineHeight = 24.sp, modifier = Modifier.padding(bottom = 14.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (item.inLibrary && item.libraryItemId != null) {
+                    val libraryId = item.libraryItemId
+                    if (item.inLibrary && libraryId != null) {
                         ActionButton("Play / open in library") {
-                            navigator.push(Route.Detail(item.libraryItemId))
+                            navigator.push(Route.Detail(libraryId))
                         }
                     }
                     d.youtubeTrailerKey?.let { key ->
