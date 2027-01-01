@@ -18,6 +18,7 @@ import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
 import tv.netsky.core.catalog.SurfPlayback
 import tv.netsky.core.playback.PlaybackRecovery
+import tv.netsky.core.playback.SubtitleSelection
 import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.SurfShows
 import tv.netsky.core.catalog.TeletextBuffer
@@ -221,6 +222,28 @@ class CoreLogicTest {
         val image = JellyfinUrls.image("http://host:8096", "m1", ImageKind.BACKDROP, "t", 1280)
         assertTrue(image.contains("/Images/Backdrop"))
         assertFalse(image.contains("api_key"))
+    }
+
+    @Test
+    fun subtitlesStayOffByDefault() {
+        assertNull(SubtitleSelection.jellyfinSubtitleStreamIndex())
+        assertTrue(SubtitleSelection.shouldDisableTextTracks(null))
+        assertFalse(SubtitleSelection.shouldDisableTextTracks(SubtitleSelection.ManualChoice("English")))
+        assertEquals(7, SubtitleSelection.ignoredFlagsWhenOff())
+        assertEquals(0, SubtitleSelection.ignoredFlagsWhenOn())
+        val direct = JellyfinUrls.stream(
+            StreamRequest(
+                baseUrl = "http://host:8096",
+                itemId = "movie",
+                mediaSourceId = "src",
+                startMs = 5_000,
+                compatible = false,
+                audioStreamIndex = 1,
+            ),
+        )
+        assertFalse(direct.contains("SubtitleStreamIndex", ignoreCase = true))
+        val body = JellyfinPlayback.requestJson("user-1", startMs = 0)
+        assertFalse(body.contains("SubtitleStreamIndex", ignoreCase = true))
     }
 
     @Test

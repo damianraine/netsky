@@ -127,6 +127,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import tv.netsky.app.AppContainer
+import tv.netsky.core.playback.SubtitleSelection
 import tv.netsky.app.data.ZapStop
 import tv.netsky.core.catalog.Bonfire
 import tv.netsky.core.catalog.EndSeasonWarning
@@ -2323,7 +2324,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             container.backend.reportPlayback(spec, PlaybackReportKind.PROGRESS, player.currentPosition, paused = paused)
         }
     }
-    var caption by remember(spec.url) { mutableStateOf<String?>(null) }
+    var manualSubtitle by remember(spec.url) { mutableStateOf<SubtitleSelection.ManualChoice?>(null) }
     var loadedSubtitles by remember(spec.url) { mutableStateOf<List<LoadedSubtitle>>(emptyList()) }
     var subsReady by remember(spec.url) { mutableStateOf(false) }
     val tunedAtMs = remember(spec.url) { System.currentTimeMillis() }
@@ -2357,6 +2358,15 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var segments by remember(spec.itemId) { mutableStateOf<List<tv.netsky.core.jellyfin.SegmentMark>>(emptyList()) }
     var position by remember { mutableStateOf(0L) }
     LaunchedEffect(spec.itemId) { segments = container.backend.segments(spec.itemId) }
+    LaunchedEffect(player, manualSubtitle, loadedSubtitles, subsReady, spec.subtitles) {
+        if (manualSubtitle == null) {
+            player.trackSelectionParameters = tv.netsky.app.playback.NetSkyExo.subtitleOffDefaults(
+                player.trackSelectionParameters.buildUpon(),
+            ).build()
+        } else {
+            player.applyManualSubtitleChoice(manualSubtitle!!, loadedSubtitles, spec.subtitles)
+        }
+    }
     LaunchedEffect(player) {
         while (isActive) {
             position = runCatching { player.currentPosition }.getOrDefault(0L)
@@ -2446,16 +2456,6 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             override fun onTracksChanged(tracks: Tracks) {
                 loadedSubtitles = loadedSubtitles(player)
                 if (tracks.groups.isNotEmpty()) subsReady = true
-                val textBlocked = tracks.groups.any { group ->
-                    group.type == C.TRACK_TYPE_TEXT && group.length > 0 && !group.isTrackSupported(0)
-                }
-                if (textBlocked) {
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                        .build()
-                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -2981,13 +2981,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 if (subsOpen) {
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(if (caption == null) "● Off" else "Off") {
-                            player.trackSelectionParameters = player.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                .build()
-                            caption = null
+                        ActionButton(if (manualSubtitle == null) "● Off" else "Off") {
+                            manualSubtitle = null
                             poke()
                         }
                         if (!subsReady && loadedSubtitles.isEmpty() && spec.subtitles.isEmpty()) {
@@ -2995,26 +2990,25 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                         }
                         if (loadedSubtitles.isNotEmpty()) {
                             loadedSubtitles.forEach { track ->
-                                ActionButton(if (caption == track.label) "● ${track.label}" else track.label) {
-                                    player.trackSelectionParameters = player.trackSelectionParameters
-                                        .buildUpon()
-                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                        .addOverride(TrackSelectionOverride(track.group, track.index))
-                                        .build()
-                                    caption = track.label
+                                ActionButton(
+                                    if (manualSubtitle?.label == track.label) "● ${track.label}" else track.label,
+                                ) {
+                                    manualSubtitle = SubtitleSelection.ManualChoice(
+                                        label = track.label,
+                                        embeddedTrackIndex = track.index,
+                                    )
                                     poke()
                                 }
                             }
                         } else {
                             spec.subtitles.forEach { track ->
-                                ActionButton(if (caption == track.label) "● ${track.label}" else track.label) {
-                                    player.trackSelectionParameters = player.trackSelectionParameters
-                                        .buildUpon()
-                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .setPreferredTextLanguage(track.language)
-                                        .build()
-                                    caption = track.label
+                                ActionButton(
+                                    if (manualSubtitle?.label == track.label) "● ${track.label}" else track.label,
+                                ) {
+                                    manualSubtitle = SubtitleSelection.ManualChoice(
+                                        label = track.label,
+                                        sidecarLanguage = track.language,
+                                    )
                                     poke()
                                 }
                             }
@@ -3440,6 +3434,34 @@ private data class LoadedSubtitle(
     val group: androidx.media3.common.TrackGroup,
     val index: Int,
 )
+
+@UnstableApi
+private fun Player.applyManualSubtitleChoice(
+    choice: SubtitleSelection.ManualChoice,
+    loaded: List<LoadedSubtitle>,
+    sidecars: List<tv.netsky.core.jellyfin.RemoteSubtitle>,
+) {
+    val embedded = loaded.firstOrNull { it.label == choice.label }
+    if (embedded != null) {
+        trackSelectionParameters = trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setIgnoredTextSelectionFlags(SubtitleSelection.ignoredFlagsWhenOn())
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .addOverride(TrackSelectionOverride(embedded.group, embedded.index))
+            .build()
+        return
+    }
+    val language = choice.sidecarLanguage
+        ?: sidecars.firstOrNull { it.label == choice.label }?.language
+    trackSelectionParameters = trackSelectionParameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        .setIgnoredTextSelectionFlags(SubtitleSelection.ignoredFlagsWhenOn())
+        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        .apply {
+            if (!language.isNullOrBlank()) setPreferredTextLanguage(language)
+        }
+        .build()
+}
 
 private fun loadedSubtitles(player: Player): List<LoadedSubtitle> {
     val found = mutableListOf<LoadedSubtitle>()

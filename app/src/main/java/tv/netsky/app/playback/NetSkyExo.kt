@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DataSource
 import tv.netsky.core.playback.PlaybackRecovery
+import tv.netsky.core.playback.SubtitleSelection
 
 @UnstableApi
 object NetSkyExo {
@@ -28,7 +29,7 @@ object NetSkyExo {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setMediaCodecSelector(decoderSelector(preferSoftwareVideoDecoder))
         val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
+            parameters = subtitleOffDefaults(buildUponParameters())
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .setExceedAudioConstraintsIfNecessary(true)
                 .setExceedVideoConstraintsIfNecessary(true)
@@ -74,6 +75,14 @@ object NetSkyExo {
                 )
             }
     }
+
+    fun subtitleOffDefaults(builder: DefaultTrackSelector.Parameters.Builder): DefaultTrackSelector.Parameters.Builder =
+        builder
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setIgnoredTextSelectionFlags(SubtitleSelection.ignoredFlagsWhenOff())
+            .setSelectUndeterminedTextLanguage(false)
+            .setSelectTextByDefault(false)
 
     private fun decoderSelector(preferSoftwareVideo: Boolean): MediaCodecSelector {
         if (!preferSoftwareVideo) return NoTunnelingSelector
