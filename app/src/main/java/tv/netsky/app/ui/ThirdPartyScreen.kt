@@ -392,7 +392,6 @@ private fun ProviderBadge(provider: ThirdPartyProvider, modifier: Modifier = Mod
 }
 
 @Composable
-@Composable
 private fun ProviderLoadFailure(
     label: String,
     detail: String?,
