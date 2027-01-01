@@ -157,9 +157,8 @@ fun SideNavShell(
                     .zIndex(2f)
                     .statusBarsPadding()
                     .padding(start = 8.dp, top = 6.dp),
-            ) {
-                onMenuOpenChange(true)
-            }
+                onClick = { onMenuOpenChange(true) },
+            )
         }
         if (!touchLayout) {
             SideRail(
@@ -330,13 +329,14 @@ private fun DrawerPanel(
                 entry,
                 selected = entry.section == current,
                 modifier = Modifier.drawerSectionFocus(current, entry.section, drawerFocus),
-            ) {
-                when {
-                    entry.search -> onSearch()
-                    entry.section != null -> onSection(entry.section)
-                }
-                onMenuOpenChange(false)
-            }
+                onClick = {
+                    when {
+                        entry.search -> onSearch()
+                        entry.section != null -> onSection(entry.section)
+                    }
+                    onMenuOpenChange(false)
+                },
+            )
         }
     }
 }

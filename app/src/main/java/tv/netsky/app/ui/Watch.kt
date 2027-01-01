@@ -1133,7 +1133,6 @@ private fun FactChips(item: MediaItem) {
     }
 }
 
-@Composable
 private fun openPerson(navigator: Navigator, person: tv.netsky.core.model.Credit) {
     val tmdb = person.tmdbPersonId
         ?: person.id.removePrefix("tmdb:").takeIf { tv.netsky.core.tmdb.CreditsMerge.isTmdbOnly(person.id) }

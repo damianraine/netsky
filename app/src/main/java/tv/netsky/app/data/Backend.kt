@@ -59,6 +59,7 @@ import tv.netsky.core.model.Airing
 import tv.netsky.app.BuildConfig
 import tv.netsky.core.model.CollectionKind
 import tv.netsky.core.model.Credit
+import tv.netsky.core.model.PersonProfile
 import tv.netsky.core.tmdb.CreditsMerge
 import tv.netsky.core.model.DiscoveredServer
 import tv.netsky.core.model.GuideSnapshot
