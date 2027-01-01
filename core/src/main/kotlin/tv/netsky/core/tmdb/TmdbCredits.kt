@@ -252,6 +252,11 @@ object CreditsMerge {
         return out
     }
 
+    fun resolveForDetail(jellyfin: List<Credit>, tmdb: List<TmdbCreditLine>?): List<Credit> {
+        val extras = tmdb.orEmpty()
+        return if (extras.isEmpty()) jellyfin else merge(jellyfin, extras)
+    }
+
     fun merge(jellyfin: List<Credit>, tmdb: List<TmdbCreditLine>): List<Credit> {
         if (tmdb.isEmpty()) return jellyfin
         val jellyByName = jellyfin.groupBy { normalizeName(it.name) }

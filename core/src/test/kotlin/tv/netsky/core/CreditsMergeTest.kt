@@ -37,6 +37,18 @@ class CreditsMergeTest {
     }
 
     @Test
+    fun withoutTmdbKeyKeepsJellyfinPeopleForDetail() {
+        val jellyfin = listOf(
+            Credit(id = "jf-cast", name = "Glenn Close", role = "Cruella de Vil"),
+            Credit(id = "jf-dir", name = "Stephen Herek", role = "Director"),
+        )
+        val resolved = CreditsMerge.resolveForDetail(jellyfin, null)
+        assertEquals(jellyfin, resolved)
+        assertTrue(resolved.any { it.role == "Director" })
+        assertTrue(resolved.any { it.name == "Glenn Close" })
+    }
+
+    @Test
     fun organizeGroupsComposersAndCinematographers() {
         val people = listOf(
             Credit(name = "Star", role = "Actor"),

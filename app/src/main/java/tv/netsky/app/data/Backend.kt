@@ -673,7 +673,10 @@ class Backend(
     }
 
     suspend fun itemCredits(item: MediaItem): List<Credit> = withContext(Dispatchers.IO) {
-        creditsCache[item.id]?.let { return@withContext it }
+        creditsCache[item.id]?.let { cached ->
+            if (cached.isNotEmpty() || item.people.isEmpty()) return@withContext cached
+            creditsCache.remove(item.id)
+        }
         var merged = item.people
         if (item.type == MediaType.EPISODE) {
             val seriesId = item.seriesId?.takeIf { it.isNotBlank() }

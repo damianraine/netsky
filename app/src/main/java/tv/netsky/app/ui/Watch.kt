@@ -97,6 +97,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -673,6 +674,7 @@ internal fun PosterRow(
     homeMemory: HomeMemory? = null,
     menuOpen: Boolean = false,
     onOpenMenu: (() -> Unit)? = null,
+    sectionStart: Dp = 36.dp,
     onOpen: (MediaItem) -> Unit,
 ) {
     val touchLayout = rememberTouchLayout()
@@ -696,7 +698,7 @@ internal fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    Column(Modifier.padding(start = 36.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = sectionStart, top = 8.dp)) {
         Text(
             when (title) {
                 "Christmas" -> "Christmas"
@@ -821,7 +823,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
     val focused = inSeason.firstOrNull { it.id == focusedId } ?: inSeason.firstOrNull()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     var seriesCredits by remember(current.id) { mutableStateOf(current.people) }
-    LaunchedEffect(current.id, preview) {
+    LaunchedEffect(current.id, current.people.size, preview) {
         seriesCredits = if (preview) current.people
         else runCatching { container.backend.itemCredits(current) }.getOrDefault(current.people)
     }
@@ -1050,7 +1052,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                 }
                 val epCredits = episode ?: current
                 var episodeCast by remember(epCredits.id) { mutableStateOf(epCredits.people) }
-                LaunchedEffect(epCredits.id, preview) {
+                LaunchedEffect(epCredits.id, epCredits.people.size, preview) {
                     episodeCast = if (preview) epCredits.people
                     else runCatching { container.backend.itemCredits(epCredits) }.getOrDefault(epCredits.people)
                 }
@@ -1086,11 +1088,39 @@ private fun SeriesHeading(logos: List<String>, current: MediaItem) {
 
 @Composable
 private fun SeriesMark(logos: List<String>, current: MediaItem) {
-    if (logos.isNotEmpty()) {
-        ServerImage(logos, current.artworkSeed, current.title, Modifier.width(280.dp).height(84.dp))
-    } else {
+    ItemTitleLogo(logos, current.artworkSeed, current.title)
+}
+
+@Composable
+private fun ItemTitleLogo(logos: List<String>, artworkSeed: Int, fallbackTitle: String) {
+    if (logos.isEmpty()) {
         val wide = LocalConfiguration.current.screenWidthDp >= 720
-        Text(current.title, color = Mist, fontSize = if (wide) 40.sp else 28.sp, fontWeight = FontWeight.Black, maxLines = 3)
+        Text(
+            fallbackTitle,
+            color = Mist,
+            fontSize = if (wide) 40.sp else 28.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 3,
+        )
+        return
+    }
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val maxLogoHeight = if (wide) 120.dp else 96.dp
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth(if (wide) 0.68f else 1f)
+            .heightIn(max = maxLogoHeight),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        ServerImage(
+            logos,
+            artworkSeed,
+            fallbackTitle,
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight),
+            contentScale = ContentScale.Fit,
+        )
     }
 }
 
@@ -1206,7 +1236,7 @@ private fun DetailRelatedRows(
     var producerItems by remember(item.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
     val director = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryDirector(item.people) }
     val producer = remember(item.people) { tv.netsky.core.catalog.PeopleCredits.primaryProducer(item.people) }
-    LaunchedEffect(item.id, preview) {
+    LaunchedEffect(item.id, item.people.size, preview) {
         if (preview) return@LaunchedEffect
         similar = runCatching { container.backend.similarItems(item.id) }.getOrDefault(emptyList())
         container.cache.remember(similar)
@@ -1223,14 +1253,14 @@ private fun DetailRelatedRows(
         }
     }
     if (similar.isNotEmpty()) {
-        PosterRow("More like this", similar, container, preview) {
+        PosterRow("More like this", similar, container, preview, sectionStart = 0.dp) {
             container.cache.remember(listOf(it))
             navigator.push(Route.Detail(it.id))
         }
     }
     director?.let { person ->
         if (directorItems.isNotEmpty()) {
-            PosterRow("More from ${person.name}", directorItems, container, preview) {
+            PosterRow("More from ${person.name}", directorItems, container, preview, sectionStart = 0.dp) {
                 container.cache.remember(listOf(it))
                 navigator.push(Route.Detail(it.id))
             }
@@ -1238,7 +1268,7 @@ private fun DetailRelatedRows(
     }
     producer?.let { person ->
         if (producerItems.isNotEmpty()) {
-            PosterRow("More from ${person.name}", producerItems, container, preview) {
+            PosterRow("More from ${person.name}", producerItems, container, preview, sectionStart = 0.dp) {
                 container.cache.remember(listOf(it))
                 navigator.push(Route.Detail(it.id))
             }
@@ -1491,7 +1521,7 @@ private fun MoviePage(
     val logos = if (preview) emptyList() else container.backend.logoUrls(item)
     val resume = item.resumePositionMs ?: 0L
     var credits by remember(item.id) { mutableStateOf(item.people) }
-    LaunchedEffect(item.id, preview) {
+    LaunchedEffect(item.id, item.people.size, preview) {
         if (preview) {
             credits = item.people
         } else {
