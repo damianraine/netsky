@@ -874,6 +874,7 @@ private fun SeriesPage(container: AppContainer, navigator: Navigator, series: Me
                     }
                 }
                 CreditsBlock(current.people, container, navigator, preview)
+                DetailRelatedRows(container, navigator, current, preview)
             } else {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(22.dp),

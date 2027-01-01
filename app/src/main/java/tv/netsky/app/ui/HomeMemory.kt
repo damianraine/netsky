@@ -3,22 +3,24 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 
 /** Restores Home scroll, row focus, and hero slide after returning from detail. */
 class HomeMemory {
-    var heroSlideIndex by mutableIntStateOf(0)
-    var listIndex by mutableIntStateOf(0)
-    var listOffset by mutableIntStateOf(0)
-    var rowId by mutableIntStateOf(-1)
+    var heroSlideIndex: Int = 0
+    var listIndex: Int = 0
+    var listOffset: Int = 0
+    var rowId: Int = -1
     var itemId: String? = null
 }
 
 @Composable
-fun rememberHomeMemory(): HomeMemory = rememberSaveable(saver = HomeMemory.Saver) { HomeMemory() }
+fun rememberHomeMemory(): HomeMemory = rememberSaveable(saver = homeMemorySaver) { HomeMemory() }
 
 @Composable
 fun rememberHomeListState(memory: HomeMemory): LazyListState {
@@ -32,7 +34,7 @@ fun rememberHomeListState(memory: HomeMemory): LazyListState {
     return state
 }
 
-private val HomeMemory.Saver: Saver<HomeMemory, Any> = listSaver(
+private val homeMemorySaver: Saver<HomeMemory, Any> = listSaver(
     save = {
         listOf(
             it.heroSlideIndex,
