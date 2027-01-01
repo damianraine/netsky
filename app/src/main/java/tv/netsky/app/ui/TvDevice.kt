@@ -23,9 +23,6 @@ object TvSafeArea {
     val contentBottom = 48.dp
     val contentEnd = 48.dp
     val railInsetStart = 27.dp
-    /** Eyebrow/title block sits below [contentTop] by this much (48 + 24 = 72dp from screen top). */
-    val heroTextExtraBelowSafeTop = 24.dp
-    val heroTextTop = contentTop + heroTextExtraBelowSafeTop
 
     @Deprecated("Use contentTop", ReplaceWith("contentTop"))
     val vertical = contentTop

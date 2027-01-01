@@ -95,6 +95,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -370,6 +371,17 @@ private fun DemandScreen(
     val memory = rememberHomeMemory()
     val listState = rememberHomeListState(memory)
     var heroSlides by remember { mutableStateOf<List<HeroSlide>>(emptyList()) }
+    val homeScope = rememberCoroutineScope()
+    val tvScrollLockModifier = if (touchLayout) {
+        Modifier
+    } else {
+        Modifier.tvResetHomeScrollOnFocus(enabled = true, listState = listState, scope = homeScope)
+    }
+    LaunchedEffect(touchLayout, heroSlides.size) {
+        if (!touchLayout && heroSlides.isNotEmpty()) {
+            listState.scrollToItem(0, 0)
+        }
+    }
     LaunchedEffect(snapshot.rows, preview, offline) {
         if (preview || offline) return@LaunchedEffect
         val resume = snapshot.rows.firstOrNull { it.id == "resume" }?.items.orEmpty()
@@ -385,6 +397,8 @@ private fun DemandScreen(
     DisposableEffect(Unit) {
         onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
     }
+    var firstCatalogRow = true
+    TvHomeScrollHost(enabled = !touchLayout) {
     LazyColumn(
         Modifier.fillMaxSize(),
         state = listState,
@@ -426,6 +440,8 @@ private fun DemandScreen(
                     menuOpen = navigator.menuOpen,
                     onOpenMenu = { navigator.openMenu() },
                     onEnterRail = enterSideRail,
+                    modifier = if (!touchLayout) Modifier.padding(top = TvSafeArea.contentTop) else Modifier,
+                    tvScrollLockModifier = tvScrollLockModifier,
                     onOpenDetail = { item ->
                         val seriesId = item.seriesId
                         if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -438,6 +454,8 @@ private fun DemandScreen(
             }
         }
         items(snapshot.rows, key = { it.id }) { row ->
+            val lockFirstRow = !touchLayout && firstCatalogRow
+            if (lockFirstRow) firstCatalogRow = false
             PosterRow(
                 title = row.title,
                 items = row.items,
@@ -450,6 +468,8 @@ private fun DemandScreen(
                 onOpenMenu = { navigator.openMenu() },
                 onEnterRail = enterSideRail,
                 sideRailVisible = sideRailVisible,
+                tvSuppressVerticalBringIntoView = lockFirstRow,
+                tvScrollLockModifier = if (lockFirstRow) tvScrollLockModifier else Modifier,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -459,6 +479,7 @@ private fun DemandScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -704,6 +725,8 @@ internal fun PosterRow(
     onEnterRail: (() -> Unit)? = null,
     sideRailVisible: Boolean = false,
     sectionStart: Dp = 36.dp,
+    tvSuppressVerticalBringIntoView: Boolean = false,
+    tvScrollLockModifier: Modifier = Modifier,
     onOpen: (MediaItem) -> Unit,
 ) {
     val rowHash = (rowKey ?: title).hashCode()
@@ -741,6 +764,7 @@ internal fun PosterRow(
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
+        TvSuppressVerticalBringIntoView(tvSuppressVerticalBringIntoView) {
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -773,6 +797,11 @@ internal fun PosterRow(
                 } else {
                     Modifier
                 }
+                val rowTestTag = if (index == 0 && tvSuppressVerticalBringIntoView) {
+                    Modifier.testTag("first-row-poster")
+                } else {
+                    Modifier
+                }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
@@ -780,6 +809,8 @@ internal fun PosterRow(
                         .fillMaxWidth()
                         .height(200.dp)
                         .then(edgeMod)
+                        .then(tvScrollLockModifier)
+                        .then(rowTestTag)
                         .then(if (restoreHere) Modifier.focusRequester(restoreRequester) else Modifier),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
@@ -801,6 +832,7 @@ internal fun PosterRow(
                 if (caption != null) Text(caption, color = Dim, fontSize = 12.sp, maxLines = 1)
                 }
             }
+        }
         }
     }
 }

@@ -34,11 +34,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import tv.netsky.app.AppContainer
 import tv.netsky.core.catalog.HeroSlide
@@ -60,7 +56,7 @@ private const val AUTO_MS = 8_000L
 private const val PAUSE_MS = 15_000L
 
 private fun heroBannerHeight(uiTelevision: Boolean, widthDp: Int, heightDp: Int): Dp = when {
-    uiTelevision -> minOf(320, heightDp - 200).coerceAtLeast(260).dp
+    uiTelevision -> (heightDp * 0.54f).dp.coerceIn(260.dp, 320.dp)
     widthDp >= 840 -> 380.dp
     widthDp >= 720 -> if (heightDp > widthDp) 340.dp else 300.dp
     heightDp > widthDp -> 320.dp
@@ -82,6 +78,7 @@ fun HeroCarousel(
     onOpenMenu: () -> Unit,
     onEnterRail: () -> Unit = {},
     modifier: Modifier = Modifier,
+    tvScrollLockModifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
     val config = LocalConfiguration.current
@@ -122,8 +119,15 @@ fun HeroCarousel(
         }
     }
 
+    val horizontalPad = when {
+        uiTelevision -> TvSafeArea.contentEnd
+        wide -> 48.dp
+        else -> 16.dp
+    }
+
     Box(
         modifier
+            .testTag("hero-root")
             .fillMaxWidth()
             .height(bannerHeight)
             .pointerInput(slides.size) {
@@ -142,26 +146,18 @@ fun HeroCarousel(
             },
     ) {
         Crossfade(targetState = index, animationSpec = tween(450), label = "hero") { page ->
-            val slide = slides[page]
-            HeroSlideView(slide, container, preview)
+            HeroSlideView(slide = slides[page], container = container, preview = preview)
         }
-        if (uiTelevision) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Ink.copy(alpha = 0.72f),
-                                Color.Transparent,
-                                Color.Transparent,
-                                Ink.copy(alpha = 0.55f),
-                            ),
-                        ),
-                    ),
-            )
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.85f))))
+                .padding(horizontal = horizontalPad, vertical = if (wide) 18.dp else 14.dp),
+        ) {
+            val slide = slides[index]
             HeroForeground(
-                slide = slides[index],
+                slide = slide,
                 slides = slides,
                 index = index,
                 container = container,
@@ -169,7 +165,7 @@ fun HeroCarousel(
                 preview = preview,
                 wide = wide,
                 bannerHeight = bannerHeight,
-                uiTelevision = true,
+                tagForTests = uiTelevision,
                 playRequester = playRequester,
                 scope = scope,
                 sideRailVisible = sideRailVisible,
@@ -178,40 +174,8 @@ fun HeroCarousel(
                 onOpenMenu = onOpenMenu,
                 onEnterRail = onEnterRail,
                 onStep = ::step,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(top = TvSafeArea.heroTextTop),
+                tvScrollLockModifier = tvScrollLockModifier,
             )
-        } else {
-            Column(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.85f))))
-                    .padding(horizontal = if (wide) 48.dp else 16.dp, vertical = if (wide) 18.dp else 14.dp),
-            ) {
-                HeroForeground(
-                    slide = slides[index],
-                    slides = slides,
-                    index = index,
-                    container = container,
-                    navigator = navigator,
-                    preview = preview,
-                    wide = wide,
-                    bannerHeight = bannerHeight,
-                    uiTelevision = false,
-                    playRequester = playRequester,
-                    scope = scope,
-                    sideRailVisible = sideRailVisible,
-                    menuOpen = menuOpen,
-                    onOpenDetail = onOpenDetail,
-                    onOpenMenu = onOpenMenu,
-                    onEnterRail = onEnterRail,
-                    onStep = ::step,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
     }
 }
@@ -226,25 +190,25 @@ private fun HeroForeground(
     preview: Boolean,
     wide: Boolean,
     bannerHeight: Dp,
-    uiTelevision: Boolean,
+    tagForTests: Boolean,
     playRequester: FocusRequester,
-    scope: kotlinx.coroutines.CoroutineScope,
+    scope: CoroutineScope,
     sideRailVisible: Boolean,
     menuOpen: Boolean,
     onOpenDetail: (MediaItem) -> Unit,
     onOpenMenu: () -> Unit,
     onEnterRail: () -> Unit,
     onStep: (Int) -> Unit,
-    modifier: Modifier = Modifier,
+    tvScrollLockModifier: Modifier,
 ) {
-    Column(modifier) {
+    Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,
             container,
             preview,
             wide,
             bannerHeight,
-            tagEyebrow = uiTelevision,
+            tagEyebrow = tagForTests,
         )
         Spacer(Modifier.height(10.dp))
         Row(
@@ -264,14 +228,20 @@ private fun HeroForeground(
             ActionButton(
                 if (resume > 15_000) "Resume" else "Play",
                 primary = true,
-                modifier = Modifier.focusRequester(playRequester),
+                modifier = Modifier
+                    .focusRequester(playRequester)
+                    .then(tvScrollLockModifier)
+                    .then(if (tagForTests) Modifier.testTag("hero-primary-action") else Modifier),
             ) {
                 if (preview) onOpenDetail(slide.item)
                 else scope.openAndPlay(container, navigator) {
                     container.backend.openItem(slide.item, if (resume > 15_000) resume else 0L)
                 }
             }
-            ActionButton("More info") { onOpenDetail(slide.item) }
+            ActionButton(
+                "More info",
+                modifier = tvScrollLockModifier,
+            ) { onOpenDetail(slide.item) }
         }
         if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {
             val runtime = slide.item.runtimeMs ?: return@Column
@@ -282,7 +252,10 @@ private fun HeroForeground(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = if (tagForTests) Modifier.testTag("hero-dots") else Modifier,
+        ) {
             slides.indices.forEach { dot ->
                 val on = dot == index
                 Box(
@@ -307,21 +280,12 @@ private fun HeroSlideView(slide: HeroSlide, container: AppContainer, preview: Bo
     }
     Box(Modifier.fillMaxSize()) {
         ServerImage(urls, item.artworkSeed, item.title, Modifier.fillMaxSize())
-        if (!televisionUiMode()) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.12f), Ink.copy(alpha = 0.55f))),
-                ),
-            )
-        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.12f), Ink.copy(alpha = 0.55f))),
+            ),
+        )
     }
-}
-
-@Composable
-private fun televisionUiMode(): Boolean {
-    val config = LocalConfiguration.current
-    return (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
-        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 }
 
 @Composable
