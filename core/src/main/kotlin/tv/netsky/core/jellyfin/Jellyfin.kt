@@ -18,7 +18,6 @@ import tv.netsky.core.model.Library
 import tv.netsky.core.model.LibraryPage
 import tv.netsky.core.model.MediaItem
 import tv.netsky.core.model.MediaType
-import tv.netsky.core.model.PersonProfile
 import tv.netsky.core.model.ServerKind
 import tv.netsky.core.net.FormEncoding
 import tv.netsky.core.net.ServerAddress
@@ -78,18 +77,6 @@ data class JellyfinPersonDto(
 )
 
 @Serializable
-private data class JellyfinPersonItemDto(
-    @SerialName("Id") val id: String = "",
-    @SerialName("Name") val name: String = "",
-    @SerialName("Overview") val overview: String? = null,
-    @SerialName("PremiereDate") val premiereDate: String? = null,
-    @SerialName("EndDate") val endDate: String? = null,
-    @SerialName("ProductionLocations") val productionLocations: List<String> = emptyList(),
-    @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
-    @SerialName("ImageTags") val imageTags: Map<String, String> = emptyMap(),
-)
-
-@Serializable
 data class JellyfinMediaSourceDto(
     @SerialName("Id") val id: String? = null,
     @SerialName("MediaStreams") val mediaStreams: List<JellyfinStreamDto> = emptyList(),
@@ -121,7 +108,6 @@ data class JellyfinItemDto(
     @SerialName("PremiereDate") val premiereDate: String? = null,
     @SerialName("Status") val status: String? = null,
     @SerialName("People") val people: List<JellyfinPersonDto> = emptyList(),
-    @SerialName("ProviderIds") val providerIds: Map<String, String> = emptyMap(),
 )
 
 data class JellyfinServerInfo(
@@ -299,41 +285,6 @@ object JellyfinParsing {
         return dto.toMedia()
     }
 
-    fun parsePersonSummaries(raw: String): List<Pair<String, String>> {
-        val element = try {
-            NetSkyJson.json.parseToJsonElement(raw)
-        } catch (_: Exception) {
-            return emptyList()
-        }
-        val array = when (element) {
-            is JsonArray -> element
-            is JsonObject -> element["Items"] as? JsonArray ?: return emptyList()
-            else -> return emptyList()
-        }
-        return array.mapNotNull { node ->
-            val obj = node as? JsonObject ?: return@mapNotNull null
-            val id = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            val name = (obj["Name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            if (id.isBlank() || name.isBlank()) null else id to name
-        }
-    }
-
-    fun parsePerson(raw: String): PersonProfile? {
-        val dto = decode<JellyfinPersonItemDto>(raw) ?: return null
-        if (dto.id.isBlank() || dto.name.isBlank()) return null
-        val tag = dto.primaryImageTag?.takeIf { it.isNotBlank() }
-            ?: dto.imageTags["Primary"]?.takeIf { it.isNotBlank() }
-        return PersonProfile(
-            id = dto.id,
-            name = dto.name,
-            overview = dto.overview?.trim()?.takeIf { it.isNotEmpty() },
-            birthDate = dto.premiereDate?.take(10)?.takeIf { it.length == 10 },
-            birthPlace = dto.productionLocations.firstOrNull()?.takeIf { it.isNotBlank() },
-            deathDate = dto.endDate?.take(10)?.takeIf { it.length == 10 },
-            imageTag = tag,
-        )
-    }
-
     private fun librariesFromRaw(raw: String): List<Library> {
         val element = try {
             NetSkyJson.json.parseToJsonElement(raw)
@@ -464,35 +415,22 @@ fun JellyfinItemDto.toMedia(): MediaItem {
         lastPlayedYear = userData?.lastPlayedDate?.take(4)?.toIntOrNull(),
         premiere = premiereDate?.take(10)?.takeIf { it.length == 10 },
         seriesStatus = status?.trim()?.ifBlank { null }?.takeIf { mediaType == MediaType.SERIES },
-        people = fullCredits(people),
+        people = castOf(people),
         resolution = facts.resolution,
         videoCodec = facts.video,
         audioLabel = facts.audio,
         subtitleLabel = facts.subtitles,
         subtitleExtra = facts.extra,
-        tmdbId = providerIds.tmdbId(),
-        imdbId = providerIds["Imdb"]?.ifBlank { null } ?: providerIds["imdb"]?.ifBlank { null },
     )
 }
 
-private fun Map<String, String>.tmdbId(): Int? {
-    val raw = entries.firstNotNullOfOrNull { (key, value) ->
-        if (key.equals("Tmdb", ignoreCase = true) || key.equals("TmdbId", ignoreCase = true) || key.equals("TMDB", ignoreCase = true)) {
-            value.trim().ifBlank { null }
-        } else {
-            null
-        }
-    }
-    return raw?.toIntOrNull()
-}
-
-private fun fullCredits(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
+private fun castOf(people: List<JellyfinPersonDto>): List<Credit> = people.mapNotNull { person ->
     val personName = person.name.trim()
     if (personName.isEmpty()) return@mapNotNull null
-    val role = person.role?.trim()?.takeIf { it.isNotEmpty() }
-        ?: person.type?.trim()?.takeIf { it.isNotEmpty() }
-    Credit(person.id, personName, role, person.primaryImageTag?.ifBlank { null })
-}
+    val kind = person.type?.lowercase()
+    if (kind != null && kind != "actor" && kind != "gueststar" && kind != "director") return@mapNotNull null
+    Credit(person.id, personName, person.role?.trim()?.ifBlank { null }, person.primaryImageTag?.ifBlank { null })
+}.take(20)
 
 private data class PictureFacts(
     val resolution: String?,
@@ -642,24 +580,6 @@ object JellyfinUrls {
             "&Genres=${FormEncoding.encode(genre)}&SortBy=SortName&SortOrder=Ascending" +
             "&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
-    fun byGenreRated(
-        baseUrl: String,
-        userId: String,
-        genre: String,
-        itemTypes: String,
-        limit: Int,
-        start: Int = 0,
-    ): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
-            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
-            "&Genres=${FormEncoding.encode(genre)}&SortBy=CommunityRating&SortOrder=Descending" +
-            "&StartIndex=$start&Limit=$limit&Fields=${fields()}"
-
-    fun recentByType(baseUrl: String, userId: String, itemTypes: String, limit: Int): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
-            "?Recursive=true&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
-            "&SortBy=DateCreated&SortOrder=Descending&StartIndex=0&Limit=$limit&Fields=${fields()}"
-
     fun byType(
         baseUrl: String,
         userId: String,
@@ -688,51 +608,6 @@ object JellyfinUrls {
 
     fun item(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(itemId)}?Fields=${detailFields()}"
-
-    fun similar(baseUrl: String, userId: String, itemId: String, limit: Int = 12): String =
-        "${baseUrl.trimEnd('/')}/Items/${FormEncoding.encode(itemId)}/Similar" +
-            "?UserId=${FormEncoding.encode(userId)}&Limit=$limit&Fields=${fields()}"
-
-    fun byPersonIds(
-        baseUrl: String,
-        userId: String,
-        personIds: String,
-        itemTypes: String,
-        limit: Int = 200,
-        start: Int = 0,
-    ): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
-            "?PersonIds=${FormEncoding.encode(personIds)}&Recursive=true" +
-            "&IncludeItemTypes=${FormEncoding.encode(itemTypes)}" +
-            "&SortBy=SortName&SortOrder=Ascending&StartIndex=$start&Limit=$limit&Fields=${fields()}"
-
-    fun byPerson(
-        baseUrl: String,
-        userId: String,
-        personId: String,
-        itemTypes: String,
-        limit: Int = 200,
-        start: Int = 0,
-    ): String = byPersonIds(baseUrl, userId, personId, itemTypes, limit, start)
-
-    fun person(baseUrl: String, userId: String, personId: String): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items/${FormEncoding.encode(personId)}" +
-            "?Fields=${personFields()}"
-
-    fun personsSearch(baseUrl: String, searchTerm: String, limit: Int = 6): String =
-        "${baseUrl.trimEnd('/')}/Persons?searchTerm=${FormEncoding.encode(searchTerm)}&Limit=$limit"
-
-    fun itemsByPersonName(
-        baseUrl: String,
-        userId: String,
-        personName: String,
-        itemTypes: String,
-        limit: Int = 200,
-        start: Int = 0,
-    ): String =
-        "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/Items" +
-            "?Person=${FormEncoding.encode(personName)}&Recursive=true" +
-            "&IncludeItemTypes=${FormEncoding.encode(itemTypes)}&SortBy=SortName&StartIndex=$start&Limit=$limit&Fields=${fields()}"
 
     fun played(baseUrl: String, userId: String, itemId: String): String =
         "${baseUrl.trimEnd('/')}/Users/${FormEncoding.encode(userId)}/PlayedItems/${FormEncoding.encode(itemId)}"
@@ -778,15 +653,11 @@ object JellyfinUrls {
     fun authenticate(baseUrl: String): String = "${baseUrl.trimEnd('/')}/Users/AuthenticateByName"
 
     private fun fields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber,Status,ProviderIds",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,SeriesName,SeriesId,ParentIndexNumber,IndexNumber,Status",
     )
 
     private fun detailFields(): String = FormEncoding.encode(
-        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status,ProviderIds,SeriesName,SeriesId",
-    )
-
-    private fun personFields(): String = FormEncoding.encode(
-        "Overview,PremiereDate,EndDate,ProductionLocations,PrimaryImageTag,ImageTags",
+        "Overview,Genres,RunTimeTicks,CommunityRating,OfficialRating,ChildCount,ProductionYear,PremiereDate,ImageTags,BackdropImageTags,People,MediaSources,Status",
     )
 }
 

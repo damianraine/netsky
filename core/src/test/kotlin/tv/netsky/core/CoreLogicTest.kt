@@ -181,7 +181,7 @@ class CoreLogicTest {
             }
         """.trimIndent()
         val item = JellyfinParsing.parseItems(raw).items.first()
-        assertEquals(2, item.people.size)
+        assertEquals(1, item.people.size)
         assertEquals("Millie", item.people.first().name)
         assertEquals("Eleven", item.people.first().role)
         assertEquals("404p", item.resolution)
@@ -1330,75 +1330,6 @@ class CoreLogicTest {
         genres = genres,
         resumePositionMs = resume,
     )
-
-    @Test
-    fun heroSlidesInterleavesAndDedupes() {
-        val resume = listOf(movie("r1", resume = 60_000), movie("r2", resume = 90_000))
-        val because = listOf(movie("s1") to movie("seed1"), movie("s2") to movie("seed2"), movie("r1") to movie("seed3"))
-        val latest = listOf(movie("n1"), movie("n2"), movie("n3"))
-        val slides = tv.netsky.core.catalog.HeroSlides.build(resume, because, latest, minSlides = 5, maxSlides = 10)
-        assertTrue(slides.size in 5..10)
-        assertEquals(1, slides.count { it.item.id == "r1" })
-        assertTrue(slides.any { it.kind == tv.netsky.core.catalog.HeroSlideKind.CONTINUE })
-        assertTrue(slides.any { it.kind == tv.netsky.core.catalog.HeroSlideKind.BECAUSE_YOU_WATCHED })
-    }
-
-    @Test
-    fun jellyfinSimilarAndPersonUrlsAreStable() {
-        val base = "https://jelly.example"
-        val user = "u1"
-        val item = "item-9"
-        val similar = tv.netsky.core.jellyfin.JellyfinUrls.similar(base, user, item, 8)
-        assertTrue(similar.contains("/Items/item-9/Similar"))
-        assertTrue(similar.contains("UserId=u1"))
-        val byPerson = tv.netsky.core.jellyfin.JellyfinUrls.byPerson(base, user, "person-1", "Movie", 50, 0)
-        assertTrue(byPerson.contains("PersonIds=person-1"))
-        assertTrue(byPerson.contains("IncludeItemTypes=Movie"))
-    }
-
-    @Test
-    fun homeBackFromSurfGoesHomeNotExit() {
-        val action = tv.netsky.core.navigation.HomeBack.decide(
-            canPopStack = false,
-            menuOpen = false,
-            onHomeSection = false,
-            atSectionRoot = true,
-        )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.GO_HOME, action)
-    }
-
-    @Test
-    fun homeBackChainFromHomeOpensMenuThenExit() {
-        val openMenu = tv.netsky.core.navigation.HomeBack.decide(
-            canPopStack = false,
-            menuOpen = false,
-            onHomeSection = true,
-            atSectionRoot = true,
-        )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.OPEN_MENU, openMenu)
-        val exit = tv.netsky.core.navigation.HomeBack.decide(
-            canPopStack = false,
-            menuOpen = true,
-            onHomeSection = true,
-            atSectionRoot = true,
-        )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.CONFIRM_EXIT, exit)
-        val closeElsewhere = tv.netsky.core.navigation.HomeBack.decide(
-            canPopStack = false,
-            menuOpen = true,
-            onHomeSection = false,
-            atSectionRoot = true,
-        )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.CLOSE_MENU, closeElsewhere)
-    }
-
-    @Test
-    fun genreShelfPrefersUnwatched() {
-        val watched = movie("w", genres = listOf("Action")).copy(played = true, communityRating = 5f)
-        val fresh = movie("f", genres = listOf("Action")).copy(played = false, communityRating = 4f)
-        val picked = tv.netsky.core.catalog.GenreShelf.pick("Action", listOf(watched, fresh), limit = 1)
-        assertEquals("f", picked.first().id)
-    }
 
     private fun episode(id: String, show: String, season: Int, episode: Int) = MediaItem(
         id = id,

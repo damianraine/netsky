@@ -23,10 +23,10 @@ class ThirdPartyCatalogService(
 
     private suspend fun loadAll(): ThirdPartyCatalogSnapshot {
         val providers = listOf(
-            loadSafely(ThirdPartyProvider.BBC) { bbc.load() },
-            loadSafely(ThirdPartyProvider.ITV) { itv.load() },
-            loadSafely(ThirdPartyProvider.CHANNEL4) { channel4.load() },
-            loadSafely(ThirdPartyProvider.MY5) { my5.load() },
+            runCatching { bbc.load() }.getOrElse { emptyCatalog(ThirdPartyProvider.BBC) },
+            runCatching { itv.load() }.getOrElse { emptyCatalog(ThirdPartyProvider.ITV) },
+            runCatching { channel4.load() }.getOrElse { emptyCatalog(ThirdPartyProvider.CHANNEL4) },
+            runCatching { my5.load() }.getOrElse { emptyCatalog(ThirdPartyProvider.MY5) },
         )
         return ThirdPartyCatalogSnapshot(
             providers = providers,
@@ -35,18 +35,8 @@ class ThirdPartyCatalogService(
         )
     }
 
-    private suspend fun loadSafely(
-        provider: ThirdPartyProvider,
-        block: suspend () -> ThirdPartyProviderCatalog,
-    ): ThirdPartyProviderCatalog =
-        runCatching { block() }.getOrElse { error ->
-            ThirdPartyProviderCatalog(
-                provider = provider,
-                available = false,
-                rows = emptyList(),
-                errorMessage = error.message ?: "Could not load ${provider.displayName}.",
-            )
-        }
+    private fun emptyCatalog(provider: ThirdPartyProvider) =
+        ThirdPartyProviderCatalog(provider = provider, available = false, rows = emptyList())
 
     private fun buildCombined(providers: List<ThirdPartyProviderCatalog>): List<ThirdPartyRow> {
         val popular = providers.flatMap { catalog ->

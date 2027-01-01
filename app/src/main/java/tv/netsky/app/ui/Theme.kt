@@ -3,7 +3,6 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -84,8 +83,7 @@ fun ActionButton(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val television = rememberTvDevice()
-    val scale by animateFloatAsState(if (focused && !television) 1.05f else 1f, label = "action")
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
     val shape = RoundedCornerShape(4.dp)
     val fill = when {
         primary || focused -> ButtonFill
@@ -94,7 +92,6 @@ fun ActionButton(
     val labelColor = if (primary || focused) ButtonInk else Color.White
     Box(
         modifier
-            .focusable()
             .scale(scale)
             .clip(shape)
             .background(fill)
@@ -124,11 +121,9 @@ fun FocusCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val television = rememberTvDevice()
-    val scale by animateFloatAsState(if (focused && !television) 1.04f else 1f, label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
     Box(
         modifier
-            .focusable()
             .scale(scale)
             .clip(shape)
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
