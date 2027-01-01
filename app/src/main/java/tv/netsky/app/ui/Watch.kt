@@ -183,7 +183,6 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
     }
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp >= 720
-    val touchLayout = rememberTouchLayout()
     LaunchedEffect(section) {
         navigator.sectionAtRoot = true
         navigator.subBackHandler = null
@@ -276,6 +275,9 @@ private fun DemandScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
 ) {
+    val touchLayout = rememberTouchLayout()
+    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val sideRailVisible = rememberSideRailVisible(touchLayout, navigator.menuOpen, wide)
     val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
     var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -404,7 +406,8 @@ private fun DemandScreen(
                     preview = preview,
                     slideIndex = memory.heroSlideIndex,
                     onSlideIndexChange = { memory.heroSlideIndex = it },
-                    touchLayout = rememberTouchLayout(),
+                    touchLayout = touchLayout,
+                    sideRailVisible = sideRailVisible,
                     menuOpen = navigator.menuOpen,
                     onOpenMenu = { navigator.openMenu() },
                     onOpenDetail = { item ->
@@ -429,6 +432,7 @@ private fun DemandScreen(
                 homeMemory = memory,
                 menuOpen = navigator.menuOpen,
                 onOpenMenu = { navigator.openMenu() },
+                sideRailVisible = sideRailVisible,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -465,23 +469,29 @@ internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun NavChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun NavChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    val lit = selected || focused
     Text(
         label,
-        color = if (lit) Color.White else Color(0xFFE8E8E8),
+        color = if (focused) Color.White else Color(0xFFE8E8E8),
         fontSize = 20.sp,
-        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
-        modifier = Modifier
+        modifier = modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
+            .focusable()
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(bottom = 8.dp)
             .drawBehind {
-                if (lit) {
+                if (focused) {
                     drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
+                } else if (selected) {
+                    drawRect(
+                        Color.White.copy(alpha = 0.35f),
+                        topLeft = Offset(0f, size.height - 2.dp.toPx()),
+                        size = Size(size.width, 2.dp.toPx()),
+                    )
                 }
             },
     )
@@ -679,23 +689,24 @@ internal fun PosterRow(
     homeMemory: HomeMemory? = null,
     menuOpen: Boolean = false,
     onOpenMenu: (() -> Unit)? = null,
+    sideRailVisible: Boolean = false,
     sectionStart: Dp = 36.dp,
     onOpen: (MediaItem) -> Unit,
 ) {
-    val touchLayout = rememberTouchLayout()
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
-    LaunchedEffect(homeMemory?.itemId, items.size) {
+    LaunchedEffect(homeMemory?.itemId, rowHash) {
         val targetId = homeMemory?.itemId ?: return@LaunchedEffect
         if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
         val idx = items.indexOfFirst { it.id == targetId }
         if (idx < 0) return@LaunchedEffect
         listState.scrollToItem(idx)
-        delay(60)
-        runCatching { restoreRequester.requestFocus() }
-        restored = true
+        delay(80)
+        if (runCatching { restoreRequester.requestFocus() }.isSuccess) {
+            restored = true
+        }
     }
     val tone = when (title) {
         "Christmas", "Christmas TV", "Christmas Movies" -> Gold
@@ -722,8 +733,8 @@ internal fun PosterRow(
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
                 val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
-                val edgeMod = if (index == 0 && !touchLayout && onOpenMenu != null) {
-                    Modifier.tvOpenMenuOnLeft(menuOpen, touchLayout = false, onOpenMenu)
+                val edgeMod = if (index == 0 && onOpenMenu != null) {
+                    Modifier.tvOpenMenuOnLeft(menuOpen, sideRailVisible, onOpenMenu)
                 } else {
                     Modifier
                 }

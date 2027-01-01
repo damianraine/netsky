@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,9 @@ fun BrowseLanding(
     loadingShelf: Boolean = false,
     onRetry: () -> Unit = {},
 ) {
+    val touchLayout = rememberTouchLayout()
+    val firstGenreFocus = remember { FocusRequester() }
+    RememberInitialFocus("browse-genre-$movies", firstGenreFocus, enabled = !touchLayout)
     var mode by remember(movies) { mutableStateOf(BrowseMode.LANDING) }
     var genre by remember(movies) { mutableStateOf("All") }
     LaunchedEffect(movies) { mode = BrowseMode.LANDING; genre = "All" }
@@ -113,7 +118,8 @@ fun BrowseLanding(
                     BrowseMode.GRID_ALL -> name == "All"
                     BrowseMode.GRID_GENRE -> name == genre
                 }
-                NavChip(name, selected = selected) {
+                val chipModifier = if (name == genres.first()) Modifier.focusRequester(firstGenreFocus) else Modifier
+                NavChip(name, selected = selected, modifier = chipModifier) {
                     genre = name
                     letter = "All"
                     mode = when (name) {
@@ -167,7 +173,7 @@ private fun LandingRows(
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (shownRecent.isNotEmpty()) {
             item {
-                PosterRow("Recently added", shownRecent, container, preview) {
+                PosterRow("Recently added", shownRecent, container, preview, sectionStart = 0.dp) {
                     container.cache.remember(listOf(it))
                     navigator.push(Route.Detail(it.id))
                 }
@@ -175,7 +181,7 @@ private fun LandingRows(
         }
         genreRows.forEach { (name, items) ->
             item {
-                PosterRow(name, items, container, preview) {
+                PosterRow(name, items, container, preview, sectionStart = 0.dp) {
                     container.cache.remember(listOf(it))
                     navigator.push(Route.Detail(it.id))
                 }

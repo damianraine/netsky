@@ -77,6 +77,7 @@ fun HeroCarousel(
     onSlideIndexChange: (Int) -> Unit,
     onOpenDetail: (MediaItem) -> Unit,
     touchLayout: Boolean,
+    sideRailVisible: Boolean,
     menuOpen: Boolean,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
@@ -95,12 +96,7 @@ fun HeroCarousel(
     var pauseUntil by remember { mutableLongStateOf(0L) }
     val playRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(slides.isNotEmpty()) {
-        if (!touchLayout && slides.isNotEmpty()) {
-            kotlinx.coroutines.delay(120)
-            runCatching { playRequester.requestFocus() }
-        }
-    }
+    RememberInitialFocus("hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
 
     fun bumpPause() {
         pauseUntil = System.currentTimeMillis() + PAUSE_MS
@@ -162,7 +158,7 @@ fun HeroCarousel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.heroSlideKeys(
-                    touchLayout = touchLayout,
+                    sideRailVisible = sideRailVisible,
                     menuOpen = menuOpen,
                     slideIndex = index,
                     slideCount = slides.size,
