@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -202,7 +204,7 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         onSection = { navigator.section(it) },
     ) {
         Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()) {
-            if (look == HouseLook.CHRISTMAS) {
+            if (look == HouseLook.CHRISTMAS && touchLayout) {
                 Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
                     Image(
                         painterResource(tv.netsky.app.R.drawable.festive_garland),
@@ -279,6 +281,7 @@ private fun DemandScreen(
     val touchLayout = rememberTouchLayout()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     val sideRailVisible = rememberSideRailVisible(touchLayout, navigator.menuOpen, wide)
+    val enterSideRail = LocalEnterSideRail.current
     val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
     var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -411,6 +414,7 @@ private fun DemandScreen(
                     sideRailVisible = sideRailVisible,
                     menuOpen = navigator.menuOpen,
                     onOpenMenu = { navigator.openMenu() },
+                    onEnterRail = enterSideRail,
                     onOpenDetail = { item ->
                         val seriesId = item.seriesId
                         if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -433,6 +437,7 @@ private fun DemandScreen(
                 homeMemory = memory,
                 menuOpen = navigator.menuOpen,
                 onOpenMenu = { navigator.openMenu() },
+                onEnterRail = enterSideRail,
                 sideRailVisible = sideRailVisible,
             ) { item ->
                 val seriesId = item.seriesId
@@ -450,19 +455,20 @@ private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies
 
 @Composable
 internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val lit = selected || focused
     Text(
         mark,
-        color = if (selected || focused) Color.White else Dim,
-        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+        color = if (lit) Color.White else Dim,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
         fontSize = 13.sp,
         modifier = Modifier
             .padding(vertical = 1.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 3.dp)
             .drawBehind {
-                if (selected || focused) {
+                if (lit) {
                     drawRect(FocusRing, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
                 }
             },
@@ -471,28 +477,22 @@ internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun NavChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val lit = selected || focused
     Text(
         label,
-        color = if (focused) Color.White else Color(0xFFE8E8E8),
+        color = if (lit) Color.White else Color(0xFFE8E8E8),
         fontSize = 20.sp,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
         maxLines = 1,
         modifier = modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .focusable()
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(bottom = 8.dp)
             .drawBehind {
-                if (focused) {
+                if (lit) {
                     drawRect(FocusRing, topLeft = Offset(0f, size.height - 3.dp.toPx()), size = Size(size.width, 3.dp.toPx()))
-                } else if (selected) {
-                    drawRect(
-                        Color.White.copy(alpha = 0.35f),
-                        topLeft = Offset(0f, size.height - 2.dp.toPx()),
-                        size = Size(size.width, 2.dp.toPx()),
-                    )
                 }
             },
     )
@@ -690,6 +690,7 @@ internal fun PosterRow(
     homeMemory: HomeMemory? = null,
     menuOpen: Boolean = false,
     onOpenMenu: (() -> Unit)? = null,
+    onEnterRail: (() -> Unit)? = null,
     sideRailVisible: Boolean = false,
     sectionStart: Dp = 36.dp,
     onOpen: (MediaItem) -> Unit,
@@ -698,6 +699,7 @@ internal fun PosterRow(
     val listState = rememberLazyListState()
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
+    var focusedIndex by remember(rowKey) { mutableIntStateOf(-1) }
     LaunchedEffect(homeMemory?.itemId, rowHash) {
         val targetId = homeMemory?.itemId ?: return@LaunchedEffect
         if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
@@ -728,14 +730,35 @@ internal fun PosterRow(
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
-        LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.onPreviewKeyEvent { event ->
+                if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.key != androidx.compose.ui.input.key.Key.DirectionLeft || focusedIndex != 0) {
+                    return@onPreviewKeyEvent false
+                }
+                if (menuOpen) return@onPreviewKeyEvent false
+                if (sideRailVisible) {
+                    onEnterRail?.invoke()
+                } else {
+                    onOpenMenu?.invoke()
+                }
+                true
+            },
+        ) {
             itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
                 val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
-                val edgeMod = if (index == 0 && onOpenMenu != null) {
-                    Modifier.tvOpenMenuOnLeft(menuOpen, sideRailVisible, onOpenMenu)
+                val edgeMod = if (index == 0 && (onOpenMenu != null || onEnterRail != null)) {
+                    Modifier.tvOpenMenuOnLeft(
+                        menuOpen,
+                        sideRailVisible,
+                        onOpenMenu ?: {},
+                        onEnterRail ?: {},
+                    )
                 } else {
                     Modifier
                 }
@@ -749,6 +772,7 @@ internal fun PosterRow(
                         .then(if (restoreHere) Modifier.focusRequester(restoreRequester) else Modifier),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
+                        focusedIndex = index
                         homeMemory?.rowId = rowHash
                         homeMemory?.itemId = item.id
                     },
@@ -1143,16 +1167,16 @@ private fun ItemTitleLogo(logos: List<String>, artworkSeed: Int, fallbackTitle: 
 
 @Composable
 private fun DetailDisc(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
     Box(
         Modifier
             .padding(end = 12.dp)
             .size(54.dp)
+            .border(if (focused) 3.dp else 1.5.dp, if (focused) Color(0xFFB388FF) else Color.White.copy(alpha = 0.75f), CircleShape)
             .clip(CircleShape)
             .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
-            .border(if (focused) 3.dp else 1.5.dp, if (focused) Color(0xFFB388FF) else Color.White.copy(alpha = 0.75f), CircleShape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick),
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = if (focused) Ink else Color.White, modifier = Modifier.size(26.dp))
@@ -3016,7 +3040,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     ActionButton(
                         playLabel,
                         primary = true,
-                        modifier = Modifier.focusRequester(nextUpFocus).focusable(),
+                        modifier = Modifier.focusRequester(nextUpFocus),
                     ) {
                         nextHold = true
                         val at = coming.resumePositionMs ?: 0L
@@ -3024,7 +3048,7 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                             runCatching { container.playback.play(container.backend.openItem(coming, if (at > 15_000) at else 0L)) }
                         }
                     }
-                    ActionButton("Cancel", modifier = Modifier.focusable()) { nextHold = true }
+                    ActionButton("Cancel") { nextHold = true }
                 }
             }
         }

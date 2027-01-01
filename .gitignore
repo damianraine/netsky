@@ -3,6 +3,7 @@
 .idea/
 .DS_Store
 local.properties
+test-deps-maven/
 build/
 captures/
 .externalNativeBuild/

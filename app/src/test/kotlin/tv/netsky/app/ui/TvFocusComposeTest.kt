@@ -1,6 +1,5 @@
 package tv.netsky.app.ui
 
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -8,6 +7,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import tv.netsky.app.ComposeTestHostActivity
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], qualifiers = "w600dp-h800dp-television")
 class TvFocusComposeTest {
     @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    val compose = createAndroidComposeRule<ComposeTestHostActivity>()
 
     @Test
     fun navChipCanTakeInitialFocusOnTelevision() {

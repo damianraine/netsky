@@ -17,13 +17,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import tv.netsky.core.ui.DeviceFormFactor
 
-/** Fire TV: open the labelled menu from content when Left cannot move within the row. */
+/** Fire TV: Left from the row edge opens the drawer or moves focus into the icon rail. */
 fun Modifier.tvOpenMenuOnLeft(
     menuOpen: Boolean,
     sideRailVisible: Boolean,
     onOpenMenu: () -> Unit,
+    onEnterRail: () -> Unit = {},
 ): Modifier {
-    if (!DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible) || menuOpen) return this
+    if (menuOpen) return this
     return onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (event.key) {
@@ -32,8 +33,15 @@ fun Modifier.tvOpenMenuOnLeft(
                 true
             }
             Key.DirectionLeft -> {
-                onOpenMenu()
-                true
+                if (sideRailVisible) {
+                    onEnterRail()
+                    true
+                } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible)) {
+                    onOpenMenu()
+                    true
+                } else {
+                    false
+                }
             }
             else -> false
         }
@@ -48,14 +56,19 @@ fun Modifier.heroSlideKeys(
     slideCount: Int,
     onStep: (Int) -> Unit,
     onOpenMenu: () -> Unit,
+    onEnterRail: () -> Unit = {},
 ): Modifier = onPreviewKeyEvent { event ->
     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
     when (event.key) {
         Key.DirectionLeft -> {
-            if (slideCount <= 1) return@onPreviewKeyEvent false
-            if (slideIndex > 0) {
+            if (slideCount > 1 && slideIndex > 0) {
                 onStep(-1)
                 true
+            } else if (sideRailVisible && !menuOpen) {
+                onEnterRail()
+                true
+            } else if (slideCount > 1) {
+                false
             } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible) && !menuOpen) {
                 onOpenMenu()
                 true
@@ -78,9 +91,13 @@ fun rememberDrawerSectionFocus(section: Section, menuOpen: Boolean, enabled: Boo
     var moved by remember(section) { mutableStateOf(false) }
     LaunchedEffect(menuOpen, section, enabled) {
         if (!enabled || !menuOpen || moved) return@LaunchedEffect
-        kotlinx.coroutines.delay(80)
-        if (runCatching { requester.requestFocus() }.isSuccess) {
-            moved = true
+        kotlinx.coroutines.delay(120)
+        repeat(4) { attempt ->
+            if (runCatching { requester.requestFocus() }.isSuccess) {
+                moved = true
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(60 + attempt * 40L)
         }
     }
     LaunchedEffect(menuOpen) {

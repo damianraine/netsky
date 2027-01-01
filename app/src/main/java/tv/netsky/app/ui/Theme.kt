@@ -3,8 +3,8 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
@@ -20,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -83,9 +82,9 @@ fun ActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val television = rememberTvDevice()
-    val scale by animateFloatAsState(if (focused && !television) 1.05f else 1f, label = "action")
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
     val shape = RoundedCornerShape(4.dp)
     val fill = when {
         primary || focused -> ButtonFill
@@ -94,13 +93,11 @@ fun ActionButton(
     val labelColor = if (primary || focused) ButtonInk else Color.White
     Box(
         modifier
-            .focusable()
             .scale(scale)
             .clip(shape)
             .background(fill)
-            .onFocusChanged { focused = it.isFocused }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
@@ -123,22 +120,20 @@ fun FocusCard(
     onFocus: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val television = rememberTvDevice()
-    val scale by animateFloatAsState(if (focused && !television) 1.04f else 1f, label = "focus")
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
+    androidx.compose.runtime.LaunchedEffect(focused) {
+        if (focused) onFocus()
+    }
     Box(
         modifier
-            .focusable()
             .scale(scale)
-            .clip(shape)
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
+            .clip(shape)
             .background(Panel)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocus()
-            }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             ),
