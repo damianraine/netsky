@@ -1,13 +1,14 @@
 package tv.netsky.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +25,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.animateFloatAsState
 import tv.netsky.core.model.ThemeStyle
 
 /** The chosen look. Composables read the colours below, so a change repaints the screens. */
@@ -53,6 +53,7 @@ val Pine = Color(0xFF9DFFC8)
 val FocusRing: Color get() = look(Color.White, Color(0xFF5CE1FF), Color(0xFFE8A54B))
 val ButtonFill: Color get() = FocusRing
 val ButtonInk: Color get() = look(Color.Black, Color(0xFF07111C), Color(0xFF1A1008))
+val ErrorTitle: Color get() = Color(0xFFFF6B6B)
 
 fun houseInk(look: tv.netsky.core.catalog.HouseLook): Color = Ink
 
@@ -79,31 +80,44 @@ fun plateBrush(seed: Int): Brush {
 fun ActionButton(
     label: String,
     primary: Boolean = false,
+    tabularFigures: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "action")
+    val keyboardFocus = keyboardFocusMode()
+    val interactionSource = rememberTvInteractionSource()
+    val scale = rememberTvScale(focused, interactionSource)
     val shape = RoundedCornerShape(4.dp)
+    val focusedFill = primary || (focused && keyboardFocus)
     val fill = when {
-        primary || focused -> ButtonFill
+        focusedFill -> ButtonFill
         else -> look(Color(0xFF333333), Color(0xFF163044), Color(0xFF3A2418))
     }
-    val labelColor = if (primary || focused) ButtonInk else Color.White
+    val labelColor = if (focusedFill) ButtonInk else Color.White
     Box(
         modifier
+            .handheldTouchTarget(handheldLayout())
             .scale(scale)
+            .tvFocusRingWhenFocused(focused, shape)
             .clip(shape)
             .background(fill)
             .onFocusChanged { focused = it.isFocused }
+            .focusable(interactionSource = interactionSource)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
             .padding(horizontal = 22.dp, vertical = 10.dp),
     ) {
-        Text(label, color = labelColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(
+            label,
+            color = labelColor,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            style = if (tabularFigures) TextStyle(fontFeatureSettings = "tnum") else TextStyle.Default,
+        )
     }
 }
 
@@ -121,19 +135,21 @@ fun FocusCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
+    val interactionSource = rememberTvInteractionSource()
+    val scale = rememberTvScale(focused, interactionSource)
     Box(
         modifier
             .scale(scale)
+            .tvFocusRingWhenFocused(focused, shape)
             .clip(shape)
-            .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
             .background(Panel)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocus()
             }
+            .focusable(interactionSource = interactionSource)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             ),
