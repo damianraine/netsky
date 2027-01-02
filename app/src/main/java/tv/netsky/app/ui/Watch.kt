@@ -128,6 +128,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -754,7 +755,6 @@ internal fun PosterRow(
     val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
-    val rowScope = rememberCoroutineScope()
     val homeLinks = LocalHomeFocusLinks.current
     val localSlotFocuses = remember(items.size) { List(items.size) { FocusRequester() } }
     val slotFocuses =
@@ -838,13 +838,13 @@ internal fun PosterRow(
                             Key.DirectionRight -> {
                                 if (index >= items.lastIndex) return@onPreviewKeyEvent false
                                 val next = index + 1
-                                rowScope.launch { listState.scrollToItem(next) }
+                                runBlocking { listState.scrollToItem(next) }
                                 runCatching { slotFocuses[next].requestFocus() }.isSuccess
                             }
                             Key.DirectionLeft -> {
                                 if (index == 0) return@onPreviewKeyEvent false
                                 val prev = index - 1
-                                rowScope.launch { listState.scrollToItem(prev) }
+                                runBlocking { listState.scrollToItem(prev) }
                                 runCatching { slotFocuses[prev].requestFocus() }.isSuccess
                             }
                             Key.DirectionDown -> {
@@ -852,11 +852,8 @@ internal fun PosterRow(
                                 val rowIdx = homeCatalogRowIndex
                                 if (links == null || rowIdx == null) false
                                 else {
-                                    rowScope.launch {
-                                        links.prepareCatalogRow(rowIdx + 1)
-                                        links.focusDownFromRow(rowIdx)
-                                    }
-                                    true
+                                    runBlocking { links.prepareCatalogRow(rowIdx + 1) }
+                                    links.focusDownFromRow(rowIdx)
                                 }
                             }
                             Key.DirectionUp -> {
@@ -865,14 +862,9 @@ internal fun PosterRow(
                                 if (links == null || rowIdx == null) false
                                 else {
                                     if (rowIdx > 0) {
-                                        rowScope.launch {
-                                            links.prepareCatalogRow(rowIdx - 1)
-                                            links.focusUpFromRow(rowIdx)
-                                        }
-                                    } else {
-                                        links.focusUpFromRow(rowIdx)
+                                        runBlocking { links.prepareCatalogRow(rowIdx - 1) }
                                     }
-                                    true
+                                    links.focusUpFromRow(rowIdx)
                                 }
                             }
                             else -> false
