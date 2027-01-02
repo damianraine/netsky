@@ -21,23 +21,9 @@
         android:xlargeScreens="true" />
 
     <queries>
-        <package android:name="bbc.iplayer.android" />
-        <package android:name="com.bbc.iplayer" />
-        <package android:name="air.ITVAndroid.Player" />
-        <package android:name="air.ITVAndroid.ITVHub" />
-        <package android:name="air.ITVBPlayer" />
-        <package android:name="com.channel4.ondemand" />
-        <package android:name="com.channel4.ondemand.quickbox" />
-        <package android:name="com.mobileiq.demand5" />
-        <package android:name="com.channel5.my5" />
-        <package android:name="com.my5" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="bbciplayer" />
         </intent>
     </queries>
 
