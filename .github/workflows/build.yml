@@ -60,9 +60,25 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
-          ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease exportApk --stacktrace \
-            -PnetskyVersionCode="${NETSKY_VERSION_CODE}" \
+          gradle_args=(
+            :core:test :app:testDebugUnitTest :app:assembleRelease exportApk --stacktrace
+            -PnetskyVersionCode="${NETSKY_VERSION_CODE}"
             -PnetskyVersionName="${NETSKY_VERSION_NAME}"
+          )
+          attempt=1
+          max_attempts=3
+          while true; do
+            if ./gradlew "${gradle_args[@]}"; then
+              break
+            fi
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              echo "Gradle failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "Gradle failed (attempt ${attempt}/${max_attempts}); retrying in 90s (often Robolectric/Maven Central)…"
+            attempt=$((attempt + 1))
+            sleep 90
+          done
           printf 'versionCode=%s\nversionName=%s\n' "${NETSKY_VERSION_CODE}" "${NETSKY_VERSION_NAME}" > dist/version-meta.properties
           ls -la app/src/test/snapshots/
 
