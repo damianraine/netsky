@@ -62,7 +62,7 @@ sealed interface Route {
     data class WhatsNewDetail(val kind: tv.netsky.core.whatsnew.PreviewKind, val tmdbId: Int, val title: String = "") : Route
 }
 
-enum class Section { HOME, SHOWS, MOVIES, WHATS_NEW, LIST, LIVE, RETRO, THIRD_PARTY, SETTINGS }
+enum class Section { HOME, SHOWS, MOVIES, WHATS_NEW, LIST, LIVE, RETRO, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }

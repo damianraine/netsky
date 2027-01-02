@@ -217,7 +217,7 @@ class TvFocusRoborazziTest {
     }
 
     @Test
-    fun drawerScrollsToThirdPartyAndSettings() {
+    fun drawerScrollsToSettings() {
         val navigator = Navigator()
         navigator.openMenu()
         compose.setContent {
@@ -238,11 +238,10 @@ class TvFocusRoborazziTest {
         }
         compose.mainClock.advanceTimeBy(800)
         compose.waitForIdle()
-        compose.onNodeWithText("3rd Party").performScrollTo()
+        compose.onNodeWithText("Search").performScrollTo()
         compose.onNodeWithText("Settings").performScrollTo()
         compose.onNodeWithText("Settings").requestFocus()
         compose.onNodeWithText("Settings").assertIsFocused()
-        compose.onNodeWithText("3rd Party").assertExists()
     }
 
     @Test

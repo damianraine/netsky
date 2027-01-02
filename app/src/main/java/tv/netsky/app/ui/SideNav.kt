@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
@@ -87,7 +86,6 @@ private val NAV_ENTRIES = listOf(
     NavEntry("My List", Icons.AutoMirrored.Filled.List, Section.LIST),
     NavEntry("Live", Icons.Filled.LiveTv, Section.LIVE),
     NavEntry("Surf", Icons.Filled.Surfing, Section.RETRO),
-    NavEntry("3rd Party", Icons.Filled.Apps, Section.THIRD_PARTY),
     NavEntry("Search", Icons.Filled.Search, search = true),
     NavEntry("Settings", Icons.Filled.Settings, Section.SETTINGS),
 )

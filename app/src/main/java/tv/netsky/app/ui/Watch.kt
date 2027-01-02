@@ -253,7 +253,6 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                     Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
                     Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
                     Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
-                    Section.THIRD_PARTY -> ThirdPartyScreen(container)
                     Section.SETTINGS -> SettingsScreen(container, navigator)
                 }
             }
@@ -270,7 +269,6 @@ private val Section.label: String
         Section.LIST -> "My List"
         Section.LIVE -> "Live"
         Section.RETRO -> "Surf"
-        Section.THIRD_PARTY -> "3rd Party"
         Section.SETTINGS -> "Settings"
     }
 
