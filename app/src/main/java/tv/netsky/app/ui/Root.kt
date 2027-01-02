@@ -59,31 +59,20 @@ sealed interface Route {
     data object Search : Route
     data object Player : Route
     data class Person(val personId: String, val name: String = "", val tmdbPersonId: String? = null) : Route
-    data class WhatsNewDetail(val kind: tv.netsky.core.whatsnew.PreviewKind, val tmdbId: Int, val title: String = "") : Route
 }
 
-enum class Section { HOME, SHOWS, MOVIES, WHATS_NEW, LIST, LIVE, RETRO, SETTINGS }
+enum class Section { HOME, SHOWS, MOVIES, LIST, LIVE, RETRO, SETTINGS }
 
 class Navigator : ViewModel() {
     private val stack = ArrayDeque<Route>().apply { add(Route.Boot) }
     var route by mutableStateOf<Route>(Route.Boot)
         private set
     val canBack: Boolean get() = stack.size > 1
-    var menuOpen by mutableStateOf(false)
-        internal set
     var sectionAtRoot by mutableStateOf(true)
         internal set
     var subBackHandler: (() -> Boolean)? = null
-    var leanbackEnterRail: () -> Unit = {}
-    var leanbackRailFocused: () -> Boolean = { false }
-
-    fun openMenu() {
-        menuOpen = true
-    }
-
-    fun closeMenu() {
-        menuOpen = false
-    }
+    var leanbackFocusTopMenu: () -> Unit = {}
+    var leanbackTopMenuFocused: () -> Boolean = { false }
 
     fun replace(route: Route) {
         stack.clear()
@@ -104,7 +93,6 @@ class Navigator : ViewModel() {
     }
 
     fun section(section: Section) {
-        menuOpen = false
         while (stack.lastOrNull() !is Route.Home && stack.size > 1) stack.removeLast()
         if (stack.lastOrNull() is Route.Home) stack.removeLast()
         stack.add(Route.Home(section))
@@ -150,19 +138,15 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
                 when (
                     HomeBack.decide(
                         canPopStack = navigator.canBack,
-                        menuOpen = navigator.menuOpen,
                         onHomeSection = home.section == Section.HOME,
                         atSectionRoot = navigator.sectionAtRoot,
                         leanback = !touchLayout,
-                        railFocused = navigator.leanbackRailFocused(),
+                        topMenuFocused = navigator.leanbackTopMenuFocused(),
                     )
                 ) {
                     HomeBackAction.POP_STACK -> navigator.back()
                     HomeBackAction.GO_HOME -> navigator.goHomeSection()
-                    HomeBackAction.OPEN_MENU -> {
-                        if (touchLayout) navigator.openMenu() else navigator.leanbackEnterRail()
-                    }
-                    HomeBackAction.CLOSE_MENU -> navigator.closeMenu()
+                    HomeBackAction.FOCUS_TOP_MENU -> navigator.leanbackFocusTopMenu()
                     HomeBackAction.CONFIRM_EXIT -> confirmExit = true
                     HomeBackAction.CONSUMED -> Unit
                 }
@@ -183,7 +167,6 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
             Route.Search -> SearchScreen(container, navigator)
             Route.Player -> PlayerScreen(container, navigator)
             is Route.Person -> PersonScreen(container, navigator, route.personId, route.name, route.tmdbPersonId)
-            is Route.WhatsNewDetail -> WhatsNewDetailScreen(container, navigator, route.kind, route.tmdbId, route.title)
         }
         if (opening) {
             Box(

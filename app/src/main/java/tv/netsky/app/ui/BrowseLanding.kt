@@ -1,6 +1,5 @@
 package tv.netsky.app.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +43,6 @@ import tv.netsky.core.model.MediaItem
 
 private enum class BrowseMode { LANDING, GRID_ALL, GRID_GENRE }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowseLanding(
     container: AppContainer,
@@ -55,14 +52,14 @@ fun BrowseLanding(
     movies: Boolean,
     library: List<MediaItem>,
     serverGenres: List<String>,
+    currentSection: Section,
+    touchLayout: Boolean,
     shelfError: String? = null,
     appending: Boolean = false,
     loadingShelf: Boolean = false,
     onRetry: () -> Unit = {},
 ) {
-    val touchLayout = rememberTouchLayout()
     val tv = !touchLayout
-    val enterRail = LocalEnterSideRail.current
     val firstGenreFocus = remember { FocusRequester() }
     RememberInitialFocus("browse-genre-$movies", firstGenreFocus, enabled = tv)
     var mode by remember(movies) { mutableStateOf(BrowseMode.LANDING) }
@@ -104,53 +101,62 @@ fun BrowseLanding(
         }
         genreRows = map
     }
-    val pivotSpec = rememberTvVerticalPivotBringIntoViewSpec(enabled = tv, lockScrollUp = false)
-    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pivotSpec) {
-    Column(
+    val listState = rememberLazyListState()
+    LazyColumn(
         Modifier
             .fillMaxSize()
-            .then(if (tv) Modifier.padding(top = TvSafeArea.contentTop) else Modifier),
+            .tvContentSafeArea(enabled = tv),
+        state = listState,
     ) {
+        item(key = "top-menu") {
+            TopIconMenuBar(
+                current = currentSection,
+                touchLayout = touchLayout,
+                onSearch = { navigator.push(Route.Search) },
+                onSection = { navigator.section(it) },
+            )
+        }
         if (!shelfError.isNullOrBlank()) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(shelfError, color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                ActionButton("Retry") { onRetry() }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(shelfError, color = Dim, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    ActionButton("Retry") { onRetry() }
+                }
             }
         }
         if (loadingShelf && library.isEmpty() && recent.isEmpty() && genreRows.isEmpty()) {
-            StatusLine(if (movies) "Updating the films" else "Updating the shows")
+            item { StatusLine(if (movies) "Updating the films" else "Updating the shows") }
         }
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (tv) 4.dp else 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(genres) { name ->
-                val selected = when (mode) {
-                    BrowseMode.LANDING -> name == "All"
-                    BrowseMode.GRID_ALL -> name == "All"
-                    BrowseMode.GRID_GENRE -> name == genre
-                }
-                val chipModifier = when {
-                    name == genres.first() && tv ->
-                        Modifier
-                            .focusRequester(firstGenreFocus)
-                            .testTag("browse-genre-chip")
-                            .tvOpenMenuOnLeftWithRestore(false, sideRailVisible = true, onOpenMenu = {})
-                    name == genres.first() -> Modifier.focusRequester(firstGenreFocus)
-                    else -> Modifier
-                }
-                NavChip(name, selected = selected, modifier = chipModifier) {
-                    genre = name
-                    letter = "All"
-                    mode = when (name) {
-                        "All" -> BrowseMode.GRID_ALL
-                        else -> BrowseMode.GRID_GENRE
+        item {
+            LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (tv) 4.dp else 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(genres) { name ->
+                    val selected = when (mode) {
+                        BrowseMode.LANDING -> name == "All"
+                        BrowseMode.GRID_ALL -> name == "All"
+                        BrowseMode.GRID_GENRE -> name == genre
+                    }
+                    val chipModifier = when {
+                        name == genres.first() && tv ->
+                            Modifier.focusRequester(firstGenreFocus).testTag("browse-genre-chip")
+                        name == genres.first() -> Modifier.focusRequester(firstGenreFocus)
+                        else -> Modifier
+                    }
+                    NavChip(name, selected = selected, modifier = chipModifier) {
+                        genre = name
+                        letter = "All"
+                        mode = when (name) {
+                            "All" -> BrowseMode.GRID_ALL
+                            else -> BrowseMode.GRID_GENRE
+                        }
                     }
                 }
             }
         }
         when (mode) {
-            BrowseMode.LANDING -> LandingRows(
+            BrowseMode.LANDING -> landingItems(
                 movies = movies,
                 library = library,
                 recent = recent,
@@ -165,7 +171,7 @@ fun BrowseLanding(
                     mode = BrowseMode.GRID_ALL
                 },
             )
-            BrowseMode.GRID_ALL, BrowseMode.GRID_GENRE -> BrowseGrid(
+            BrowseMode.GRID_ALL, BrowseMode.GRID_GENRE -> gridItems(
                 library = library,
                 letter = letter,
                 genre = if (mode == BrowseMode.GRID_GENRE) genre else "All",
@@ -177,11 +183,9 @@ fun BrowseLanding(
             )
         }
     }
-    }
 }
 
-@Composable
-private fun LandingRows(
+private fun androidx.compose.foundation.lazy.LazyListScope.landingItems(
     movies: Boolean,
     library: List<MediaItem>,
     recent: List<MediaItem>,
@@ -194,77 +198,75 @@ private fun LandingRows(
     onShowAll: () -> Unit,
 ) {
     val shownRecent = recent.ifEmpty { GenreShelf.rank(library).take(24) }
-    val listState = rememberLazyListState()
     var rowIndex = 0
-    LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (shownRecent.isNotEmpty()) {
-            item {
-                val idx = rowIndex++
-                PosterRow(
-                    "Recently added",
-                    shownRecent,
-                    container,
-                    preview,
-                    sectionStart = 0.dp,
-                    tvRequestInitialFocus = tv && idx == 0,
-                    tvSuppressVerticalBringIntoView = tv && idx == 0,
-                    modifierWrap = Modifier.tvRowPivotOnFocus(listState, idx, tv),
-                ) {
-                    container.cache.remember(listOf(it))
-                    navigator.push(Route.Detail(it.id))
-                }
-            }
-        }
-        genreRows.forEach { (name, items) ->
-            item {
-                val idx = rowIndex++
-                PosterRow(
-                    name,
-                    items,
-                    container,
-                    preview,
-                    sectionStart = 0.dp,
-                    tvRequestInitialFocus = tv && idx == 0,
-                    modifierWrap = Modifier.tvRowPivotOnFocus(listState, idx, tv),
-                ) {
-                    container.cache.remember(listOf(it))
-                    navigator.push(Route.Detail(it.id))
-                }
-            }
-        }
+    if (shownRecent.isNotEmpty()) {
         item {
-            Row(Modifier.padding(start = if (tv) 4.dp else 36.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionButton("Browse A–Z") { onShowAll() }
-                if (appending) {
-                    Text("Loading more titles…", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
-                }
+            val markFirst = tv && rowIndex == 0
+            val requestFirst = markFirst
+            rowIndex++
+            PosterRow(
+                "Recently added",
+                shownRecent,
+                container,
+                preview,
+                sectionStart = 0.dp,
+                tvRequestInitialFocus = requestFirst,
+                markFirstRowPoster = markFirst,
+            ) {
+                container.cache.remember(listOf(it))
+                navigator.push(Route.Detail(it.id))
+            }
+        }
+    }
+    genreRows.forEach { (name, items) ->
+        item {
+            val markFirst = tv && rowIndex == 0
+            val requestFirst = markFirst
+            rowIndex++
+            PosterRow(
+                name,
+                items,
+                container,
+                preview,
+                sectionStart = 0.dp,
+                tvRequestInitialFocus = requestFirst,
+                markFirstRowPoster = markFirst,
+            ) {
+                container.cache.remember(listOf(it))
+                navigator.push(Route.Detail(it.id))
+            }
+        }
+    }
+    item {
+        Row(Modifier.padding(start = if (tv) 4.dp else 36.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            ActionButton("Browse A–Z") { onShowAll() }
+            if (appending) {
+                Text("Loading more titles…", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
             }
         }
     }
 }
 
-@Composable
-private fun PosterRow(
-    title: String,
-    items: List<MediaItem>,
+private fun androidx.compose.foundation.lazy.LazyListScope.gridItems(
+    library: List<MediaItem>,
+    letter: String,
+    genre: String,
     container: AppContainer,
     preview: Boolean,
-    sectionStart: androidx.compose.ui.unit.Dp,
-    tvRequestInitialFocus: Boolean,
-    tvSuppressVerticalBringIntoView: Boolean = false,
-    modifierWrap: Modifier,
-    onOpen: (MediaItem) -> Unit,
+    navigator: Navigator,
+    tv: Boolean,
+    onLetter: (String) -> Unit,
 ) {
-    androidx.compose.foundation.layout.Box(modifierWrap) {
-        tv.netsky.app.ui.PosterRow(
-            title = title,
-            items = items,
+    item {
+        BrowseGrid(
+            library = library,
+            letter = letter,
+            genre = genre,
             container = container,
             preview = preview,
-            sectionStart = sectionStart,
-            tvRequestInitialFocus = tvRequestInitialFocus,
-            tvSuppressVerticalBringIntoView = tvSuppressVerticalBringIntoView,
-            onOpen = onOpen,
+            navigator = navigator,
+            tv = tv,
+            onLetter = onLetter,
         )
     }
 }
@@ -280,12 +282,11 @@ private fun BrowseGrid(
     tv: Boolean,
     onLetter: (String) -> Unit,
 ) {
-    val enterRail = LocalEnterSideRail.current
     val shown = library.filter { item ->
         (letter == "All" || ShelfIndex.letter(item.title) == letter) &&
             (genre == "All" || item.genres.any { it.equals(genre, ignoreCase = true) })
     }
-    Row(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().height(400.dp)) {
         Column(
             Modifier
                 .width(56.dp)
@@ -294,13 +295,8 @@ private fun BrowseGrid(
                 .padding(bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ShelfIndex.letters.forEachIndexed { index, mark ->
-                val edge = if (index == 0 && tv) {
-                    Modifier.tvOpenMenuOnLeftWithRestore(false, true, {})
-                } else {
-                    Modifier
-                }
-                LetterKey(mark, mark == letter, onClick = { onLetter(mark) }, modifier = edge)
+            ShelfIndex.letters.forEach { mark ->
+                LetterKey(mark, mark == letter, onClick = { onLetter(mark) })
             }
         }
         if (shown.isEmpty()) {
@@ -314,8 +310,6 @@ private fun BrowseGrid(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 gridItems(shown, key = { it.id }) { item ->
-                    val index = shown.indexOf(item)
-                    val leftEdge = tv && index % 3 == 0
                     Column(Modifier.fillMaxWidth()) {
                         FocusCard(
                             onClick = {
@@ -324,8 +318,7 @@ private fun BrowseGrid(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(168.dp)
-                                .then(if (leftEdge) Modifier.tvOpenMenuOnLeftWithRestore(false, true, {}) else Modifier),
+                                .height(168.dp),
                             shape = RoundedCornerShape(4.dp),
                         ) {
                             val urls = if (preview) emptyList() else container.backend.posterUrls(item)

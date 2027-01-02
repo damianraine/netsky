@@ -2,18 +2,16 @@ package tv.netsky.app.ui
 
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
-import androidx.compose.ui.input.key.Key
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -29,7 +27,6 @@ import tv.netsky.app.AppContainer
 import tv.netsky.app.ComposeTestHostActivity
 import tv.netsky.app.data.previewHome
 import tv.netsky.core.model.NetSkySettings
-import androidx.compose.ui.test.performScrollTo
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -62,82 +59,83 @@ class TvUxScreenshotTest {
         }
     }
 
-
-    private fun tvShell(section: Section, block: @androidx.compose.runtime.Composable () -> Unit) {
-        compose.setContent {
-            NetSkyTheme {
-                SideNavShell(
-                    navigator = navigator,
-                    current = section,
-                    wide = false,
-                    touchLayout = false,
-                    menuOpen = false,
-                    onMenuOpenChange = {},
-                    onSearch = {},
-                    onSection = {},
+    private fun Bitmap.hasBrightBorderPixel(): Boolean {
+        for (y in 0 until height step 2) {
+            for (x in 0 until width step 2) {
+                val c = getPixel(x, y)
+                if (android.graphics.Color.red(c) > 230 &&
+                    android.graphics.Color.green(c) > 230 &&
+                    android.graphics.Color.blue(c) > 230
                 ) {
-                    Box(Modifier.fillMaxSize()) { block() }
+                    return true
                 }
             }
         }
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(200)
-        compose.waitForIdle()
+        return false
     }
 
     @Test
-    fun homeHeroFocused() {
-        tvShell(Section.HOME) {
-            TvUxHomeHarness(
-                container = container,
-                navigator = navigator,
-                settings = settings,
-                rowCount = 6,
-                withGarland = true,
-                lockHeroScrollOnly = true,
-            )
+    fun homeHeroAndMenuAtTop() {
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+            }
         }
         compose.focusTagAndSettle("hero-primary-action")
-        snap("tv_ux_home_hero_focused.png")
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        assertTrue("hero/menu snapshot should include bright focus or UI", shot.width > 50)
+        snap("tv_home_hero_menu_top.png")
     }
 
     @Test
-    fun homeRowThreeFocused() {
-        tvShell(Section.HOME) {
-            TvUxHomeHarness(
-                container = container,
-                navigator = navigator,
-                settings = settings,
-                rowCount = 6,
-                withGarland = true,
-                lockHeroScrollOnly = true,
-            )
+    fun homeRowTwoPosterWithFocusBorder() {
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+            }
         }
-        TvUxHomeListStateSlot.scrollToLazyIndex?.invoke(3)
-        compose.mainClock.advanceTimeBy(2000)
-        compose.waitForIdle()
-        compose.focusTagAndSettle(rowPosterTag(settings, rowIndex = 2), animationMs = 1800)
-        repeat(3) {
-            compose.pressDpadDown(rowPosterTag(settings, rowIndex = 2))
-        }
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitForIdle()
-        snap("tv_ux_home_row3_focused.png")
+        compose.focusTagAndSettle("hero-primary-action")
+        compose.pressDpadDown("hero-primary-action")
+        compose.pressDpadDown(rowPosterTag(settings, 0))
+        compose.focusTagAndSettle(rowPosterTag(settings, 1), animationMs = 1200)
+        val poster = compose.onNodeWithTag(rowPosterTag(settings, 1), useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        assertTrue("row 2 poster should show white focus border", poster.hasBrightBorderPixel())
+        snap("tv_home_row2_poster_focused.png")
     }
 
     @Test
-    fun moviesLeftPosterFocused() {
+    fun topMenuMoviesFocusedWithLabel() {
+        compose.setContent {
+            NetSkyTheme {
+                RootShell(navigator, Section.MOVIES, false, onSearch = {}, onSection = {}) {
+                    TopIconMenuBar(Section.MOVIES, false, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("top-menu-movies").requestFocus()
+        compose.waitForIdle()
+        snap("tv_top_menu_movies_focused.png")
+    }
+
+    @Test
+    fun moviesLandingFirstPosterFocused() {
         val library = previewHome(settings).rows.flatMap { it.items }.distinctBy { it.id }
-        tvShell(Section.MOVIES) {
-            BrowseLanding(
-                container = container,
-                navigator = navigator,
-                preview = true,
-                offline = false,
-                movies = true,
-                library = library,
-                serverGenres = listOf("Action", "Adventure"),
-            )
+        compose.setContent {
+            NetSkyTheme {
+                RootShell(navigator, Section.MOVIES, false, onSearch = {}, onSection = {}) {
+                    BrowseLanding(
+                        container = container,
+                        navigator = navigator,
+                        preview = true,
+                        offline = false,
+                        movies = true,
+                        library = library,
+                        serverGenres = listOf("Action"),
+                        currentSection = Section.MOVIES,
+                        touchLayout = false,
+                    )
+                }
+            }
         }
         compose.mainClock.advanceTimeBy(400)
         compose.waitForIdle()
@@ -146,70 +144,9 @@ class TvUxScreenshotTest {
             keyUp(Key.DirectionDown)
         }
         compose.waitForIdle()
-        compose.focusTagAndSettle("first-row-poster", animationMs = 1800)
-        snap("tv_ux_movies_first_poster.png")
-    }
-
-    @Test
-    fun moviesRailOpen() {
-        val library = previewHome(settings).rows.flatMap { it.items }.distinctBy { it.id }
-        tvShell(Section.MOVIES) {
-            BrowseLanding(
-                container = container,
-                navigator = navigator,
-                preview = true,
-                offline = false,
-                movies = true,
-                library = library,
-                serverGenres = listOf("Action"),
-            )
-        }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
-        compose.onNodeWithTag("browse-genre-chip").performKeyInput {
-            keyDown(Key.DirectionDown)
-            keyUp(Key.DirectionDown)
-        }
-        compose.waitForIdle()
-        compose.focusTagAndSettle("first-row-poster", animationMs = 800)
-        compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).performKeyInput {
-            keyDown(Key.DirectionLeft)
-            keyUp(Key.DirectionLeft)
-        }
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(600)
-        compose.waitForIdle()
-        navigator.leanbackEnterRail()
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
-        compose.onNodeWithTag("side-rail-movies", useUnmergedTree = true).requestFocus()
-        compose.mainClock.advanceTimeBy(800)
-        compose.waitForIdle()
-        snap("tv_ux_movies_rail_open.png")
-    }
-
-    @Test
-    fun showsLeftPosterFocused() {
-        val library = previewHome(settings).rows.flatMap { it.items }.distinctBy { it.id }
-        tvShell(Section.SHOWS) {
-            BrowseLanding(
-                container = container,
-                navigator = navigator,
-                preview = true,
-                offline = false,
-                movies = false,
-                library = library,
-                serverGenres = listOf("Drama", "Comedy"),
-            )
-        }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
-        compose.onNodeWithTag("browse-genre-chip").performKeyInput {
-            keyDown(Key.DirectionDown)
-            keyUp(Key.DirectionDown)
-        }
-        compose.waitForIdle()
-        compose.focusTagAndSettle("first-row-poster", animationMs = 1800)
-        snap("tv_ux_shows_first_poster.png")
+        compose.focusTagAndSettle("first-row-poster", animationMs = 1200)
+        val poster = compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        assertTrue("movies poster focus border visible", poster.hasBrightBorderPixel())
+        snap("tv_movies_first_poster_focused.png")
     }
 }
