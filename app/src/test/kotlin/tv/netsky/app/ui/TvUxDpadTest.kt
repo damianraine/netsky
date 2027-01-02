@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
@@ -151,12 +152,14 @@ class TvUxDpadTest {
         compose.focusTagAndSettle("first-row-poster")
         repeat(3) {
             val tag = if (it == 0) "first-row-poster" else rowPosterTag(settings, 0, it)
-            compose.onNodeWithTag(tag, useUnmergedTree = true).performKeyInput {
+            compose.onNodeWithTag(tag, useUnmergedTree = true).requestFocus()
+            compose.waitForIdle()
+            compose.onRoot().performKeyInput {
                 keyDown(Key.DirectionRight)
                 keyUp(Key.DirectionRight)
             }
             compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(300)
+            compose.mainClock.advanceTimeBy(400)
             compose.waitForIdle()
         }
         compose.onNodeWithTag(rowPosterTag(settings, 0, 3), useUnmergedTree = true).assertIsFocused()

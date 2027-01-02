@@ -883,13 +883,25 @@ internal fun PosterRow(
                                     if (index >= items.lastIndex) return@onPreviewKeyEvent false
                                     val next = index + 1
                                     runBlocking { listState.scrollToItem(next) }
-                                    runCatching { slotFocuses[next].requestFocus() }.isSuccess
+                                    repeat(8) { attempt ->
+                                        if (runCatching { slotFocuses[next].requestFocus() }.isSuccess) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (attempt < 7) Thread.sleep(40)
+                                    }
+                                    false
                                 }
                                 Key.DirectionLeft -> {
                                     if (index == 0) return@onPreviewKeyEvent false
                                     val prev = index - 1
                                     runBlocking { listState.scrollToItem(prev) }
-                                    runCatching { slotFocuses[prev].requestFocus() }.isSuccess
+                                    repeat(8) { attempt ->
+                                        if (runCatching { slotFocuses[prev].requestFocus() }.isSuccess) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (attempt < 7) Thread.sleep(40)
+                                    }
+                                    false
                                 }
                                 Key.DirectionDown -> {
                                     if (index != 0 || homeLinks == null || homeCatalogRowIndex == null) {
