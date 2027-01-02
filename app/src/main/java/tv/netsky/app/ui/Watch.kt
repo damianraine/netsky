@@ -126,7 +126,9 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
@@ -346,36 +348,60 @@ private fun DemandScreen(
         }
         return
     }
-    val snapshot = home?.copy(rows = OnDemandCatalog.arrange(home?.rows.orEmpty(), settings.onDemand.homeOrder))
-    if (snapshot == null) {
+    val baseRows = home?.rows.orEmpty()
+    if (home == null && !preview) {
         StatusLine(error ?: "Updating your libraries")
         return
     }
+    val arrangedRows = remember(baseRows, settings.onDemand.homeOrder) {
+        OnDemandCatalog.arrange(baseRows, settings.onDemand.homeOrder)
+    }
+    var stableRows by remember { mutableStateOf<List<tv.netsky.core.model.HomeRow>?>(null) }
+    LaunchedEffect(arrangedRows) {
+        stableRows = when (val current = stableRows) {
+            null -> arrangedRows
+            else -> mergeHomeRowsStable(current, arrangedRows)
+        }
+    }
+    val catalogRows = stableRows ?: arrangedRows
     val memory = rememberHomeMemory()
     val listState = rememberHomeListState(memory)
     val homeScope = rememberCoroutineScope()
-    var heroSlides by remember { mutableStateOf<List<HeroSlide>>(emptyList()) }
     LaunchedEffect(listState, homeScope) {
         onRegisterScrollToTop {
             homeScope.launch { listState.scrollToItem(0) }
         }
     }
-    LaunchedEffect(snapshot.rows, preview, offline) {
-        if (preview || offline) return@LaunchedEffect
-        val resume = snapshot.rows.firstOrNull { it.id == "resume" }?.items.orEmpty()
-        val latest = snapshot.rows.filter { it.libraryId != null }.flatMap { it.items }.distinctBy { it.id }
+    val syncHeroSlides = remember(catalogRows) { homeHeroSlidesSync(catalogRows) }
+    var includeHero by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    if (includeHero == null && catalogRows.isNotEmpty()) {
+        includeHero = syncHeroSlides.isNotEmpty()
+    }
+    var heroSlides by remember { mutableStateOf(syncHeroSlides) }
+    LaunchedEffect(syncHeroSlides) {
+        heroSlides = syncHeroSlides
+    }
+    LaunchedEffect(catalogRows, preview, offline) {
+        if (offline) return@LaunchedEffect
+        val resume = catalogRows.firstOrNull { it.id == "resume" }?.items.orEmpty()
+        val latest = catalogRows.filter { it.libraryId != null }.flatMap { it.items }.distinctBy { it.id }
         val seeds = resume.take(3).ifEmpty { latest.take(2) }
         val because = mutableListOf<Pair<MediaItem, MediaItem>>()
+        val canEnrich = !preview || TvUxTestHooks.similarItemsHandler != null || TvUxTestHooks.similarItemsDelayMs > 0
+        if (!canEnrich) return@LaunchedEffect
         for (seed in seeds) {
             val picks = runCatching { container.backend.similarItems(seed.id, 4) }.getOrDefault(emptyList())
             picks.take(2).forEach { pick -> because += pick to seed }
         }
-        heroSlides = HeroSlides.build(resume, because, latest)
+        heroSlides = homeHeroSlidesEnriched(catalogRows, because)
     }
-    DisposableEffect(Unit) {
-        onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
+    val downloadDirectory = settings.playback.downloadDirectory
+    val onDeviceItems by produceState(initialValue = emptyList<MediaItem>(), downloadDirectory, preview) {
+        value = withContext(Dispatchers.IO) {
+            container.offline.tryDirectory(downloadDirectory)
+            container.offline.saved()
+        }
     }
-    val catalogRows = snapshot.rows
     val openDemandItem = { rowId: String, item: MediaItem ->
         val seriesId = item.seriesId
         if (rowId == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -384,36 +410,32 @@ private fun DemandScreen(
             navigator.push(Route.Detail(item.id))
         }
     }
+    val listModifier = Modifier
+        .fillMaxSize()
+        .tvContentSafeArea(enabled = !touchLayout)
+        .then(
+            if (!touchLayout) {
+                Modifier.onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        event.key in setOf(Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight)
+                    ) {
+                        memory.dismissPendingRestore()
+                    }
+                    false
+                }
+            } else {
+                Modifier
+            },
+        )
+    LaunchedEffect(listState, touchLayout) {
+        if (!touchLayout) TvUxHomeListStateSlot.state = listState
+    }
     LazyColumn(
-        Modifier
-            .fillMaxSize()
-            .tvContentSafeArea(enabled = !touchLayout),
+        listModifier.then(if (!touchLayout) Modifier.testTag("home-lazy-list") else Modifier),
         state = listState,
         contentPadding = PaddingValues(bottom = if (!touchLayout) 32.dp else 18.dp),
     ) {
-        container.offline.tryDirectory(settings.playback.downloadDirectory)
-        val saved = container.offline.saved()
-        if (saved.isNotEmpty()) {
-            item(key = "on-device", contentType = "offline-row") {
-                PosterRow("On this device", saved, container, preview = true) { item ->
-                    val path = container.offline.location(item.id)
-                    playAndOpen(
-                        container,
-                        navigator,
-                        tv.netsky.app.data.PlaybackSpec(
-                            title = item.title,
-                            subtitle = "On this device",
-                            url = path,
-                            headers = emptyMap(),
-                            startMs = 0,
-                            kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
-                            localFile = path,
-                        ),
-                    )
-                }
-            }
-        }
-        if (heroSlides.isNotEmpty()) {
+        if (includeHero == true) {
             item(key = "hero", contentType = "hero") {
                 HeroCarousel(
                     slides = heroSlides,
@@ -436,6 +458,7 @@ private fun DemandScreen(
             }
         }
         items(catalogRows, key = { it.id }, contentType = { "catalog-row" }) { row ->
+            val rowHash = row.id.hashCode()
             val markFirst = !touchLayout && row.id == catalogRows.firstOrNull()?.id
             PosterRow(
                 title = row.title,
@@ -447,7 +470,37 @@ private fun DemandScreen(
                 homeMemory = memory,
                 tvRequestInitialFocus = false,
                 markFirstRowPoster = markFirst,
-            ) { item -> openDemandItem(row.id, item) }
+            ) { item ->
+                if (!touchLayout) {
+                    memory.stageDetailReturn(
+                        listState.firstVisibleItemIndex,
+                        listState.firstVisibleItemScrollOffset,
+                        rowHash,
+                        item.id,
+                    )
+                }
+                openDemandItem(row.id, item)
+            }
+        }
+        if (onDeviceItems.isNotEmpty()) {
+            item(key = "on-device", contentType = "offline-row") {
+                PosterRow("On this device", onDeviceItems, container, preview = true) { item ->
+                    val path = container.offline.location(item.id)
+                    playAndOpen(
+                        container,
+                        navigator,
+                        tv.netsky.app.data.PlaybackSpec(
+                            title = item.title,
+                            subtitle = "On this device",
+                            url = path,
+                            headers = emptyMap(),
+                            startMs = 0,
+                            kind = tv.netsky.core.model.PlayKind.ON_DEMAND,
+                            localFile = path,
+                        ),
+                    )
+                }
+            }
         }
     }
 }
@@ -719,15 +772,13 @@ internal fun PosterRow(
     val leadPosterFocus = remember { FocusRequester() }
     RememberInitialFocus("poster-row-$rowHash", leadPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
-    var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
-    LaunchedEffect(homeMemory?.itemId, rowHash, items.size) {
-        val targetId = homeMemory?.itemId ?: return@LaunchedEffect
-        if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
-        val idx = items.indexOfFirst { it.id == targetId }
-        if (idx < 0) return@LaunchedEffect
+    val pendingFocus = homeMemory?.takePendingFocusForRow(rowHash)
+    LaunchedEffect(pendingFocus?.itemId, homeMemory?.pendingFocusRestore?.itemId) {
+        val pending = homeMemory?.takePendingFocusForRow(rowHash) ?: return@LaunchedEffect
+        if (items.none { it.id == pending.itemId }) return@LaunchedEffect
         delay(80)
         if (runCatching { restoreRequester.requestFocus() }.isSuccess) {
-            restored = true
+            homeMemory.markFocusRestoreConsumed()
         }
     }
     val tone = when (title) {
@@ -767,7 +818,7 @@ internal fun PosterRow(
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
-                val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
+                val restoreHere = pendingFocus?.itemId == item.id
                 val rowTestTag = when {
                     markFirstRowPoster && index == 0 -> Modifier.testTag("first-row-poster")
                     tv -> Modifier.testTag("poster-slot-$rowHash-$index")

@@ -78,13 +78,15 @@ fun HeroCarousel(
     currentSection: Section,
     modifier: Modifier = Modifier,
 ) {
-    if (slides.isEmpty()) return
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp >= 720
     val uiTelevision = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
     val bannerHeight = heroBannerHeight(uiTelevision, config.screenWidthDp, config.screenHeightDp)
-    var index by remember(slides) { mutableIntStateOf(slideIndex.coerceIn(0, slides.lastIndex)) }
+    var index by remember { mutableIntStateOf(slideIndex.coerceIn(0, slides.lastIndex.coerceAtLeast(0))) }
+    LaunchedEffect(slides.size, slideIndex) {
+        index = slideIndex.coerceIn(0, slides.lastIndex.coerceAtLeast(0))
+    }
     LaunchedEffect(slideIndex) {
         if (slideIndex in slides.indices) index = slideIndex
     }
@@ -93,7 +95,13 @@ fun HeroCarousel(
     var heroHasFocus by remember { mutableStateOf(false) }
     val playRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    RememberInitialFocus("home-hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
+    RememberInitialFocus(
+        "home-hero-play",
+        playRequester,
+        enabled = !touchLayout,
+        ready = slides.isNotEmpty(),
+        skipIfSomethingFocused = true,
+    )
 
     fun bumpPause() {
         pauseUntil = System.currentTimeMillis() + PAUSE_MS
@@ -125,6 +133,15 @@ fun HeroCarousel(
         else -> 16.dp
     }
 
+    if (slides.isEmpty()) {
+        Box(
+            modifier
+                .testTag("hero-root")
+                .fillMaxWidth()
+                .height(bannerHeight),
+        )
+        return
+    }
     Box(
         modifier
             .testTag("hero-root")

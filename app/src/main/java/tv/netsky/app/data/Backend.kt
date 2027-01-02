@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -520,6 +521,7 @@ class Backend(
         }
 
     suspend fun onDemand(): OnDemandHome = withContext(Dispatchers.IO) {
+        tv.netsky.app.ui.TvUxTestHooks.onDemandHome?.invoke()?.let { return@withContext it }
         val session = requireJellyfin()
         if (session.product == "plex") return@withContext plexHome(session)
         val settings = settings.settings.value.onDemand
@@ -614,6 +616,9 @@ class Backend(
     }
 
     suspend fun similarItems(itemId: String, limit: Int = 12): List<MediaItem> = withContext(Dispatchers.IO) {
+        val delayMs = tv.netsky.app.ui.TvUxTestHooks.similarItemsDelayMs
+        if (delayMs > 0) delay(delayMs)
+        tv.netsky.app.ui.TvUxTestHooks.similarItemsHandler?.invoke(itemId, limit)?.let { return@withContext it }
         val stored = requireJellyfin()
         if (stored.product == "plex") return@withContext emptyList()
         val headers = jellyfinHeaders(stored.accessToken)
