@@ -20,6 +20,6 @@ class NetSkyHttpDataSourceTest {
             .build()
         val open = NetSkyHttpDataSource.withoutPinnedLength(pinned)
         assertEquals(900L, open.position)
-        assertEquals(C.LENGTH_UNSET, open.length)
+        assertEquals(C.LENGTH_UNSET.toLong(), open.length)
     }
 }
