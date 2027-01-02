@@ -18,6 +18,15 @@ import androidx.compose.ui.unit.dp
 import tv.netsky.core.ui.DeviceFormFactor
 
 /** Android TV overscan-safe insets (~5% on 1080p). Phones/tablets ignore these. */
+/** TV-only layout constants (phones ignore). */
+object TvLayout {
+    /** Room for 3dp border + ~4% focus scale on a poster. */
+    val posterFocusSlop = 12.dp
+    val contentInsetStart = SideRailWidth + TvSafeArea.railInsetStart + posterFocusSlop
+    val rowTitlePivotFraction = 0.33f
+    val lazyRowStartPadding = 4.dp
+}
+
 object TvSafeArea {
     val contentTop = 48.dp
     val contentBottom = 48.dp

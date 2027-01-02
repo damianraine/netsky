@@ -76,7 +76,6 @@ fun HeroCarousel(
     sideRailVisible: Boolean,
     menuOpen: Boolean,
     onOpenMenu: () -> Unit,
-    onEnterRail: () -> Unit = {},
     modifier: Modifier = Modifier,
     tvScrollLockModifier: Modifier = Modifier,
 ) {
@@ -172,7 +171,7 @@ fun HeroCarousel(
                 menuOpen = menuOpen,
                 onOpenDetail = onOpenDetail,
                 onOpenMenu = onOpenMenu,
-                onEnterRail = onEnterRail,
+                touchLayout = touchLayout,
                 onStep = ::step,
                 tvScrollLockModifier = tvScrollLockModifier,
             )
@@ -197,7 +196,7 @@ private fun HeroForeground(
     menuOpen: Boolean,
     onOpenDetail: (MediaItem) -> Unit,
     onOpenMenu: () -> Unit,
-    onEnterRail: () -> Unit,
+    touchLayout: Boolean,
     onStep: (Int) -> Unit,
     tvScrollLockModifier: Modifier,
 ) {
@@ -214,15 +213,25 @@ private fun HeroForeground(
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.heroSlideKeys(
-                sideRailVisible = sideRailVisible,
-                menuOpen = menuOpen,
-                slideIndex = index,
-                slideCount = slides.size,
-                onStep = onStep,
-                onOpenMenu = onOpenMenu,
-                onEnterRail = onEnterRail,
-            ),
+            modifier = if (!touchLayout) {
+                Modifier.heroSlideKeysWithRestore(
+                    sideRailVisible = sideRailVisible,
+                    menuOpen = menuOpen,
+                    slideIndex = index,
+                    slideCount = slides.size,
+                    onStep = onStep,
+                    onOpenMenu = onOpenMenu,
+                )
+            } else {
+                Modifier.heroSlideKeys(
+                    sideRailVisible = sideRailVisible,
+                    menuOpen = menuOpen,
+                    slideIndex = index,
+                    slideCount = slides.size,
+                    onStep = onStep,
+                    onOpenMenu = onOpenMenu,
+                )
+            },
         ) {
             val resume = slide.item.resumePositionMs ?: 0L
             ActionButton(

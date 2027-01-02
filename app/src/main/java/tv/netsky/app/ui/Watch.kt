@@ -95,6 +95,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -112,6 +113,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -217,34 +220,17 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
                 ),
         ) {
             if (look == HouseLook.CHRISTMAS && touchLayout) {
-                Box(Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp).clipToBounds()) {
-                    Image(
-                        painterResource(tv.netsky.app.R.drawable.festive_garland),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Image(
-                        painterResource(tv.netsky.app.R.drawable.festive_holly),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(48.dp).clip(CircleShape),
-                    )
-                    Image(
-                        painterResource(tv.netsky.app.R.drawable.festive_bauble),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(44.dp).clip(CircleShape),
-                    )
-                    Image(
-                        painterResource(tv.netsky.app.R.drawable.festive_snowflake),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.align(Alignment.Center).size(36.dp).clip(CircleShape),
-                    )
-                }
+                FestiveGarlandTouch(wide, Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (look == HouseLook.CHRISTMAS && !touchLayout && section == Section.HOME) {
+                    FestiveGarlandBand(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .height(TvSafeArea.contentTop),
+                    )
+                }
                 when (section) {
                     Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
                     Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
@@ -291,7 +277,6 @@ private fun DemandScreen(
     val touchLayout = rememberTouchLayout()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     val sideRailVisible = rememberSideRailVisible(touchLayout, navigator.menuOpen, wide)
-    val enterSideRail = LocalEnterSideRail.current
     val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
     var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -437,7 +422,6 @@ private fun DemandScreen(
                     sideRailVisible = sideRailVisible,
                     menuOpen = navigator.menuOpen,
                     onOpenMenu = { navigator.openMenu() },
-                    onEnterRail = enterSideRail,
                     modifier = if (!touchLayout) Modifier.padding(top = TvSafeArea.contentTop) else Modifier,
                     tvScrollLockModifier = tvScrollLockModifier,
                     onOpenDetail = { item ->
@@ -451,9 +435,15 @@ private fun DemandScreen(
                 )
             }
         }
+        var pivotIndex = 0
         items(snapshot.rows, key = { it.id }) { row ->
             val lockFirstRow = !touchLayout && firstCatalogRow
+            val requestFirst = lockFirstRow
             if (lockFirstRow) firstCatalogRow = false
+            val rowPivot = pivotIndex++
+            androidx.compose.foundation.layout.Box(
+                Modifier.tvRowPivotOnFocus(listState, rowPivot + 2, !touchLayout),
+            ) {
             PosterRow(
                 title = row.title,
                 items = row.items,
@@ -464,10 +454,10 @@ private fun DemandScreen(
                 homeMemory = memory,
                 menuOpen = navigator.menuOpen,
                 onOpenMenu = { navigator.openMenu() },
-                onEnterRail = enterSideRail,
                 sideRailVisible = sideRailVisible,
                 tvSuppressVerticalBringIntoView = lockFirstRow,
                 tvScrollLockModifier = if (lockFirstRow) tvScrollLockModifier else Modifier,
+                tvRequestInitialFocus = requestFirst,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -475,6 +465,7 @@ private fun DemandScreen(
                 } else {
                     navigator.push(Route.Detail(item.id))
                 }
+            }
             }
         }
     }
@@ -484,7 +475,7 @@ private fun DemandScreen(
 private val SEASONAL_ROWS = setOf("christmas", "christmas-tv", "christmas-movies", "halloween", "bonfire")
 
 @Composable
-internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
+internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val lit = selected || focused
@@ -493,7 +484,7 @@ internal fun LetterKey(mark: String, selected: Boolean, onClick: () -> Unit) {
         color = if (lit) Color.White else Dim,
         fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
         fontSize = 13.sp,
-        modifier = Modifier
+        modifier = modifier
             .padding(vertical = 1.dp)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 3.dp)
@@ -720,15 +711,28 @@ internal fun PosterRow(
     homeMemory: HomeMemory? = null,
     menuOpen: Boolean = false,
     onOpenMenu: (() -> Unit)? = null,
-    onEnterRail: (() -> Unit)? = null,
+    onEnterRail: EnterSideRail? = null,
     sideRailVisible: Boolean = false,
     sectionStart: Dp = 36.dp,
     tvSuppressVerticalBringIntoView: Boolean = false,
     tvScrollLockModifier: Modifier = Modifier,
+    tvRequestInitialFocus: Boolean = false,
     onOpen: (MediaItem) -> Unit,
 ) {
+    val touchLayout = rememberTouchLayout()
+    val config = LocalConfiguration.current
+    val tv = !touchLayout
+    val enterRail = LocalEnterSideRail.current
+    val effectiveSideRail = if (tv) true else sideRailVisible
+    val openMenuFn = onOpenMenu ?: {}
+    val enterRailFn = onEnterRail ?: enterRail
+    val rowStartPad = if (tv) TvLayout.lazyRowStartPadding else 0.dp
+    val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
+    val scrollRowFocus = rememberTvHorizontalRowPivotScroll(listState, tv, rowStartPad)
+    val firstPosterFocus = remember { FocusRequester() }
+    RememberInitialFocus("poster-row-$rowHash", firstPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
     var focusedIndex by remember(rowKey) { mutableIntStateOf(-1) }
@@ -749,7 +753,11 @@ internal fun PosterRow(
         "Bonfire Night" -> Ember
         else -> Color.White
     }
-    Column(Modifier.padding(start = sectionStart, top = 8.dp)) {
+    Column(
+        Modifier
+            .padding(start = columnStart, top = 8.dp)
+            .then(if (tv) Modifier.testTag("poster-row-title-$rowHash") else Modifier),
+    ) {
         Text(
             when (title) {
                 "Christmas" -> "Christmas"
@@ -765,6 +773,7 @@ internal fun PosterRow(
         TvSuppressVerticalBringIntoView(tvSuppressVerticalBringIntoView) {
         LazyRow(
             state = listState,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = rowStartPad),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.onPreviewKeyEvent { event ->
                 if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -772,26 +781,25 @@ internal fun PosterRow(
                     return@onPreviewKeyEvent false
                 }
                 if (menuOpen) return@onPreviewKeyEvent false
-                if (sideRailVisible) {
-                    onEnterRail?.invoke()
+                if (effectiveSideRail) {
+                    enterRailFn { firstPosterFocus.requestFocus() }
                 } else {
-                    onOpenMenu?.invoke()
+                    openMenuFn()
                 }
                 true
             },
         ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
+            itemsIndexed(
+                items,
+                key = { _, it -> it.id },
+                contentType = { _, _ -> 1 },
+            ) { index, item ->
                 val show = seriesFace && item.type == MediaType.EPISODE
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
                 val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
-                val edgeMod = if (index == 0 && (onOpenMenu != null || onEnterRail != null)) {
-                    Modifier.tvOpenMenuOnLeft(
-                        menuOpen,
-                        sideRailVisible,
-                        onOpenMenu ?: {},
-                        onEnterRail ?: {},
-                    )
+                val edgeMod = if (index == 0 && tv) {
+                    Modifier.tvOpenMenuOnLeftWithRestore(menuOpen, effectiveSideRail, openMenuFn)
                 } else {
                     Modifier
                 }
@@ -809,10 +817,17 @@ internal fun PosterRow(
                         .then(edgeMod)
                         .then(tvScrollLockModifier)
                         .then(rowTestTag)
-                        .then(if (restoreHere) Modifier.focusRequester(restoreRequester) else Modifier),
+                        .then(
+                            when {
+                                restoreHere -> Modifier.focusRequester(restoreRequester)
+                                index == 0 && tv -> Modifier.focusRequester(firstPosterFocus)
+                                else -> Modifier
+                            },
+                        ),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
                         focusedIndex = index
+                        scrollRowFocus(index)
                         homeMemory?.rowId = rowHash
                         homeMemory?.itemId = item.id
                     },
@@ -3597,18 +3612,29 @@ fun ServerImage(
     title: String,
     modifier: Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    crossfade: Boolean = false,
 ) {
     var index by remember(urls) { mutableStateOf(0) }
     if (urls.isEmpty() || index >= urls.size) {
         TitlePlate(title, seed, modifier)
     } else {
-        AsyncImage(
-            model = urls[index],
-            contentDescription = title,
-            modifier = modifier,
-            contentScale = contentScale,
-            onError = { _ -> index += 1 },
-        )
+        val context = LocalContext.current
+        val density = LocalDensity.current
+        BoxWithConstraints(modifier) {
+            val w = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
+            val h = with(density) { maxHeight.roundToPx().coerceAtLeast(1) }
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(urls[index])
+                    .size(w, h)
+                    .crossfade(crossfade)
+                    .build(),
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+                onError = { _ -> index += 1 },
+            )
+        }
     }
 }
 

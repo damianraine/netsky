@@ -22,10 +22,14 @@ object HomeBack {
         menuOpen: Boolean,
         onHomeSection: Boolean,
         atSectionRoot: Boolean,
+        leanback: Boolean = false,
+        railFocused: Boolean = false,
     ): HomeBackAction = when {
         canPopStack -> HomeBackAction.POP_STACK
-        menuOpen && onHomeSection -> HomeBackAction.CONFIRM_EXIT
+        leanback && railFocused -> HomeBackAction.CONFIRM_EXIT
+        menuOpen && onHomeSection && !leanback -> HomeBackAction.CONFIRM_EXIT
         menuOpen -> HomeBackAction.CLOSE_MENU
+        leanback && atSectionRoot -> HomeBackAction.OPEN_MENU
         onHomeSection && atSectionRoot -> HomeBackAction.OPEN_MENU
         !onHomeSection && atSectionRoot -> HomeBackAction.GO_HOME
         else -> HomeBackAction.POP_STACK

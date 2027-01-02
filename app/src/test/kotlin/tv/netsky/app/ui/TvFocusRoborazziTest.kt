@@ -137,12 +137,11 @@ class TvFocusRoborazziTest {
                     onSearch = {},
                     onSection = {},
                 ) {
-                    val enter = LocalEnterSideRail.current
                     ActionButton(
                         "Content",
                         modifier = Modifier
                             .testTag("content-stub")
-                            .tvOpenMenuOnLeft(false, sideRailVisible = true, onOpenMenu = {}, onEnterRail = enter),
+                            .tvOpenMenuOnLeftWithRestore(false, sideRailVisible = true, onOpenMenu = {}),
                     ) {}
                 }
             }

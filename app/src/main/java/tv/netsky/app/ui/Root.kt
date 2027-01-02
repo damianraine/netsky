@@ -74,6 +74,8 @@ class Navigator : ViewModel() {
     var sectionAtRoot by mutableStateOf(true)
         internal set
     var subBackHandler: (() -> Boolean)? = null
+    var leanbackEnterRail: () -> Unit = {}
+    var leanbackRailFocused: () -> Boolean = { false }
 
     fun openMenu() {
         menuOpen = true
@@ -136,6 +138,7 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
     val failure by container.playStatus.error.collectAsStateWithLifecycle()
     var confirmExit by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
+    val touchLayout = rememberTouchLayout()
     BackHandler(enabled = true) {
         when {
             opening -> Unit
@@ -150,11 +153,15 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
                         menuOpen = navigator.menuOpen,
                         onHomeSection = home.section == Section.HOME,
                         atSectionRoot = navigator.sectionAtRoot,
+                        leanback = !touchLayout,
+                        railFocused = navigator.leanbackRailFocused(),
                     )
                 ) {
                     HomeBackAction.POP_STACK -> navigator.back()
                     HomeBackAction.GO_HOME -> navigator.goHomeSection()
-                    HomeBackAction.OPEN_MENU -> navigator.openMenu()
+                    HomeBackAction.OPEN_MENU -> {
+                        if (touchLayout) navigator.openMenu() else navigator.leanbackEnterRail()
+                    }
                     HomeBackAction.CLOSE_MENU -> navigator.closeMenu()
                     HomeBackAction.CONFIRM_EXIT -> confirmExit = true
                     HomeBackAction.CONSUMED -> Unit

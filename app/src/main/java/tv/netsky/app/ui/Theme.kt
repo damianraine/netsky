@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -93,7 +94,10 @@ fun ActionButton(
     val labelColor = if (primary || focused) ButtonInk else Color.White
     Box(
         modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(fill)
             .clickable(
@@ -122,13 +126,16 @@ fun FocusCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "focus-card")
     androidx.compose.runtime.LaunchedEffect(focused) {
         if (focused) onFocus()
     }
     Box(
         modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
             .clip(shape)
             .background(Panel)

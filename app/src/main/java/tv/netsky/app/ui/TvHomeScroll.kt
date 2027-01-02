@@ -61,7 +61,8 @@ fun TvHomeScrollHost(
         content()
         return
     }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberTvHomeNoScrollUpBringIntoViewSpec()) {
+    val spec = rememberTvVerticalPivotBringIntoViewSpec(enabled = true, lockScrollUp = true)
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
         content()
     }
 }
