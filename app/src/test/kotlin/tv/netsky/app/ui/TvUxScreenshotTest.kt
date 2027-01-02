@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -14,7 +15,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -50,11 +50,9 @@ class TvUxScreenshotTest {
     }
 
     private fun snap(name: String) {
-        val dir = File("src/test/snapshots")
-        dir.mkdirs()
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         assertTrue("snapshot should show TV content", bitmap.width > 100)
-        java.io.FileOutputStream(File(dir, name)).use { out ->
+        java.io.FileOutputStream(SnapshotDir.file(name)).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
     }
@@ -94,10 +92,13 @@ class TvUxScreenshotTest {
                 TvUxHomeHarness(container, navigator, settings, rowCount = 6)
             }
         }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.focusTagAndSettle("hero-primary-action")
         compose.pressDpadDown("hero-primary-action")
-        compose.pressDpadDown(rowPosterTag(settings, 0))
+        compose.pressDpadDown("first-row-poster")
         compose.focusTagAndSettle(rowPosterTag(settings, 1), animationMs = 1200)
+        compose.onNodeWithTag("top-icon-menu", useUnmergedTree = true).assertIsDisplayed()
         val poster = compose.onNodeWithTag(rowPosterTag(settings, 1), useUnmergedTree = true).captureToImage().asAndroidBitmap()
         assertTrue("row 2 poster should show white focus border", poster.hasBrightBorderPixel())
         snap("tv_home_row2_poster_focused.png")
@@ -107,9 +108,7 @@ class TvUxScreenshotTest {
     fun topMenuMoviesFocusedWithLabel() {
         compose.setContent {
             NetSkyTheme {
-                RootShell(navigator, Section.MOVIES, false, onSearch = {}, onSection = {}) {
-                    TopIconMenuBar(Section.MOVIES, false, {}, {})
-                }
+                RootShell(navigator, Section.MOVIES, false, onSearch = {}, onSection = {}) {}
             }
         }
         compose.onNodeWithTag("top-menu-movies").requestFocus()

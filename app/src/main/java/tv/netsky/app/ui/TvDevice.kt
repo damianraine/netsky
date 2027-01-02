@@ -25,7 +25,8 @@ object TvSafeArea {
     /** Below top screen edge for menu + hero text on TV. */
     val menuTopInset = 27.dp
     val contentStart = 48.dp
-    val contentTop = menuTopInset + TopMenuBarHeight + 8.dp
+    /** Reserved height of the pinned top menu (inset + icon row + padding). */
+    val pinnedMenuHeight = menuTopInset + TopMenuBarHeight + 4.dp
     val contentBottom = 48.dp
     val contentEnd = 48.dp
 }

@@ -20,7 +20,6 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.io.File
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -30,9 +29,7 @@ import org.robolectric.annotation.Config
 import tv.netsky.app.ComposeTestHostActivity
 
 private fun saveTvSnapshot(name: String, bitmap: Bitmap) {
-    val dir = File("src/test/snapshots")
-    dir.mkdirs()
-    java.io.FileOutputStream(File(dir, name)).use { out ->
+    java.io.FileOutputStream(SnapshotDir.file(name)).use { out ->
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
     }
 }

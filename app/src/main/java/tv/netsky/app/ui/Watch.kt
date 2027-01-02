@@ -68,6 +68,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +84,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -126,6 +128,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -350,6 +353,13 @@ private fun DemandScreen(
             homeScope.launch { listState.scrollToItem(0) }
         }
     }
+    LaunchedEffect(listState, snapshot.rows.size, heroSlides.size, touchLayout) {
+        if (touchLayout || heroSlides.isEmpty()) return@LaunchedEffect
+        val saved = container.offline.saved()
+        var leadIndex = if (saved.isNotEmpty()) 1 else 0
+        if (snapshot.rows.isEmpty()) return@LaunchedEffect
+        homeScope.launch { listState.scrollToItem(leadIndex) }
+    }
     LaunchedEffect(snapshot.rows, preview, offline) {
         if (preview || offline) return@LaunchedEffect
         val resume = snapshot.rows.firstOrNull { it.id == "resume" }?.items.orEmpty()
@@ -365,6 +375,31 @@ private fun DemandScreen(
     DisposableEffect(Unit) {
         onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
     }
+    val homeFocusLinks = remember { HomeFocusLinks() }
+    LaunchedEffect(listState, homeFocusLinks, snapshot.rows.size, heroSlides.size, touchLayout) {
+        if (touchLayout) {
+            homeFocusLinks.scrollToCatalogRow = null
+            return@LaunchedEffect
+        }
+        homeFocusLinks.scrollToCatalogRow = scroll@{ catalogRow ->
+            val saved = container.offline.saved()
+            var heroBlock = 0
+            if (saved.isNotEmpty()) heroBlock++
+            val index = when {
+                catalogRow == 0 -> heroBlock
+                !touchLayout && heroSlides.isNotEmpty() -> heroBlock + catalogRow
+                else -> {
+                    var i = heroBlock
+                    if (heroSlides.isNotEmpty()) i++
+                    i + catalogRow
+                }
+            }
+            val last = listState.layoutInfo.totalItemsCount - 1
+            if (last < 0) return@scroll
+            listState.scrollToItem(index.coerceIn(0, last))
+        }
+    }
+    CompositionLocalProvider(LocalHomeFocusLinks provides homeFocusLinks) {
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -394,34 +429,80 @@ private fun DemandScreen(
                 }
             }
         }
+        val catalogRows = snapshot.rows
+        val tvHeroBundle = !touchLayout && heroSlides.isNotEmpty() && catalogRows.isNotEmpty()
         if (heroSlides.isNotEmpty()) {
             item {
-                HeroCarousel(
-                    slides = heroSlides,
-                    container = container,
-                    navigator = navigator,
-                    preview = preview,
-                    slideIndex = memory.heroSlideIndex,
-                    onSlideIndexChange = { memory.heroSlideIndex = it },
-                    touchLayout = touchLayout,
-                    currentSection = currentSection,
-                    onSearch = { navigator.push(Route.Search) },
-                    onSection = { navigator.section(it) },
-                    onOpenDetail = { item ->
-                        val seriesId = item.seriesId
-                        if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
-                            navigator.push(Route.Detail(seriesId, item.id))
-                        } else {
-                            navigator.push(Route.Detail(item.id))
+                if (tvHeroBundle) {
+                    val leadRow = catalogRows.first()
+                    Column {
+                        HeroCarousel(
+                            slides = heroSlides,
+                            container = container,
+                            navigator = navigator,
+                            preview = preview,
+                            slideIndex = memory.heroSlideIndex,
+                            onSlideIndexChange = { memory.heroSlideIndex = it },
+                            touchLayout = touchLayout,
+                            currentSection = currentSection,
+                            onOpenDetail = { item ->
+                                val seriesId = item.seriesId
+                                if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                                    navigator.push(Route.Detail(seriesId, item.id))
+                                } else {
+                                    navigator.push(Route.Detail(item.id))
+                                }
+                            },
+                        )
+                        PosterRow(
+                            title = leadRow.title,
+                            items = leadRow.items,
+                            container = container,
+                            preview = preview,
+                            seriesFace = leadRow.id == "nextup" || leadRow.id == "resume" || leadRow.id in SEASONAL_ROWS,
+                            rowKey = leadRow.id,
+                            homeMemory = memory,
+                            tvRequestInitialFocus = false,
+                            markFirstRowPoster = true,
+                            homeCatalogRowIndex = 0,
+                        ) { item ->
+                            val seriesId = item.seriesId
+                            if (leadRow.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                                navigator.push(Route.Detail(seriesId, item.id))
+                            } else {
+                                navigator.push(Route.Detail(item.id))
+                            }
                         }
-                    },
-                )
+                    }
+                } else {
+                    HeroCarousel(
+                        slides = heroSlides,
+                        container = container,
+                        navigator = navigator,
+                        preview = preview,
+                        slideIndex = memory.heroSlideIndex,
+                        onSlideIndexChange = { memory.heroSlideIndex = it },
+                        touchLayout = touchLayout,
+                        currentSection = currentSection,
+                        onOpenDetail = { item ->
+                            val seriesId = item.seriesId
+                            if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
+                                navigator.push(Route.Detail(seriesId, item.id))
+                            } else {
+                                navigator.push(Route.Detail(item.id))
+                            }
+                        },
+                    )
+                }
             }
         }
-        var firstCatalogRow = true
-        items(snapshot.rows, key = { it.id }) { row ->
+        var firstCatalogRow = !tvHeroBundle
+        var catalogRowIndex = if (tvHeroBundle) 1 else 0
+        val tailRows = if (tvHeroBundle) catalogRows.drop(1) else catalogRows
+        items(tailRows, key = { it.id }) { row ->
             val markFirst = !touchLayout && firstCatalogRow
             if (markFirst) firstCatalogRow = false
+            val rowHomeIndex = if (!touchLayout) catalogRowIndex++ else null
             PosterRow(
                 title = row.title,
                 items = row.items,
@@ -432,6 +513,7 @@ private fun DemandScreen(
                 homeMemory = memory,
                 tvRequestInitialFocus = false,
                 markFirstRowPoster = markFirst,
+                homeCatalogRowIndex = rowHomeIndex,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -441,6 +523,7 @@ private fun DemandScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -582,14 +665,6 @@ private fun ListScreen(
         container.cache.remember(items)
     }
     LazyColumn(Modifier.fillMaxSize().tvContentSafeArea(enabled = !touchLayout)) {
-        item(key = "top-menu") {
-            TopIconMenuBar(
-                current = section,
-                touchLayout = touchLayout,
-                onSearch = { navigator.push(Route.Search) },
-                onSection = { navigator.section(it) },
-            )
-        }
         item {
             if (items.isEmpty()) {
                 StatusLine(error ?: "Nothing on your list yet. Mark a title as a favorite and it lands here.")
@@ -708,6 +783,7 @@ internal fun PosterRow(
     sectionStart: Dp = 36.dp,
     tvRequestInitialFocus: Boolean = false,
     markFirstRowPoster: Boolean = false,
+    homeCatalogRowIndex: Int? = null,
     onOpen: (MediaItem) -> Unit,
 ) {
     val touchLayout = rememberTouchLayout()
@@ -716,8 +792,22 @@ internal fun PosterRow(
     val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
-    val firstPosterFocus = remember { FocusRequester() }
-    RememberInitialFocus("poster-row-$rowHash", firstPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
+    val rowScope = rememberCoroutineScope()
+    val homeLinks = LocalHomeFocusLinks.current
+    val localSlotFocuses = remember(items.size) { List(items.size) { FocusRequester() } }
+    val slotFocuses =
+        if (markFirstRowPoster && homeLinks != null && localSlotFocuses.isNotEmpty()) {
+            listOf(homeLinks.firstPosterFocus) + localSlotFocuses.drop(1)
+        } else {
+            localSlotFocuses
+        }
+    val leadPosterFocus = slotFocuses[0]
+    if (homeLinks != null && homeCatalogRowIndex != null) {
+        androidx.compose.runtime.LaunchedEffect(homeCatalogRowIndex, leadPosterFocus) {
+            homeLinks.setCatalogRowLead(homeCatalogRowIndex, leadPosterFocus)
+        }
+    }
+    RememberInitialFocus("poster-row-$rowHash", leadPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
     LaunchedEffect(homeMemory?.itemId, rowHash) {
@@ -773,24 +863,93 @@ internal fun PosterRow(
                     tv -> Modifier.testTag("poster-slot-$rowHash-$index")
                     else -> Modifier
                 }
+                val posterFocus = slotFocuses[index]
+                val tvFocusLinks = if (tv) {
+                    Modifier
+                        .focusProperties {
+                            if (index > 0) left = slotFocuses[index - 1]
+                            if (index < items.lastIndex) right = slotFocuses[index + 1]
+                            if (index == 0 && homeLinks != null && homeCatalogRowIndex != null) {
+                                val rowIdx = homeCatalogRowIndex
+                                if (rowIdx == 0) up = homeLinks.heroPlayFocus
+                                else homeLinks.rowLead(rowIdx - 1)?.let { up = it }
+                                homeLinks.rowLead(rowIdx + 1)?.let { down = it }
+                            }
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionRight -> {
+                                    if (index >= items.lastIndex) return@onPreviewKeyEvent false
+                                    val next = index + 1
+                                    runBlocking { listState.scrollToItem(next) }
+                                    repeat(8) { attempt ->
+                                        if (runCatching { slotFocuses[next].requestFocus() }.isSuccess) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (attempt < 7) Thread.sleep(40)
+                                    }
+                                    false
+                                }
+                                Key.DirectionLeft -> {
+                                    if (index == 0) return@onPreviewKeyEvent false
+                                    val prev = index - 1
+                                    runBlocking { listState.scrollToItem(prev) }
+                                    repeat(8) { attempt ->
+                                        if (runCatching { slotFocuses[prev].requestFocus() }.isSuccess) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (attempt < 7) Thread.sleep(40)
+                                    }
+                                    false
+                                }
+                                Key.DirectionDown -> {
+                                    if (index != 0 || homeLinks == null || homeCatalogRowIndex == null) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    runBlocking { homeLinks.prepareCatalogRow(homeCatalogRowIndex + 1) }
+                                    homeLinks.focusDownFromRow(homeCatalogRowIndex)
+                                }
+                                Key.DirectionUp -> {
+                                    if (index != 0 || homeLinks == null || homeCatalogRowIndex == null) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    if (homeCatalogRowIndex > 0) {
+                                        runBlocking { homeLinks.prepareCatalogRow(homeCatalogRowIndex - 1) }
+                                    }
+                                    homeLinks.focusUpFromRow(homeCatalogRowIndex)
+                                }
+                                else -> false
+                            }
+                        }
+                } else {
+                    Modifier
+                }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .then(rowTestTag)
+                        .then(tvFocusLinks)
                         .then(
                             when {
                                 restoreHere -> Modifier.focusRequester(restoreRequester)
-                                index == 0 && tv -> Modifier.focusRequester(firstPosterFocus)
+                                tv -> Modifier.focusRequester(posterFocus)
                                 else -> Modifier
                             },
-                        ),
+                        )
+                        .then(rowTestTag),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
                         homeMemory?.rowId = rowHash
                         homeMemory?.itemId = item.id
+                        if (tv) {
+                            rowScope.launch { listState.scrollToItem(index) }
+                            if (homeCatalogRowIndex != null && homeLinks != null) {
+                                rowScope.launch { homeLinks.prepareCatalogRow(homeCatalogRowIndex) }
+                            }
+                        }
                     },
                 ) {
                     val urls = if (preview) {
@@ -1906,12 +2065,6 @@ private fun LiveScreen(
         )
     }
     Column(Modifier.fillMaxSize()) {
-        TopIconMenuBar(
-            current = section,
-            touchLayout = touchLayout,
-            onSearch = { navigator.push(Route.Search) },
-            onSection = { navigator.section(it) },
-        )
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2157,12 +2310,6 @@ private fun RetroScreen(
         }
     }
     Column(Modifier.fillMaxSize().background(Ink)) {
-        TopIconMenuBar(
-            current = section,
-            touchLayout = touchLayout,
-            onSearch = { navigator.push(Route.Search) },
-            onSection = { navigator.section(it) },
-        )
         Text(
             "SURF  ·  12 HOURS",
             color = Gold,
@@ -2351,14 +2498,6 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator, sectio
             .then(if (touchLayout) Modifier.padding(36.dp) else Modifier.tvContentSafeArea(true).padding(horizontal = 36.dp)),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "top-menu") {
-            TopIconMenuBar(
-                current = section,
-                touchLayout = touchLayout,
-                onSearch = { navigator.push(Route.Search) },
-                onSection = { navigator.section(it) },
-            )
-        }
         item {
             Text("Settings", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
             Text(

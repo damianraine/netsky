@@ -6,7 +6,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Before
@@ -41,7 +43,7 @@ class HeroOverscanComposeTest {
     }
 
     @Test
-    fun heroRendersWithTopMenuOverlay() {
+    fun heroRendersBelowPinnedTopMenu() {
         val settings = NetSkySettings()
         val slide = HeroSlide(MediaItem("h", "Hero", MediaType.MOVIE), HeroSlideKind.NEWLY_ADDED)
         val navigator = Navigator()
@@ -60,8 +62,6 @@ class HeroOverscanComposeTest {
                                 onOpenDetail = {},
                                 touchLayout = false,
                                 currentSection = Section.HOME,
-                                onSearch = {},
-                                onSection = {},
                                 modifier = Modifier.testTag("hero-compose"),
                             )
                         }
@@ -78,5 +78,7 @@ class HeroOverscanComposeTest {
             }
         }
         compose.waitForIdle()
+        compose.onNodeWithTag("top-icon-menu").assertIsDisplayed()
+        compose.onNodeWithTag("hero-compose").assertIsDisplayed()
     }
 }

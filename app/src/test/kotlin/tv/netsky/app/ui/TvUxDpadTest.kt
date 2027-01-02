@@ -1,11 +1,11 @@
 package tv.netsky.app.ui
 
 import android.content.pm.PackageManager
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
@@ -88,15 +88,7 @@ class TvUxDpadTest {
                     touchLayout = false,
                     onSearch = {},
                     onSection = {},
-                ) {
-                    TopIconMenuBar(
-                        current = Section.HOME,
-                        touchLayout = false,
-                        onSearch = {},
-                        onSection = {},
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                ) {}
             }
         }
         compose.onNodeWithTag("top-menu-home").requestFocus()
@@ -124,15 +116,21 @@ class TvUxDpadTest {
         }
         val state = TvUxHomeListStateSlot.state
         assertTrue(state != null)
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.focusTagAndSettle("hero-primary-action")
         repeat(3) { step ->
             val from = when (step) {
                 0 -> "hero-primary-action"
-                1 -> rowPosterTag(settings, 0)
+                1 -> "first-row-poster"
                 else -> rowPosterTag(settings, 1)
             }
             compose.pressDpadDown(from)
-            compose.focusTagAndSettle(rowPosterTag(settings, step), animationMs = 700)
+            val dest = when (step) {
+                0 -> "first-row-poster"
+                else -> rowPosterTag(settings, step)
+            }
+            compose.focusTagAndSettle(dest, animationMs = 700)
         }
         compose.mainClock.advanceTimeBy(2000)
         compose.waitForIdle()
@@ -151,14 +149,17 @@ class TvUxDpadTest {
                 TvUxHomeHarness(container, navigator, settings, rowCount = 4)
             }
         }
-        compose.focusTagAndSettle(rowPosterTag(settings, 0))
+        compose.focusTagAndSettle("first-row-poster")
         repeat(3) {
-            compose.onNodeWithTag(rowPosterTag(settings, it), useUnmergedTree = true).performKeyInput {
+            val tag = if (it == 0) "first-row-poster" else rowPosterTag(settings, 0, it)
+            compose.onNodeWithTag(tag, useUnmergedTree = true).requestFocus()
+            compose.waitForIdle()
+            compose.onRoot().performKeyInput {
                 keyDown(Key.DirectionRight)
                 keyUp(Key.DirectionRight)
             }
             compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(300)
+            compose.mainClock.advanceTimeBy(400)
             compose.waitForIdle()
         }
         compose.onNodeWithTag(rowPosterTag(settings, 0, 3), useUnmergedTree = true).assertIsFocused()
@@ -166,6 +167,29 @@ class TvUxDpadTest {
         runCatching { compose.onNodeWithTag(rowPosterTag(settings, 0, 0), useUnmergedTree = true).assertIsFocused() }
             .onFailure { firstStillFocused = false }
         assertTrue(!firstStillFocused)
+    }
+
+    @Test
+    fun topMenuStaysPinnedAfterScrollingThreeRows() {
+        TvUxHomeListStateSlot.state = null
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.focusTagAndSettle("hero-primary-action")
+        repeat(3) { step ->
+            val from = when (step) {
+                0 -> "hero-primary-action"
+                1 -> "first-row-poster"
+                else -> rowPosterTag(settings, 1)
+            }
+            compose.pressDpadDown(from)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("top-icon-menu", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -177,9 +201,11 @@ class TvUxDpadTest {
         }
         compose.focusTagAndSettle("hero-primary-action")
         compose.onNodeWithTag("hero-primary-action").assertIsFocused()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.pressDpadDown("hero-primary-action")
-        compose.focusTagAndSettle(rowPosterTag(settings, 0))
-        compose.onNodeWithTag(rowPosterTag(settings, 0), useUnmergedTree = true).assertIsFocused()
+        compose.focusTagAndSettle("first-row-poster")
+        compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).assertIsFocused()
         var heroFocused = true
         runCatching { compose.onNodeWithTag("hero-primary-action").assertIsFocused() }
             .onFailure { heroFocused = false }

@@ -1,17 +1,21 @@
 package tv.netsky.app.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
 import kotlinx.coroutines.launch
@@ -39,9 +43,15 @@ fun TvUxHomeHarness(
 ) {
     val slide = HeroSlide(MediaItem("h", "Hero title", MediaType.MOVIE), HeroSlideKind.NEWLY_ADDED)
     val rows = previewHome(settings).rows.take(rowCount.coerceAtLeast(5))
+    val firstRow = rows.first()
+    val moreRows = rows.drop(1)
     val listState = rememberLazyListState()
-    LaunchedEffect(listState) {
+    val homeFocusLinks = remember { HomeFocusLinks() }
+    LaunchedEffect(listState, homeFocusLinks) {
         TvUxHomeListStateSlot.state = listState
+        homeFocusLinks.scrollToCatalogRow = { catalogRow ->
+            if (catalogRow == 0) listState.scrollToItem(0) else listState.scrollToItem(catalogRow)
+        }
     }
     RootShell(
         navigator = navigator,
@@ -51,6 +61,7 @@ fun TvUxHomeHarness(
         onSearch = {},
         onSection = {},
     ) {
+        CompositionLocalProvider(LocalHomeFocusLinks provides homeFocusLinks) {
         LazyColumn(
             Modifier
                 .testTag("home-lazy-list")
@@ -59,24 +70,31 @@ fun TvUxHomeHarness(
             state = listState,
         ) {
             item {
-                HeroCarousel(
-                    slides = listOf(slide),
-                    container = container,
-                    navigator = navigator,
-                    preview = true,
-                    slideIndex = 0,
-                    onSlideIndexChange = {},
-                    onOpenDetail = {},
-                    touchLayout = false,
-                    currentSection = Section.HOME,
-                    onSearch = {},
-                    onSection = {},
-                )
+                Column {
+                    HeroCarousel(
+                        slides = listOf(slide),
+                        container = container,
+                        navigator = navigator,
+                        preview = true,
+                        slideIndex = 0,
+                        onSlideIndexChange = {},
+                        onOpenDetail = {},
+                        touchLayout = false,
+                        currentSection = Section.HOME,
+                    )
+                    PosterRow(
+                        firstRow.title,
+                        firstRow.items.take(8),
+                        container,
+                        preview = true,
+                        rowKey = firstRow.id,
+                        tvRequestInitialFocus = false,
+                        markFirstRowPoster = true,
+                        homeCatalogRowIndex = 0,
+                    ) {}
+                }
             }
-            var first = true
-            itemsIndexed(rows, key = { _, row -> row.id }) { _, row ->
-                val mark = first
-                if (mark) first = false
+            itemsIndexed(moreRows, key = { _, row -> row.id }) { offset, row ->
                 PosterRow(
                     row.title,
                     row.items.take(8),
@@ -84,9 +102,11 @@ fun TvUxHomeHarness(
                     preview = true,
                     rowKey = row.id,
                     tvRequestInitialFocus = false,
-                    markFirstRowPoster = mark,
+                    markFirstRowPoster = false,
+                    homeCatalogRowIndex = offset + 1,
                 ) {}
             }
+        }
         }
     }
 }
@@ -95,6 +115,7 @@ fun AndroidComposeTestRule<*, ComposeTestHostActivity>.focusTagAndSettle(
     tag: String,
     animationMs: Long = 1200L,
 ) {
+    waitForIdle()
     runCatching { onNodeWithTag(tag, useUnmergedTree = true).requestFocus() }
     waitForIdle()
     mainClock.advanceTimeBy(animationMs)
@@ -104,7 +125,7 @@ fun AndroidComposeTestRule<*, ComposeTestHostActivity>.focusTagAndSettle(
 fun AndroidComposeTestRule<*, ComposeTestHostActivity>.pressDpadDown(fromTag: String) {
     onNodeWithTag(fromTag, useUnmergedTree = true).requestFocus()
     waitForIdle()
-    onNodeWithTag(fromTag, useUnmergedTree = true).performKeyInput {
+    onRoot().performKeyInput {
         keyDown(Key.DirectionDown)
         keyUp(Key.DirectionDown)
     }

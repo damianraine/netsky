@@ -32,9 +32,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -75,8 +81,6 @@ fun HeroCarousel(
     onOpenDetail: (MediaItem) -> Unit,
     touchLayout: Boolean,
     currentSection: Section,
-    onSearch: () -> Unit,
-    onSection: (Section) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
@@ -92,7 +96,9 @@ fun HeroCarousel(
     LaunchedEffect(index) { onSlideIndexChange(index) }
     var pauseUntil by remember { mutableLongStateOf(0L) }
     var heroHasFocus by remember { mutableStateOf(false) }
-    val playRequester = remember { FocusRequester() }
+    val homeLinks = LocalHomeFocusLinks.current
+    val localPlayFocus = remember { FocusRequester() }
+    val playRequester = homeLinks?.heroPlayFocus ?: localPlayFocus
     val scope = rememberCoroutineScope()
     RememberInitialFocus("hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
 
@@ -149,14 +155,6 @@ fun HeroCarousel(
         Crossfade(targetState = index, animationSpec = tween(450), label = "hero") { page ->
             HeroSlideView(slide = slides[page], container = container, preview = preview)
         }
-        TopIconMenuBar(
-            current = currentSection,
-            touchLayout = touchLayout,
-            onSearch = onSearch,
-            onSection = onSection,
-            overlayOnHero = true,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
         Column(
             Modifier
                 .align(Alignment.BottomStart)
@@ -178,6 +176,7 @@ fun HeroCarousel(
                 playRequester = playRequester,
                 scope = scope,
                 touchLayout = touchLayout,
+                currentSection = currentSection,
                 onOpenDetail = onOpenDetail,
                 onStep = ::step,
                 onHeroFocused = { heroHasFocus = it },
@@ -200,10 +199,38 @@ private fun HeroForeground(
     playRequester: FocusRequester,
     scope: CoroutineScope,
     touchLayout: Boolean,
+    currentSection: Section,
     onOpenDetail: (MediaItem) -> Unit,
     onStep: (Int) -> Unit,
     onHeroFocused: (Boolean) -> Unit,
 ) {
+    val menuState = LocalTopMenuFocus.current
+    val menuUpRequester = if (!touchLayout && menuState != null) {
+        val idx = TOP_NAV_ENTRIES.indexOfFirst { it.section == currentSection }
+            .takeIf { it >= 0 } ?: TOP_NAV_ENTRIES.indexOfFirst { it.section == Section.HOME }
+        menuState.requesters.getOrNull(idx)
+    } else {
+        null
+    }
+    val homeLinks = LocalHomeFocusLinks.current
+    val heroFocusModifier = Modifier
+        .focusProperties {
+            if (menuUpRequester != null) up = menuUpRequester
+            homeLinks?.let { down = it.firstPosterFocus }
+        }
+        .then(
+            if (homeLinks != null) {
+                Modifier.onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    kotlinx.coroutines.runBlocking { homeLinks.prepareCatalogRow(0) }
+                    homeLinks.focusDownFromHero()
+                }
+            } else {
+                Modifier
+            },
+        )
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,
@@ -233,6 +260,7 @@ private fun HeroForeground(
                 primary = true,
                 modifier = Modifier
                     .focusRequester(playRequester)
+                    .then(heroFocusModifier)
                     .then(if (tagForTests) Modifier.testTag("hero-primary-action") else Modifier),
             ) {
                 if (preview) onOpenDetail(slide.item)
@@ -240,7 +268,10 @@ private fun HeroForeground(
                     container.backend.openItem(slide.item, if (resume > 15_000) resume else 0L)
                 }
             }
-            ActionButton("More info") { onOpenDetail(slide.item) }
+            ActionButton(
+                "More info",
+                modifier = heroFocusModifier,
+            ) { onOpenDetail(slide.item) }
         }
         if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {
             val runtime = slide.item.runtimeMs ?: return@Column
