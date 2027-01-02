@@ -1,5 +1,6 @@
 package tv.netsky.app.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -41,16 +42,15 @@ fun TvUxHomeHarness(
 ) {
     val slide = HeroSlide(MediaItem("h", "Hero title", MediaType.MOVIE), HeroSlideKind.NEWLY_ADDED)
     val rows = previewHome(settings).rows.take(rowCount.coerceAtLeast(5))
+    val firstRow = rows.first()
+    val moreRows = rows.drop(1)
     val listState = rememberLazyListState()
     val homeFocusLinks = remember { HomeFocusLinks() }
     LaunchedEffect(listState, homeFocusLinks) {
         TvUxHomeListStateSlot.state = listState
         homeFocusLinks.scrollToCatalogRow = { catalogRow ->
-            val index = 1 + catalogRow
-            listState.scrollToItem(index.coerceAtMost(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1))
+            if (catalogRow == 0) listState.scrollToItem(0) else listState.scrollToItem(catalogRow)
         }
-        listState.scrollToItem(1)
-        listState.scrollToItem(0)
     }
     RootShell(
         navigator = navigator,
@@ -69,24 +69,31 @@ fun TvUxHomeHarness(
             state = listState,
         ) {
             item {
-                HeroCarousel(
-                    slides = listOf(slide),
-                    container = container,
-                    navigator = navigator,
-                    preview = true,
-                    slideIndex = 0,
-                    onSlideIndexChange = {},
-                    onOpenDetail = {},
-                    touchLayout = false,
-                    currentSection = Section.HOME,
-                    onSearch = {},
-                    onSection = {},
-                )
+                Column {
+                    HeroCarousel(
+                        slides = listOf(slide),
+                        container = container,
+                        navigator = navigator,
+                        preview = true,
+                        slideIndex = 0,
+                        onSlideIndexChange = {},
+                        onOpenDetail = {},
+                        touchLayout = false,
+                        currentSection = Section.HOME,
+                    )
+                    PosterRow(
+                        firstRow.title,
+                        firstRow.items.take(8),
+                        container,
+                        preview = true,
+                        rowKey = firstRow.id,
+                        tvRequestInitialFocus = false,
+                        markFirstRowPoster = true,
+                        homeCatalogRowIndex = 0,
+                    ) {}
+                }
             }
-            var first = true
-            itemsIndexed(rows, key = { _, row -> row.id }) { rowIndex, row ->
-                val mark = first
-                if (mark) first = false
+            itemsIndexed(moreRows, key = { _, row -> row.id }) { offset, row ->
                 PosterRow(
                     row.title,
                     row.items.take(8),
@@ -94,8 +101,8 @@ fun TvUxHomeHarness(
                     preview = true,
                     rowKey = row.id,
                     tvRequestInitialFocus = false,
-                    markFirstRowPoster = mark,
-                    homeCatalogRowIndex = rowIndex,
+                    markFirstRowPoster = false,
+                    homeCatalogRowIndex = offset + 1,
                 ) {}
             }
         }

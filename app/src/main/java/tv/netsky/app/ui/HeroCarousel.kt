@@ -76,8 +76,6 @@ fun HeroCarousel(
     onOpenDetail: (MediaItem) -> Unit,
     touchLayout: Boolean,
     currentSection: Section,
-    onSearch: () -> Unit,
-    onSection: (Section) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
@@ -152,14 +150,6 @@ fun HeroCarousel(
         Crossfade(targetState = index, animationSpec = tween(450), label = "hero") { page ->
             HeroSlideView(slide = slides[page], container = container, preview = preview)
         }
-        TopIconMenuBar(
-            current = currentSection,
-            touchLayout = touchLayout,
-            onSearch = onSearch,
-            onSection = onSection,
-            overlayOnHero = true,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
         Column(
             Modifier
                 .align(Alignment.BottomStart)

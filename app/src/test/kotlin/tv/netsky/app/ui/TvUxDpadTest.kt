@@ -1,9 +1,8 @@
 package tv.netsky.app.ui
 
 import android.content.pm.PackageManager
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -88,15 +87,7 @@ class TvUxDpadTest {
                     touchLayout = false,
                     onSearch = {},
                     onSection = {},
-                ) {
-                    TopIconMenuBar(
-                        current = Section.HOME,
-                        touchLayout = false,
-                        onSearch = {},
-                        onSection = {},
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                ) {}
             }
         }
         compose.onNodeWithTag("top-menu-home").requestFocus()
@@ -166,6 +157,27 @@ class TvUxDpadTest {
         runCatching { compose.onNodeWithTag(rowPosterTag(settings, 0, 0), useUnmergedTree = true).assertIsFocused() }
             .onFailure { firstStillFocused = false }
         assertTrue(!firstStillFocused)
+    }
+
+    @Test
+    fun topMenuStaysPinnedAfterScrollingThreeRows() {
+        TvUxHomeListStateSlot.state = null
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+            }
+        }
+        compose.focusTagAndSettle("hero-primary-action")
+        repeat(3) { step ->
+            val from = when (step) {
+                0 -> "hero-primary-action"
+                1 -> rowPosterTag(settings, 0)
+                else -> rowPosterTag(settings, 1)
+            }
+            compose.pressDpadDown(from)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("top-icon-menu", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

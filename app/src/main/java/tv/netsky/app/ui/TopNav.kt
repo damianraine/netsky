@@ -9,7 +9,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -46,7 +48,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -88,8 +89,8 @@ val TOP_NAV_ENTRIES = listOf(
     TopNavEntry("Settings", Icons.Filled.Settings, Section.SETTINGS),
 )
 
-/** TV overscan: menu sits below the top edge; hero text uses the same band. */
-val TopMenuBarHeight = 52.dp
+/** Icon row height inside the pinned top bar (excluding TV overscan / status-bar inset). */
+val TopMenuBarHeight = 56.dp
 
 class TopMenuFocusState(
     val requesters: List<FocusRequester> = List(TOP_NAV_ENTRIES.size) { FocusRequester() },
@@ -142,8 +143,16 @@ fun RootShell(
         navigator.leanbackTopMenuFocused = { menuState.menuFocused }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalTopMenuFocus provides menuState) {
-        Box(Modifier.fillMaxWidth()) {
-            content()
+        Column(Modifier.fillMaxSize().background(Ink)) {
+            TopIconMenuBar(
+                current = current,
+                touchLayout = touchLayout,
+                onSearch = onSearch,
+                onSection = onSection,
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                content()
+            }
         }
     }
 }
@@ -154,36 +163,30 @@ fun TopIconMenuBar(
     touchLayout: Boolean,
     onSearch: () -> Unit,
     onSection: (Section) -> Unit,
-    overlayOnHero: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val menuState = LocalTopMenuFocus.current
     val requesters = menuState?.requesters ?: remember { List(TOP_NAV_ENTRIES.size) { FocusRequester() } }
     val scroll = rememberScrollState()
+    val horizontalPad = if (touchLayout) 12.dp else TvSafeArea.contentStart
     Box(
         modifier
             .fillMaxWidth()
+            .background(Ink)
             .then(if (touchLayout) Modifier.statusBarsPadding() else Modifier)
-            .then(
-                if (overlayOnHero) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(Ink.copy(alpha = 0.82f), Ink.copy(alpha = 0.45f), Color.Transparent),
-                        ),
-                    )
-                } else {
-                    Modifier.background(Ink)
-                },
+            .padding(
+                top = if (touchLayout) 6.dp else TvSafeArea.menuTopInset,
+                start = horizontalPad,
+                end = if (touchLayout) 12.dp else TvSafeArea.contentEnd,
+                bottom = 4.dp,
             )
-            .padding(top = if (touchLayout) 4.dp else TvSafeArea.menuTopInset, start = TvSafeArea.contentStart, end = TvSafeArea.contentEnd)
             .testTag("top-icon-menu"),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scroll)
-                .height(TopMenuBarHeight)
-                .padding(vertical = 4.dp),
+                .height(TopMenuBarHeight),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

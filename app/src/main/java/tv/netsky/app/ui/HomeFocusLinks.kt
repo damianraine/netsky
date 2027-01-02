@@ -16,6 +16,8 @@ class HomeFocusLinks {
         rowLeads[rowIndex] = leadPoster
     }
 
+    fun rowLead(rowIndex: Int): FocusRequester? = rowLeads[rowIndex]
+
     suspend fun prepareCatalogRow(catalogRowIndex: Int) {
         scrollToCatalogRow?.invoke(catalogRowIndex)
     }

@@ -108,14 +108,6 @@ fun BrowseLanding(
             .tvContentSafeArea(enabled = tv),
         state = listState,
     ) {
-        item(key = "top-menu") {
-            TopIconMenuBar(
-                current = currentSection,
-                touchLayout = touchLayout,
-                onSearch = { navigator.push(Route.Search) },
-                onSection = { navigator.section(it) },
-            )
-        }
         if (!shelfError.isNullOrBlank()) {
             item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
