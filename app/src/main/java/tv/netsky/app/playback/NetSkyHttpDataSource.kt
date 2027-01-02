@@ -23,7 +23,7 @@ object NetSkyHttpDataSource {
     }
 
     fun withoutPinnedLength(dataSpec: DataSpec): DataSpec =
-        dataSpec.buildUpon().setLength(C.LENGTH_UNSET).build()
+        dataSpec.buildUpon().setLength(C.LENGTH_UNSET.toLong()).build()
 
     private class UnsetLengthDataSource(private val upstream: DataSource) : DataSource {
         override fun addTransferListener(transferListener: TransferListener) {
