@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,11 +51,9 @@ class PhoneTopMenuTest {
             }
         }
         compose.onNodeWithTag("top-icon-menu").assertIsDisplayed()
-        val dir = File("src/test/snapshots")
-        dir.mkdirs()
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         assertTrue(bitmap.width > 50)
-        java.io.FileOutputStream(File(dir, "phone_home_top_menu.png")).use { out ->
+        java.io.FileOutputStream(SnapshotDir.file("phone_home_top_menu.png")).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
     }

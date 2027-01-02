@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -178,6 +179,7 @@ fun HeroCarousel(
                 playRequester = playRequester,
                 scope = scope,
                 touchLayout = touchLayout,
+                currentSection = currentSection,
                 onOpenDetail = onOpenDetail,
                 onStep = ::step,
                 onHeroFocused = { heroHasFocus = it },
@@ -200,10 +202,24 @@ private fun HeroForeground(
     playRequester: FocusRequester,
     scope: CoroutineScope,
     touchLayout: Boolean,
+    currentSection: Section,
     onOpenDetail: (MediaItem) -> Unit,
     onStep: (Int) -> Unit,
     onHeroFocused: (Boolean) -> Unit,
 ) {
+    val menuState = LocalTopMenuFocus.current
+    val menuUpRequester = if (!touchLayout && menuState != null) {
+        val idx = TOP_NAV_ENTRIES.indexOfFirst { it.section == currentSection }
+            .takeIf { it >= 0 } ?: TOP_NAV_ENTRIES.indexOfFirst { it.section == Section.HOME }
+        menuState.requesters.getOrNull(idx)
+    } else {
+        null
+    }
+    val heroUpModifier = if (menuUpRequester != null) {
+        Modifier.focusProperties { up = menuUpRequester }
+    } else {
+        Modifier
+    }
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,
@@ -233,6 +249,7 @@ private fun HeroForeground(
                 primary = true,
                 modifier = Modifier
                     .focusRequester(playRequester)
+                    .then(heroUpModifier)
                     .then(if (tagForTests) Modifier.testTag("hero-primary-action") else Modifier),
             ) {
                 if (preview) onOpenDetail(slide.item)
@@ -240,7 +257,10 @@ private fun HeroForeground(
                     container.backend.openItem(slide.item, if (resume > 15_000) resume else 0L)
                 }
             }
-            ActionButton("More info") { onOpenDetail(slide.item) }
+            ActionButton(
+                "More info",
+                modifier = heroUpModifier,
+            ) { onOpenDetail(slide.item) }
         }
         if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {
             val runtime = slide.item.runtimeMs ?: return@Column

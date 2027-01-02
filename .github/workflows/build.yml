@@ -60,10 +60,17 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
-          ./gradlew :core:test :app:assembleRelease exportApk --stacktrace \
+          ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease exportApk --stacktrace \
             -PnetskyVersionCode="${NETSKY_VERSION_CODE}" \
             -PnetskyVersionName="${NETSKY_VERSION_NAME}"
           printf 'versionCode=%s\nversionName=%s\n' "${NETSKY_VERSION_CODE}" "${NETSKY_VERSION_NAME}" > dist/version-meta.properties
+          ls -la app/src/test/snapshots/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compose-ui-snapshots
+          path: app/src/test/snapshots/
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         with:

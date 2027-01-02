@@ -14,7 +14,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -50,11 +49,9 @@ class TvUxScreenshotTest {
     }
 
     private fun snap(name: String) {
-        val dir = File("src/test/snapshots")
-        dir.mkdirs()
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         assertTrue("snapshot should show TV content", bitmap.width > 100)
-        java.io.FileOutputStream(File(dir, name)).use { out ->
+        java.io.FileOutputStream(SnapshotDir.file(name)).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
     }
