@@ -46,6 +46,7 @@ import tv.netsky.core.model.MediaType
 import tv.netsky.core.model.NetSkySettings
 import tv.netsky.core.navigation.HomeBack
 import tv.netsky.core.navigation.HomeBackAction
+import androidx.compose.ui.test.performScrollTo
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [28], qualifiers = "w960dp-h540dp-television-notouch")
@@ -205,6 +206,50 @@ class TvUxDpadTest {
         val railEnd = SideRailWidth + TvSafeArea.railInsetStart
         val posterLeft = compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).getBoundsInRoot().left
         assertTrue("poster left $posterLeft under rail end $railEnd", posterLeft >= railEnd)
+    }
+
+    @Test
+    fun downThreeTimesChangesListScrollAndFocusStaysOnScreen() {
+        TvUxHomeListStateSlot.state = null
+        val settings = NetSkySettings()
+        shell(Section.HOME) {
+            TvUxHomeHarness(
+                container = container,
+                navigator = navigator,
+                settings = settings,
+                rowCount = 6,
+                withGarland = false,
+                lockHeroScrollOnly = true,
+            )
+        }
+        val state = TvUxHomeListStateSlot.state
+        assertTrue("list state captured", state != null)
+        val beforeIndex = state!!.firstVisibleItemIndex
+        val beforeOffset = state.firstVisibleItemScrollOffset
+        compose.focusTagAndSettle("hero-primary-action")
+        repeat(3) { step ->
+            val from = when (step) {
+                0 -> "hero-primary-action"
+                1 -> rowPosterTag(settings, 0)
+                else -> rowPosterTag(settings, 1)
+            }
+            compose.pressDpadDown(from)
+            runCatching {
+                compose.focusTagAndSettle(rowPosterTag(settings, step), animationMs = 700)
+            }
+        }
+        compose.onNodeWithTag(rowTitleTag(settings, 2), useUnmergedTree = true).performScrollTo()
+        compose.waitForIdle()
+        compose.focusTagAndSettle(rowPosterTag(settings, 2), animationMs = 900)
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        val scrolled = state.firstVisibleItemIndex > beforeIndex ||
+            state.firstVisibleItemScrollOffset > beforeOffset
+        assertTrue("lazy list should scroll after focusing lower rows", scrolled)
+        val focusTag = rowPosterTag(settings, 2)
+        val bounds = compose.onNodeWithTag(focusTag, useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("focused poster top on screen ${bounds.top}", bounds.top >= 0.dp)
+        assertTrue("focused poster left past rail ${bounds.left}", bounds.left >= TvLayout.contentInsetStart - 4.dp)
     }
 
     @Test

@@ -342,9 +342,11 @@ private fun SideRail(
         }
         NAV_ENTRIES.forEachIndexed { index, entry ->
             val selected = entry.section == current
+            val railLit = railFocusState.railFocused && selected
             SideIcon(
                 entry.icon,
                 selected,
+                railLit = railLit,
                 onClick = {
                     if (expanded) onPick(entry) else if (entry.search) onPick(entry) else {
                         entry.section?.let { onPick(entry) } ?: onOpenMenu()
@@ -388,16 +390,23 @@ private fun SideRail(
 }
 
 @Composable
-private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SideIcon(
+    icon: ImageVector,
+    selected: Boolean,
+    railLit: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    val showRing = focused || railLit
     Box(
         modifier
             .size(44.dp)
             .padding(4.dp)
             .border(
                 2.dp,
-                if (focused) FocusRing else Color.Transparent,
+                if (showRing) FocusRing else Color.Transparent,
                 RoundedCornerShape(10.dp),
             )
             .clip(RoundedCornerShape(10.dp))

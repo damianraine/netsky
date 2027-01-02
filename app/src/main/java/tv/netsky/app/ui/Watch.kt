@@ -803,10 +803,11 @@ internal fun PosterRow(
                 } else {
                     Modifier
                 }
-                val rowTestTag = if (index == 0 && tvSuppressVerticalBringIntoView) {
-                    Modifier.testTag("first-row-poster")
-                } else {
-                    Modifier
+                val rowTestTag = when {
+                    index == 0 && tvSuppressVerticalBringIntoView ->
+                        Modifier.testTag("first-row-poster")
+                    tv -> Modifier.testTag("poster-slot-$rowHash-$index")
+                    else -> Modifier
                 }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
