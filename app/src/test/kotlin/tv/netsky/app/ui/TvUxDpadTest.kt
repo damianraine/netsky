@@ -115,15 +115,21 @@ class TvUxDpadTest {
         }
         val state = TvUxHomeListStateSlot.state
         assertTrue(state != null)
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.focusTagAndSettle("hero-primary-action")
         repeat(3) { step ->
             val from = when (step) {
                 0 -> "hero-primary-action"
-                1 -> rowPosterTag(settings, 0)
+                1 -> "first-row-poster"
                 else -> rowPosterTag(settings, 1)
             }
             compose.pressDpadDown(from)
-            compose.focusTagAndSettle(rowPosterTag(settings, step), animationMs = 700)
+            val dest = when (step) {
+                0 -> "first-row-poster"
+                else -> rowPosterTag(settings, step)
+            }
+            compose.focusTagAndSettle(dest, animationMs = 700)
         }
         compose.mainClock.advanceTimeBy(2000)
         compose.waitForIdle()
@@ -142,9 +148,10 @@ class TvUxDpadTest {
                 TvUxHomeHarness(container, navigator, settings, rowCount = 4)
             }
         }
-        compose.focusTagAndSettle(rowPosterTag(settings, 0))
+        compose.focusTagAndSettle("first-row-poster")
         repeat(3) {
-            compose.onNodeWithTag(rowPosterTag(settings, it), useUnmergedTree = true).performKeyInput {
+            val tag = if (it == 0) "first-row-poster" else rowPosterTag(settings, 0, it)
+            compose.onNodeWithTag(tag, useUnmergedTree = true).performKeyInput {
                 keyDown(Key.DirectionRight)
                 keyUp(Key.DirectionRight)
             }
@@ -167,11 +174,13 @@ class TvUxDpadTest {
                 TvUxHomeHarness(container, navigator, settings, rowCount = 6)
             }
         }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.focusTagAndSettle("hero-primary-action")
         repeat(3) { step ->
             val from = when (step) {
                 0 -> "hero-primary-action"
-                1 -> rowPosterTag(settings, 0)
+                1 -> "first-row-poster"
                 else -> rowPosterTag(settings, 1)
             }
             compose.pressDpadDown(from)
@@ -189,9 +198,11 @@ class TvUxDpadTest {
         }
         compose.focusTagAndSettle("hero-primary-action")
         compose.onNodeWithTag("hero-primary-action").assertIsFocused()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.pressDpadDown("hero-primary-action")
-        compose.focusTagAndSettle(rowPosterTag(settings, 0))
-        compose.onNodeWithTag(rowPosterTag(settings, 0), useUnmergedTree = true).assertIsFocused()
+        compose.focusTagAndSettle("first-row-poster")
+        compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).assertIsFocused()
         var heroFocused = true
         runCatching { compose.onNodeWithTag("hero-primary-action").assertIsFocused() }
             .onFailure { heroFocused = false }

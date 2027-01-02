@@ -92,9 +92,11 @@ class TvUxScreenshotTest {
                 TvUxHomeHarness(container, navigator, settings, rowCount = 6)
             }
         }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
         compose.focusTagAndSettle("hero-primary-action")
         compose.pressDpadDown("hero-primary-action")
-        compose.pressDpadDown(rowPosterTag(settings, 0))
+        compose.pressDpadDown("first-row-poster")
         compose.focusTagAndSettle(rowPosterTag(settings, 1), animationMs = 1200)
         compose.onNodeWithTag("top-icon-menu", useUnmergedTree = true).assertIsDisplayed()
         val poster = compose.onNodeWithTag(rowPosterTag(settings, 1), useUnmergedTree = true).captureToImage().asAndroidBitmap()

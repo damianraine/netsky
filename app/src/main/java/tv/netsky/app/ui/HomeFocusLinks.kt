@@ -22,17 +22,24 @@ class HomeFocusLinks {
         scrollToCatalogRow?.invoke(catalogRowIndex)
     }
 
-    fun focusDownFromHero(): Boolean =
-        runCatching { firstPosterFocus.requestFocus() }.isSuccess
+    private fun requestFocusWithRetry(requester: FocusRequester): Boolean {
+        repeat(8) { attempt ->
+            if (runCatching { requester.requestFocus() }.isSuccess) return true
+            if (attempt < 7) Thread.sleep(40)
+        }
+        return false
+    }
+
+    fun focusDownFromHero(): Boolean = requestFocusWithRetry(firstPosterFocus)
 
     fun focusDownFromRow(rowIndex: Int): Boolean {
         val next = rowLeads[rowIndex + 1] ?: return false
-        return runCatching { next.requestFocus() }.isSuccess
+        return requestFocusWithRetry(next)
     }
 
     fun focusUpFromRow(rowIndex: Int): Boolean {
-        if (rowIndex == 0) return runCatching { heroPlayFocus.requestFocus() }.isSuccess
+        if (rowIndex == 0) return requestFocusWithRetry(heroPlayFocus)
         val prev = rowLeads[rowIndex - 1] ?: return false
-        return runCatching { prev.requestFocus() }.isSuccess
+        return requestFocusWithRetry(prev)
     }
 }
