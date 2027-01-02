@@ -61,6 +61,7 @@ fun TvUxHomeHarness(
                 .fillMaxSize()
                 .tvContentSafeArea(enabled = true),
             state = listState,
+            beyondBoundsItemCount = 4,
         ) {
             item {
                 HeroCarousel(

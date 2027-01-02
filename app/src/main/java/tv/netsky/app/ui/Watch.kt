@@ -84,6 +84,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -374,6 +375,7 @@ private fun DemandScreen(
             .tvContentSafeArea(enabled = !touchLayout),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(18.dp),
+        beyondBoundsItemCount = if (!touchLayout) 4 else 0,
     ) {
         item {
             container.offline.tryDirectory(settings.playback.downloadDirectory)
@@ -764,6 +766,7 @@ internal fun PosterRow(
             state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = rowStartPad),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            beyondBoundsItemCount = if (tv) items.size.coerceAtMost(12) else 0,
         ) {
             itemsIndexed(
                 items,
@@ -779,6 +782,11 @@ internal fun PosterRow(
                     tv -> Modifier.testTag("poster-slot-$rowHash-$index")
                     else -> Modifier
                 }
+                val homeUp = if (markFirstRowPoster && index == 0 && homeLinks != null) {
+                    Modifier.focusProperties { up = homeLinks.heroPlayFocus }
+                } else {
+                    Modifier
+                }
                 Column(Modifier.width(136.dp)) {
                 FocusCard(
                     onClick = { onOpen(item) },
@@ -786,6 +794,7 @@ internal fun PosterRow(
                         .fillMaxWidth()
                         .height(200.dp)
                         .then(rowTestTag)
+                        .then(homeUp)
                         .then(
                             when {
                                 restoreHere -> Modifier.focusRequester(restoreRequester)

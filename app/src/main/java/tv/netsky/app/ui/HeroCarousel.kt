@@ -93,7 +93,9 @@ fun HeroCarousel(
     LaunchedEffect(index) { onSlideIndexChange(index) }
     var pauseUntil by remember { mutableLongStateOf(0L) }
     var heroHasFocus by remember { mutableStateOf(false) }
-    val playRequester = remember { FocusRequester() }
+    val homeLinks = LocalHomeFocusLinks.current
+    val localPlayFocus = remember { FocusRequester() }
+    val playRequester = homeLinks?.heroPlayFocus ?: localPlayFocus
     val scope = rememberCoroutineScope()
     RememberInitialFocus("hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
 
@@ -215,7 +217,6 @@ private fun HeroForeground(
     } else {
         null
     }
-    val homeLinks = LocalHomeFocusLinks.current
     val heroFocusModifier = Modifier.focusProperties {
         if (menuUpRequester != null) up = menuUpRequester
         homeLinks?.let { down = it.firstPosterFocus }
