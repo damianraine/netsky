@@ -1,8 +1,9 @@
 package tv.netsky.app.playback
 
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource.HttpDataSourceException
+import androidx.media3.datasource.HttpDataSource
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -81,7 +82,7 @@ class PlaybackIoHttpRecoveryTest {
             dataSource.open(DataSpec.Builder().setUri(uri).build())
             dataSource.read(ByteArray(4096), 0, 4096)
             dataSource.close()
-            val invalidCode = runCatching {
+            val openError = runCatching {
                 dataSource.open(
                     DataSpec.Builder()
                         .setUri(uri)
@@ -90,9 +91,8 @@ class PlaybackIoHttpRecoveryTest {
                         .build(),
                 )
             }.exceptionOrNull()
-            assertTrue(invalidCode is HttpDataSourceException)
-            val httpStatus = (invalidCode?.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-            assertEquals(416, httpStatus)
+            assertNotNull(openError)
+            assertEquals(416, openError.httpStatusCode())
             val (_, decision) = PlaybackIoRecovery.planRecovery(
                 state = PlaybackIoRecovery.State(),
                 lastKnownGoodMs = 4_096L,
@@ -104,5 +104,14 @@ class PlaybackIoHttpRecoveryTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    private fun Throwable.httpStatusCode(): Int? {
+        var walk: Throwable? = this
+        while (walk != null) {
+            if (walk is HttpDataSource.InvalidResponseCodeException) return walk.responseCode
+            walk = walk.cause
+        }
+        return null
     }
 }
