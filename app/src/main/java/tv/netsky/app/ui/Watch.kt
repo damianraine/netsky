@@ -352,6 +352,19 @@ private fun DemandScreen(
             homeScope.launch { listState.scrollToItem(0) }
         }
     }
+    LaunchedEffect(listState, snapshot.rows.size, heroSlides.size, touchLayout) {
+        if (touchLayout) return@LaunchedEffect
+        val saved = container.offline.saved()
+        var leadIndex = 0
+        if (saved.isNotEmpty()) leadIndex++
+        if (heroSlides.isNotEmpty()) leadIndex++
+        if (leadIndex > 0 && leadIndex < snapshot.rows.size + 2) {
+            homeScope.launch {
+                listState.scrollToItem(leadIndex)
+                listState.scrollToItem(0)
+            }
+        }
+    }
     LaunchedEffect(snapshot.rows, preview, offline) {
         if (preview || offline) return@LaunchedEffect
         val resume = snapshot.rows.firstOrNull { it.id == "resume" }?.items.orEmpty()
@@ -368,6 +381,22 @@ private fun DemandScreen(
         onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
     }
     val homeFocusLinks = remember { HomeFocusLinks() }
+    LaunchedEffect(listState, homeFocusLinks, snapshot.rows.size, heroSlides.size, touchLayout) {
+        if (touchLayout) {
+            homeFocusLinks.scrollToCatalogRow = null
+            return@LaunchedEffect
+        }
+        homeFocusLinks.scrollToCatalogRow = scroll@{ catalogRow ->
+            val saved = container.offline.saved()
+            var index = 0
+            if (saved.isNotEmpty()) index++
+            if (heroSlides.isNotEmpty()) index++
+            index += catalogRow
+            val last = listState.layoutInfo.totalItemsCount - 1
+            if (last < 0) return@scroll
+            listState.scrollToItem(index.coerceIn(0, last))
+        }
+    }
     CompositionLocalProvider(LocalHomeFocusLinks provides homeFocusLinks) {
     LazyColumn(
         Modifier
@@ -375,7 +404,6 @@ private fun DemandScreen(
             .tvContentSafeArea(enabled = !touchLayout),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        beyondBoundsItemCount = if (!touchLayout) 4 else 0,
     ) {
         item {
             container.offline.tryDirectory(settings.playback.downloadDirectory)
@@ -424,9 +452,11 @@ private fun DemandScreen(
             }
         }
         var firstCatalogRow = true
+        var catalogRowIndex = 0
         items(snapshot.rows, key = { it.id }) { row ->
             val markFirst = !touchLayout && firstCatalogRow
             if (markFirst) firstCatalogRow = false
+            val rowHomeIndex = if (!touchLayout) catalogRowIndex++ else null
             PosterRow(
                 title = row.title,
                 items = row.items,
@@ -437,6 +467,7 @@ private fun DemandScreen(
                 homeMemory = memory,
                 tvRequestInitialFocus = false,
                 markFirstRowPoster = markFirst,
+                homeCatalogRowIndex = rowHomeIndex,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -714,6 +745,7 @@ internal fun PosterRow(
     sectionStart: Dp = 36.dp,
     tvRequestInitialFocus: Boolean = false,
     markFirstRowPoster: Boolean = false,
+    homeCatalogRowIndex: Int? = null,
     onOpen: (MediaItem) -> Unit,
 ) {
     val touchLayout = rememberTouchLayout()
@@ -722,9 +754,21 @@ internal fun PosterRow(
     val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
+    val rowScope = rememberCoroutineScope()
     val homeLinks = LocalHomeFocusLinks.current
-    val rowLeadPosterFocus = remember { FocusRequester() }
-    val leadPosterFocus = if (markFirstRowPoster && homeLinks != null) homeLinks.firstPosterFocus else rowLeadPosterFocus
+    val localSlotFocuses = remember(items.size) { List(items.size) { FocusRequester() } }
+    val slotFocuses =
+        if (markFirstRowPoster && homeLinks != null && localSlotFocuses.isNotEmpty()) {
+            listOf(homeLinks.firstPosterFocus) + localSlotFocuses.drop(1)
+        } else {
+            localSlotFocuses
+        }
+    val leadPosterFocus = slotFocuses[0]
+    if (homeLinks != null && homeCatalogRowIndex != null) {
+        androidx.compose.runtime.LaunchedEffect(homeCatalogRowIndex, leadPosterFocus) {
+            homeLinks.setCatalogRowLead(homeCatalogRowIndex, leadPosterFocus)
+        }
+    }
     RememberInitialFocus("poster-row-$rowHash", leadPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
@@ -766,7 +810,6 @@ internal fun PosterRow(
             state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = rowStartPad),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            beyondBoundsItemCount = if (tv) items.size.coerceAtMost(12) else 0,
         ) {
             itemsIndexed(
                 items,
@@ -782,8 +825,59 @@ internal fun PosterRow(
                     tv -> Modifier.testTag("poster-slot-$rowHash-$index")
                     else -> Modifier
                 }
+                val posterFocus = slotFocuses[index]
                 val homeUp = if (markFirstRowPoster && index == 0 && homeLinks != null) {
                     Modifier.focusProperties { up = homeLinks.heroPlayFocus }
+                } else {
+                    Modifier
+                }
+                val dpad = if (tv) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionRight -> {
+                                if (index >= items.lastIndex) return@onPreviewKeyEvent false
+                                val next = index + 1
+                                rowScope.launch { listState.scrollToItem(next) }
+                                runCatching { slotFocuses[next].requestFocus() }.isSuccess
+                            }
+                            Key.DirectionLeft -> {
+                                if (index == 0) return@onPreviewKeyEvent false
+                                val prev = index - 1
+                                rowScope.launch { listState.scrollToItem(prev) }
+                                runCatching { slotFocuses[prev].requestFocus() }.isSuccess
+                            }
+                            Key.DirectionDown -> {
+                                val links = homeLinks
+                                val rowIdx = homeCatalogRowIndex
+                                if (links == null || rowIdx == null) false
+                                else {
+                                    rowScope.launch {
+                                        links.prepareCatalogRow(rowIdx + 1)
+                                        links.focusDownFromRow(rowIdx)
+                                    }
+                                    true
+                                }
+                            }
+                            Key.DirectionUp -> {
+                                val links = homeLinks
+                                val rowIdx = homeCatalogRowIndex
+                                if (links == null || rowIdx == null) false
+                                else {
+                                    if (rowIdx > 0) {
+                                        rowScope.launch {
+                                            links.prepareCatalogRow(rowIdx - 1)
+                                            links.focusUpFromRow(rowIdx)
+                                        }
+                                    } else {
+                                        links.focusUpFromRow(rowIdx)
+                                    }
+                                    true
+                                }
+                            }
+                            else -> false
+                        }
+                    }
                 } else {
                     Modifier
                 }
@@ -795,10 +889,11 @@ internal fun PosterRow(
                         .height(200.dp)
                         .then(rowTestTag)
                         .then(homeUp)
+                        .then(dpad)
                         .then(
                             when {
                                 restoreHere -> Modifier.focusRequester(restoreRequester)
-                                index == 0 && tv -> Modifier.focusRequester(leadPosterFocus)
+                                tv -> Modifier.focusRequester(posterFocus)
                                 else -> Modifier
                             },
                         ),

@@ -43,8 +43,14 @@ fun TvUxHomeHarness(
     val rows = previewHome(settings).rows.take(rowCount.coerceAtLeast(5))
     val listState = rememberLazyListState()
     val homeFocusLinks = remember { HomeFocusLinks() }
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, homeFocusLinks) {
         TvUxHomeListStateSlot.state = listState
+        homeFocusLinks.scrollToCatalogRow = { catalogRow ->
+            val index = 1 + catalogRow
+            listState.scrollToItem(index.coerceAtMost(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1))
+        }
+        listState.scrollToItem(1)
+        listState.scrollToItem(0)
     }
     RootShell(
         navigator = navigator,
@@ -61,7 +67,6 @@ fun TvUxHomeHarness(
                 .fillMaxSize()
                 .tvContentSafeArea(enabled = true),
             state = listState,
-            beyondBoundsItemCount = 4,
         ) {
             item {
                 HeroCarousel(
@@ -79,7 +84,7 @@ fun TvUxHomeHarness(
                 )
             }
             var first = true
-            itemsIndexed(rows, key = { _, row -> row.id }) { _, row ->
+            itemsIndexed(rows, key = { _, row -> row.id }) { rowIndex, row ->
                 val mark = first
                 if (mark) first = false
                 PosterRow(
@@ -90,6 +95,7 @@ fun TvUxHomeHarness(
                     rowKey = row.id,
                     tvRequestInitialFocus = false,
                     markFirstRowPoster = mark,
+                    homeCatalogRowIndex = rowIndex,
                 ) {}
             }
         }

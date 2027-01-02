@@ -217,10 +217,13 @@ private fun HeroForeground(
     } else {
         null
     }
-    val heroFocusModifier = Modifier.focusProperties {
-        if (menuUpRequester != null) up = menuUpRequester
-        homeLinks?.let { down = it.firstPosterFocus }
-    }
+    val homeLinks = LocalHomeFocusLinks.current
+    val heroFocusModifier = Modifier
+        .focusProperties {
+            if (menuUpRequester != null) up = menuUpRequester
+            homeLinks?.let { down = it.firstPosterFocus }
+        }
+        .tvHeroMoveDownToCatalog(homeLinks)
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,
