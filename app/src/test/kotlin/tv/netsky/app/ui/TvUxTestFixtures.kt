@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
 import kotlinx.coroutines.launch
@@ -124,7 +125,7 @@ fun AndroidComposeTestRule<*, ComposeTestHostActivity>.focusTagAndSettle(
 fun AndroidComposeTestRule<*, ComposeTestHostActivity>.pressDpadDown(fromTag: String) {
     onNodeWithTag(fromTag, useUnmergedTree = true).requestFocus()
     waitForIdle()
-    onNodeWithTag(fromTag, useUnmergedTree = true).performKeyInput {
+    onRoot().performKeyInput {
         keyDown(Key.DirectionDown)
         keyUp(Key.DirectionDown)
     }

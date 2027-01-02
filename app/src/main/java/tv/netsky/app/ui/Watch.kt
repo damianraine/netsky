@@ -919,7 +919,6 @@ internal fun PosterRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .then(rowTestTag)
                         .then(tvFocusLinks)
                         .then(
                             when {
@@ -927,7 +926,8 @@ internal fun PosterRow(
                                 tv -> Modifier.focusRequester(posterFocus)
                                 else -> Modifier
                             },
-                        ),
+                        )
+                        .then(rowTestTag),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
                         homeMemory?.rowId = rowHash
