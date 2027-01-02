@@ -6,7 +6,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.Key
@@ -40,6 +42,7 @@ fun TvUxHomeHarness(
     val slide = HeroSlide(MediaItem("h", "Hero title", MediaType.MOVIE), HeroSlideKind.NEWLY_ADDED)
     val rows = previewHome(settings).rows.take(rowCount.coerceAtLeast(5))
     val listState = rememberLazyListState()
+    val homeFocusLinks = remember { HomeFocusLinks() }
     LaunchedEffect(listState) {
         TvUxHomeListStateSlot.state = listState
     }
@@ -51,6 +54,7 @@ fun TvUxHomeHarness(
         onSearch = {},
         onSection = {},
     ) {
+        CompositionLocalProvider(LocalHomeFocusLinks provides homeFocusLinks) {
         LazyColumn(
             Modifier
                 .testTag("home-lazy-list")
@@ -87,6 +91,7 @@ fun TvUxHomeHarness(
                     markFirstRowPoster = mark,
                 ) {}
             }
+        }
         }
     }
 }

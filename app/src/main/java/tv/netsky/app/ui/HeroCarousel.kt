@@ -215,10 +215,10 @@ private fun HeroForeground(
     } else {
         null
     }
-    val heroUpModifier = if (menuUpRequester != null) {
-        Modifier.focusProperties { up = menuUpRequester }
-    } else {
-        Modifier
+    val homeLinks = LocalHomeFocusLinks.current
+    val heroFocusModifier = Modifier.focusProperties {
+        if (menuUpRequester != null) up = menuUpRequester
+        homeLinks?.let { down = it.firstPosterFocus }
     }
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
@@ -249,7 +249,7 @@ private fun HeroForeground(
                 primary = true,
                 modifier = Modifier
                     .focusRequester(playRequester)
-                    .then(heroUpModifier)
+                    .then(heroFocusModifier)
                     .then(if (tagForTests) Modifier.testTag("hero-primary-action") else Modifier),
             ) {
                 if (preview) onOpenDetail(slide.item)
@@ -259,7 +259,7 @@ private fun HeroForeground(
             }
             ActionButton(
                 "More info",
-                modifier = heroUpModifier,
+                modifier = heroFocusModifier,
             ) { onOpenDetail(slide.item) }
         }
         if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {

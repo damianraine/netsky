@@ -111,6 +111,13 @@ class TopMenuFocusState(
 
 val LocalTopMenuFocus = compositionLocalOf<TopMenuFocusState?> { null }
 
+/** TV focus shortcuts between the home hero and the first poster row in one lazy list. */
+class HomeFocusLinks {
+    val firstPosterFocus = FocusRequester()
+}
+
+val LocalHomeFocusLinks = compositionLocalOf<HomeFocusLinks?> { null }
+
 @Composable
 fun rememberTopMenuFocusState(): TopMenuFocusState = remember { TopMenuFocusState() }
 

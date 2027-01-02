@@ -68,6 +68,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -365,6 +366,8 @@ private fun DemandScreen(
     DisposableEffect(Unit) {
         onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
     }
+    val homeFocusLinks = remember { HomeFocusLinks() }
+    CompositionLocalProvider(LocalHomeFocusLinks provides homeFocusLinks) {
     LazyColumn(
         Modifier
             .fillMaxSize()
@@ -441,6 +444,7 @@ private fun DemandScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -716,8 +720,10 @@ internal fun PosterRow(
     val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
-    val firstPosterFocus = remember { FocusRequester() }
-    RememberInitialFocus("poster-row-$rowHash", firstPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
+    val homeLinks = LocalHomeFocusLinks.current
+    val rowLeadPosterFocus = remember { FocusRequester() }
+    val leadPosterFocus = if (markFirstRowPoster && homeLinks != null) homeLinks.firstPosterFocus else rowLeadPosterFocus
+    RememberInitialFocus("poster-row-$rowHash", leadPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
     LaunchedEffect(homeMemory?.itemId, rowHash) {
@@ -783,7 +789,7 @@ internal fun PosterRow(
                         .then(
                             when {
                                 restoreHere -> Modifier.focusRequester(restoreRequester)
-                                index == 0 && tv -> Modifier.focusRequester(firstPosterFocus)
+                                index == 0 && tv -> Modifier.focusRequester(leadPosterFocus)
                                 else -> Modifier
                             },
                         ),
