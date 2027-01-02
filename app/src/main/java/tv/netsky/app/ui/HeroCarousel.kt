@@ -221,16 +221,16 @@ private fun HeroForeground(
         .then(
             if (homeLinks != null) {
                 Modifier.onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                        kotlinx.coroutines.runBlocking { homeLinks.prepareCatalogRow(0) }
+                    if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {
+                        return@onPreviewKeyEvent false
                     }
-                    false
+                    kotlinx.coroutines.runBlocking { homeLinks.prepareCatalogRow(0) }
+                    homeLinks.focusDownFromHero()
                 }
             } else {
                 Modifier
             },
         )
-        .tvMoveFocusOnDpad()
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,

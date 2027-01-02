@@ -866,27 +866,6 @@ internal fun PosterRow(
                 val posterFocus = slotFocuses[index]
                 val tvFocusLinks = if (tv) {
                     Modifier
-                        .then(
-                            if (index == 0 && homeLinks != null && homeCatalogRowIndex != null) {
-                                Modifier.onPreviewKeyEvent { event ->
-                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    when (event.key) {
-                                        Key.DirectionDown -> runBlocking {
-                                            homeLinks.prepareCatalogRow(homeCatalogRowIndex + 1)
-                                        }
-                                        Key.DirectionUp ->
-                                            if (homeCatalogRowIndex > 0) {
-                                                runBlocking {
-                                                    homeLinks.prepareCatalogRow(homeCatalogRowIndex - 1)
-                                                }
-                                            }
-                                    }
-                                    false
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
                         .focusProperties {
                             if (index > 0) left = slotFocuses[index - 1]
                             if (index < items.lastIndex) right = slotFocuses[index + 1]
@@ -897,7 +876,40 @@ internal fun PosterRow(
                                 homeLinks.rowLead(rowIdx + 1)?.let { down = it }
                             }
                         }
-                        .tvMoveFocusOnDpad()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionRight -> {
+                                    if (index >= items.lastIndex) return@onPreviewKeyEvent false
+                                    val next = index + 1
+                                    runBlocking { listState.scrollToItem(next) }
+                                    runCatching { slotFocuses[next].requestFocus() }.isSuccess
+                                }
+                                Key.DirectionLeft -> {
+                                    if (index == 0) return@onPreviewKeyEvent false
+                                    val prev = index - 1
+                                    runBlocking { listState.scrollToItem(prev) }
+                                    runCatching { slotFocuses[prev].requestFocus() }.isSuccess
+                                }
+                                Key.DirectionDown -> {
+                                    if (index != 0 || homeLinks == null || homeCatalogRowIndex == null) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    runBlocking { homeLinks.prepareCatalogRow(homeCatalogRowIndex + 1) }
+                                    homeLinks.focusDownFromRow(homeCatalogRowIndex)
+                                }
+                                Key.DirectionUp -> {
+                                    if (index != 0 || homeLinks == null || homeCatalogRowIndex == null) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    if (homeCatalogRowIndex > 0) {
+                                        runBlocking { homeLinks.prepareCatalogRow(homeCatalogRowIndex - 1) }
+                                    }
+                                    homeLinks.focusUpFromRow(homeCatalogRowIndex)
+                                }
+                                else -> false
+                            }
+                        }
                 } else {
                     Modifier
                 }
