@@ -76,7 +76,7 @@ class TvUxScreenshotTest {
     fun homeHeroAndMenuAtTop() {
         compose.setContent {
             NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6, itemsPerRow = 10, heroSlideCount = 5)
             }
         }
         compose.focusTagAndSettle("hero-primary-action")
@@ -89,7 +89,7 @@ class TvUxScreenshotTest {
     fun homeRowTwoPosterWithFocusBorder() {
         compose.setContent {
             NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6, itemsPerRow = 10, heroSlideCount = 5)
             }
         }
         compose.mainClock.advanceTimeBy(1500)
@@ -102,6 +102,63 @@ class TvUxScreenshotTest {
         val poster = compose.onNodeWithTag(rowPosterTag(settings, 1), useUnmergedTree = true).captureToImage().asAndroidBitmap()
         assertTrue("row 2 poster should show white focus border", poster.hasBrightBorderPixel())
         snap("tv_home_row2_poster_focused.png")
+    }
+
+    @Test
+    fun homeAfterDownThreeRowsShowsFocusedPosterBorder() {
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6, itemsPerRow = 10, heroSlideCount = 5)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.focusTagAndSettle("hero-primary-action")
+        repeat(3) { step ->
+            val from = when (step) {
+                0 -> "hero-primary-action"
+                1 -> "first-row-poster"
+                else -> rowPosterTag(settings, 1, 0)
+            }
+            compose.pressDpadDown(from)
+        }
+        val row3 = rowPosterTag(settings, 2, 0)
+        compose.focusTagAndSettle(row3, animationMs = 1200)
+        val poster = compose.onNodeWithTag(row3, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        assertTrue("row 3 poster should show white focus border", poster.hasBrightBorderPixel())
+        snap("tv_home_row3_poster_focused.png")
+    }
+
+    @Test
+    fun homeRowTwoAfterRightFive() {
+        compose.setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6, itemsPerRow = 10, heroSlideCount = 5)
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.focusTagAndSettle("hero-primary-action")
+        compose.pressDpadDown("hero-primary-action")
+        compose.focusTagAndSettle("first-row-poster", animationMs = 900)
+        compose.pressDpadDown("first-row-poster")
+        compose.focusTagAndSettle(rowPosterTag(settings, 1, 0), animationMs = 900)
+        var tag = rowPosterTag(settings, 1, 0)
+        repeat(5) {
+            compose.onNodeWithTag(tag, useUnmergedTree = true).requestFocus()
+            compose.waitForIdle()
+            compose.onRoot().performKeyInput {
+                keyDown(Key.DirectionRight)
+                keyUp(Key.DirectionRight)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(500)
+            tag = rowPosterTag(settings, 1, it + 1)
+        }
+        compose.focusTagAndSettle(tag, animationMs = 900)
+        val poster = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        assertTrue("row 2 card 5 should show focus border", poster.hasBrightBorderPixel())
+        snap("tv_home_row2_card5_focused.png")
     }
 
     @Test

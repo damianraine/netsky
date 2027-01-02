@@ -112,8 +112,6 @@ class TopMenuFocusState(
 
 val LocalTopMenuFocus = compositionLocalOf<TopMenuFocusState?> { null }
 
-val LocalHomeFocusLinks = compositionLocalOf<HomeFocusLinks?> { null }
-
 @Composable
 fun rememberTopMenuFocusState(): TopMenuFocusState = remember { TopMenuFocusState() }
 

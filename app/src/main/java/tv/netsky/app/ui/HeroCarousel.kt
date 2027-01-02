@@ -36,11 +36,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -96,11 +91,9 @@ fun HeroCarousel(
     LaunchedEffect(index) { onSlideIndexChange(index) }
     var pauseUntil by remember { mutableLongStateOf(0L) }
     var heroHasFocus by remember { mutableStateOf(false) }
-    val homeLinks = LocalHomeFocusLinks.current
-    val localPlayFocus = remember { FocusRequester() }
-    val playRequester = homeLinks?.heroPlayFocus ?: localPlayFocus
+    val playRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    RememberInitialFocus("hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
+    RememberInitialFocus("home-hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
 
     fun bumpPause() {
         pauseUntil = System.currentTimeMillis() + PAUSE_MS
@@ -212,25 +205,9 @@ private fun HeroForeground(
     } else {
         null
     }
-    val homeLinks = LocalHomeFocusLinks.current
-    val heroFocusModifier = Modifier
-        .focusProperties {
-            if (menuUpRequester != null) up = menuUpRequester
-            homeLinks?.let { down = it.firstPosterFocus }
-        }
-        .then(
-            if (homeLinks != null) {
-                Modifier.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) {
-                        return@onPreviewKeyEvent false
-                    }
-                    kotlinx.coroutines.runBlocking { homeLinks.prepareCatalogRow(0) }
-                    homeLinks.focusDownFromHero()
-                }
-            } else {
-                Modifier
-            },
-        )
+    val heroFocusModifier = Modifier.focusProperties {
+        if (menuUpRequester != null) up = menuUpRequester
+    }
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,
@@ -244,15 +221,7 @@ private fun HeroForeground(
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .heroFocusPausesAutoAdvance(onHeroFocused)
-                .then(
-                    if (!touchLayout) {
-                        Modifier.heroSlideKeys(index, slides.size, onStep)
-                    } else {
-                        Modifier
-                    },
-                ),
+            modifier = Modifier.heroFocusPausesAutoAdvance(onHeroFocused),
         ) {
             val resume = slide.item.resumePositionMs ?: 0L
             ActionButton(

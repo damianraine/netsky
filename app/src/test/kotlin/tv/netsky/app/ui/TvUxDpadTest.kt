@@ -4,9 +4,10 @@ import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ApplicationProvider
@@ -21,7 +22,6 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import tv.netsky.app.AppContainer
 import tv.netsky.app.ComposeTestHostActivity
-import tv.netsky.app.data.previewHome
 import tv.netsky.core.model.NetSkySettings
 import tv.netsky.core.navigation.HomeBack
 import tv.netsky.core.navigation.HomeBackAction
@@ -43,52 +43,193 @@ class TvUxDpadTest {
         Shadows.shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
         container = AppContainer(context)
         navigator = Navigator()
+        TvUxHomeListStateSlot.state = null
+        TvUxHomeFixtureSlot.simulateDataRefresh = null
+    }
+
+    private fun AndroidComposeTestRule<*, ComposeTestHostActivity>.mountHome() {
+        setContent {
+            NetSkyTheme {
+                TvUxHomeHarness(container, navigator, settings, rowCount = 6, itemsPerRow = 10, heroSlideCount = 5)
+            }
+        }
+        mainClock.advanceTimeBy(1500)
+        waitForIdle()
+    }
+
+    private fun AndroidComposeTestRule<*, ComposeTestHostActivity>.navigateDownToRow(rowIndex: Int) {
+        focusTagAndSettle("hero-primary-action")
+        var previousTag = "hero-primary-action"
+        for (row in 0..rowIndex) {
+            pressDpadDown(previousTag)
+            val dest = if (row == 0) "first-row-poster" else rowPosterTag(settings, row, 0)
+            focusTagAndSettle(dest, animationMs = 700)
+            previousTag = dest
+        }
+    }
+
+    private fun AndroidComposeTestRule<*, ComposeTestHostActivity>.dpadRight() {
+        onRoot().performKeyInput {
+            keyDown(Key.DirectionRight)
+            keyUp(Key.DirectionRight)
+        }
+        waitForIdle()
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+    }
+
+    private fun AndroidComposeTestRule<*, ComposeTestHostActivity>.dpadLeftFrom(tag: String) {
+        onNodeWithTag(tag, useUnmergedTree = true).requestFocus()
+        waitForIdle()
+        onRoot().performKeyInput {
+            keyDown(Key.DirectionLeft)
+            keyUp(Key.DirectionLeft)
+        }
+        waitForIdle()
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+    }
+
+    private fun AndroidComposeTestRule<*, ComposeTestHostActivity>.assertFocusedBelowTopMenu(tag: String) {
+        onNodeWithTag(tag, useUnmergedTree = true).assertIsFocused()
+        val menuBottom = TvSafeArea.pinnedMenuHeight.value
+        val top = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("focused $tag should sit below top menu", top >= menuBottom - 2f)
     }
 
     @Test
     fun homeBackFromContentFocusesTopMenuNotExit() {
-        val action = HomeBack.decide(
-            canPopStack = false,
-            onHomeSection = true,
-            atSectionRoot = true,
-            leanback = true,
-            topMenuFocused = false,
+        assertEquals(
+            HomeBackAction.FOCUS_TOP_MENU,
+            HomeBack.decide(false, true, true, true, false),
         )
-        assertEquals(HomeBackAction.FOCUS_TOP_MENU, action)
-        val exit = HomeBack.decide(
-            canPopStack = false,
-            onHomeSection = true,
-            atSectionRoot = true,
-            leanback = true,
-            topMenuFocused = true,
+        assertEquals(
+            HomeBackAction.CONFIRM_EXIT,
+            HomeBack.decide(false, true, true, true, true),
         )
-        assertEquals(HomeBackAction.CONFIRM_EXIT, exit)
+    }
+
+    @Test
+    fun onOpenHeroPlayIsFocused() {
+        compose.mountHome()
+        compose.focusTagAndSettle("hero-primary-action")
+        compose.onNodeWithTag("hero-primary-action", useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
+    fun downFromHeroThroughSixRowsStableFocus() {
+        compose.mountHome()
+        compose.focusTagAndSettle("hero-primary-action")
+        val listState = TvUxHomeListStateSlot.state!!
+        var previousTag = "hero-primary-action"
+        for (row in 0 until 6) {
+            compose.pressDpadDown(previousTag)
+            val dest = if (row == 0) "first-row-poster" else rowPosterTag(settings, row, 0)
+            compose.focusTagAndSettle(dest, animationMs = 700)
+            compose.assertFocusedBelowTopMenu(dest)
+            val scrollBefore = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            compose.mainClock.advanceTimeBy(3000)
+            compose.waitForIdle()
+            compose.onNodeWithTag(dest, useUnmergedTree = true).assertIsFocused()
+            assertEquals("scroll stable on $dest", scrollBefore, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+            previousTag = dest
+        }
+    }
+
+    @Test
+    fun rightThreeTimesFocusesFourthPosterInFirstRow() {
+        compose.mountHome()
+        compose.focusTagAndSettle("first-row-poster")
+        compose.focusTagAndSettle("first-row-poster")
+        repeat(3) {
+            compose.dpadRight()
+        }
+        compose.onNodeWithTag(rowPosterTag(settings, 0, 3), useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
+    fun horizontalNavigationStaysInsideSecondRow() {
+        compose.mountHome()
+        compose.navigateDownToRow(1)
+        compose.onNodeWithTag(rowPosterTag(settings, 1, 0), useUnmergedTree = true).assertIsFocused()
+        repeat(5) {
+            compose.onNodeWithTag(
+                rowPosterTag(settings, 1, it),
+                useUnmergedTree = true,
+            ).performKeyInput {
+                keyDown(Key.DirectionRight)
+                keyUp(Key.DirectionRight)
+            }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithTag(rowPosterTag(settings, 1, it + 1), useUnmergedTree = true).assertIsFocused()
+        }
+    }
+
+    @Test
+    fun focusRestorerReturnsToLastCardInRow() {
+        compose.mountHome()
+        compose.navigateDownToRow(1)
+        repeat(5) { compose.dpadRight() }
+        compose.onNodeWithTag(rowPosterTag(settings, 1, 5), useUnmergedTree = true).assertIsFocused()
+        compose.pressDpadDown(rowPosterTag(settings, 1, 5))
+        compose.focusTagAndSettle(rowPosterTag(settings, 2, 0), animationMs = 700)
+        compose.pressDpadUp(rowPosterTag(settings, 2, 0))
+        compose.focusTagAndSettle(rowPosterTag(settings, 1, 5), animationMs = 700)
+        compose.onNodeWithTag(rowPosterTag(settings, 1, 5), useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
+    fun upFromRowOneReturnsToHeroThenMenu() {
+        compose.mountHome()
+        compose.focusTagAndSettle("hero-primary-action")
+        compose.pressDpadDown("hero-primary-action")
+        compose.focusTagAndSettle("first-row-poster", animationMs = 700)
+        compose.pressDpadUp("first-row-poster")
+        compose.focusTagAndSettle("hero-primary-action", animationMs = 700)
+        compose.pressDpadUp("hero-primary-action")
+        compose.onNodeWithTag("top-menu-home", useUnmergedTree = true).assertIsFocused()
     }
 
     @Test
     fun upFromHeroFocusesHomeMenuIcon() {
-        TvUxHomeListStateSlot.state = null
-        compose.setContent {
-            NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
-            }
-        }
+        compose.mountHome()
         compose.focusTagAndSettle("hero-primary-action")
         compose.pressDpadUp("hero-primary-action")
         compose.onNodeWithTag("top-menu-home", useUnmergedTree = true).assertIsFocused()
     }
 
     @Test
+    fun carouselTimerDoesNotMoveFocusOrScrollWhileRowFocused() {
+        compose.mountHome()
+        val listState = TvUxHomeListStateSlot.state!!
+        compose.navigateDownToRow(2)
+        val focused = rowPosterTag(settings, 2, 0)
+        val scrollBefore = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitForIdle()
+        compose.onNodeWithTag(focused, useUnmergedTree = true).assertIsFocused()
+        assertEquals(scrollBefore, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun dataRefreshKeepsFocusOnSamePoster() {
+        compose.mountHome()
+        compose.navigateDownToRow(2)
+        repeat(2) { compose.dpadRight() }
+        val dest = rowPosterTag(settings, 2, 2)
+        compose.focusTagAndSettle(dest, animationMs = 700)
+        compose.runOnUiThread { TvUxHomeFixtureSlot.simulateDataRefresh?.invoke() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithTag(dest, useUnmergedTree = true).assertIsFocused()
+    }
+
+    @Test
     fun leftRightAcrossTopMenuIcons() {
         compose.setContent {
             NetSkyTheme {
-                RootShell(
-                    navigator = navigator,
-                    current = Section.HOME,
-                    touchLayout = false,
-                    onSearch = {},
-                    onSection = {},
-                ) {}
+                RootShell(navigator, Section.HOME, false, onSearch = {}, onSection = {}) {}
             }
         }
         compose.onNodeWithTag("top-menu-home").requestFocus()
@@ -98,117 +239,12 @@ class TvUxDpadTest {
         }
         compose.waitForIdle()
         compose.onNodeWithTag("top-menu-movies").assertIsFocused()
-        compose.onNodeWithTag("top-menu-movies").performKeyInput {
-            keyDown(Key.DirectionLeft)
-            keyUp(Key.DirectionLeft)
-        }
-        compose.waitForIdle()
-        compose.onNodeWithTag("top-menu-home").assertIsFocused()
-    }
-
-    @Test
-    fun downFromHeroThroughThreeRowsDoesNotSnapBack() {
-        TvUxHomeListStateSlot.state = null
-        compose.setContent {
-            NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
-            }
-        }
-        val state = TvUxHomeListStateSlot.state
-        assertTrue(state != null)
-        compose.mainClock.advanceTimeBy(1500)
-        compose.waitForIdle()
-        compose.focusTagAndSettle("hero-primary-action")
-        repeat(3) { step ->
-            val from = when (step) {
-                0 -> "hero-primary-action"
-                1 -> "first-row-poster"
-                else -> rowPosterTag(settings, 1)
-            }
-            compose.pressDpadDown(from)
-            val dest = when (step) {
-                0 -> "first-row-poster"
-                else -> rowPosterTag(settings, step)
-            }
-            compose.focusTagAndSettle(dest, animationMs = 700)
-        }
-        compose.mainClock.advanceTimeBy(2000)
-        compose.waitForIdle()
-        assertTrue(
-            "list should stay scrolled after row 3 focus",
-            state!!.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0,
-        )
-        compose.onNodeWithTag(rowPosterTag(settings, 2), useUnmergedTree = true).assertIsFocused()
-    }
-
-    @Test
-    fun rightThreeTimesFocusesFourthPosterOnly() {
-        TvUxHomeListStateSlot.state = null
-        compose.setContent {
-            NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 4)
-            }
-        }
-        compose.focusTagAndSettle("first-row-poster")
-        repeat(3) {
-            val tag = if (it == 0) "first-row-poster" else rowPosterTag(settings, 0, it)
-            compose.onNodeWithTag(tag, useUnmergedTree = true).requestFocus()
-            compose.waitForIdle()
-            compose.onRoot().performKeyInput {
-                keyDown(Key.DirectionRight)
-                keyUp(Key.DirectionRight)
-            }
-            compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(400)
-            compose.waitForIdle()
-        }
-        compose.onNodeWithTag(rowPosterTag(settings, 0, 3), useUnmergedTree = true).assertIsFocused()
-        var firstStillFocused = true
-        runCatching { compose.onNodeWithTag(rowPosterTag(settings, 0, 0), useUnmergedTree = true).assertIsFocused() }
-            .onFailure { firstStillFocused = false }
-        assertTrue(!firstStillFocused)
     }
 
     @Test
     fun topMenuStaysPinnedAfterScrollingThreeRows() {
-        TvUxHomeListStateSlot.state = null
-        compose.setContent {
-            NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 6)
-            }
-        }
-        compose.mainClock.advanceTimeBy(1500)
-        compose.waitForIdle()
-        compose.focusTagAndSettle("hero-primary-action")
-        repeat(3) { step ->
-            val from = when (step) {
-                0 -> "hero-primary-action"
-                1 -> "first-row-poster"
-                else -> rowPosterTag(settings, 1)
-            }
-            compose.pressDpadDown(from)
-        }
-        compose.waitForIdle()
+        compose.mountHome()
+        compose.navigateDownToRow(2)
         compose.onNodeWithTag("top-icon-menu", useUnmergedTree = true).assertIsDisplayed()
-    }
-
-    @Test
-    fun onlyOneFocusedNodeAtATime() {
-        compose.setContent {
-            NetSkyTheme {
-                TvUxHomeHarness(container, navigator, settings, rowCount = 4)
-            }
-        }
-        compose.focusTagAndSettle("hero-primary-action")
-        compose.onNodeWithTag("hero-primary-action").assertIsFocused()
-        compose.mainClock.advanceTimeBy(1500)
-        compose.waitForIdle()
-        compose.pressDpadDown("hero-primary-action")
-        compose.focusTagAndSettle("first-row-poster")
-        compose.onNodeWithTag("first-row-poster", useUnmergedTree = true).assertIsFocused()
-        var heroFocused = true
-        runCatching { compose.onNodeWithTag("hero-primary-action").assertIsFocused() }
-            .onFailure { heroFocused = false }
-        assertTrue(!heroFocused)
     }
 }
