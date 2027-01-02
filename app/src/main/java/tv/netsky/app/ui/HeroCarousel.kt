@@ -36,6 +36,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -213,7 +218,19 @@ private fun HeroForeground(
             if (menuUpRequester != null) up = menuUpRequester
             homeLinks?.let { down = it.firstPosterFocus }
         }
-        .tvHeroMoveDownToCatalog(homeLinks)
+        .then(
+            if (homeLinks != null) {
+                Modifier.onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        kotlinx.coroutines.runBlocking { homeLinks.prepareCatalogRow(0) }
+                    }
+                    false
+                }
+            } else {
+                Modifier
+            },
+        )
+        .tvMoveFocusOnDpad()
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
             slide,

@@ -866,6 +866,27 @@ internal fun PosterRow(
                 val posterFocus = slotFocuses[index]
                 val tvFocusLinks = if (tv) {
                     Modifier
+                        .then(
+                            if (index == 0 && homeLinks != null && homeCatalogRowIndex != null) {
+                                Modifier.onPreviewKeyEvent { event ->
+                                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (event.key) {
+                                        Key.DirectionDown -> runBlocking {
+                                            homeLinks.prepareCatalogRow(homeCatalogRowIndex + 1)
+                                        }
+                                        Key.DirectionUp ->
+                                            if (homeCatalogRowIndex > 0) {
+                                                runBlocking {
+                                                    homeLinks.prepareCatalogRow(homeCatalogRowIndex - 1)
+                                                }
+                                            }
+                                    }
+                                    false
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
                         .focusProperties {
                             if (index > 0) left = slotFocuses[index - 1]
                             if (index < items.lastIndex) right = slotFocuses[index + 1]
@@ -876,39 +897,7 @@ internal fun PosterRow(
                                 homeLinks.rowLead(rowIdx + 1)?.let { down = it }
                             }
                         }
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (event.key) {
-                                Key.DirectionRight, Key.DirectionLeft -> {
-                                    val target = when (event.key) {
-                                        Key.DirectionRight -> index + 1
-                                        else -> index - 1
-                                    }
-                                    if (target !in items.indices) return@onPreviewKeyEvent false
-                                    runBlocking { listState.scrollToItem(target) }
-                                    false
-                                }
-                                Key.DirectionDown -> {
-                                    val links = homeLinks
-                                    val rowIdx = homeCatalogRowIndex
-                                    if (links == null || rowIdx == null) false
-                                    else {
-                                        runBlocking { links.prepareCatalogRow(rowIdx + 1) }
-                                        links.focusDownFromRow(rowIdx)
-                                    }
-                                }
-                                Key.DirectionUp -> {
-                                    val links = homeLinks
-                                    val rowIdx = homeCatalogRowIndex
-                                    if (links == null || rowIdx == null) false
-                                    else {
-                                        if (rowIdx > 0) runBlocking { links.prepareCatalogRow(rowIdx - 1) }
-                                        links.focusUpFromRow(rowIdx)
-                                    }
-                                }
-                                else -> false
-                            }
-                        }
+                        .tvMoveFocusOnDpad()
                 } else {
                     Modifier
                 }
@@ -931,7 +920,12 @@ internal fun PosterRow(
                     onFocus = {
                         homeMemory?.rowId = rowHash
                         homeMemory?.itemId = item.id
-                        if (tv) rowScope.launch { listState.scrollToItem(index) }
+                        if (tv) {
+                            rowScope.launch { listState.scrollToItem(index) }
+                            if (index == 0 && homeCatalogRowIndex != null && homeLinks != null) {
+                                rowScope.launch { homeLinks.prepareCatalogRow(homeCatalogRowIndex) }
+                            }
+                        }
                     },
                 ) {
                     val urls = if (preview) {
