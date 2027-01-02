@@ -3,6 +3,7 @@ package tv.netsky.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -100,6 +101,7 @@ fun ActionButton(
             }
             .clip(shape)
             .background(fill)
+            .focusable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -139,6 +141,7 @@ fun FocusCard(
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
             .clip(shape)
             .background(Panel)
+            .focusable(interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
