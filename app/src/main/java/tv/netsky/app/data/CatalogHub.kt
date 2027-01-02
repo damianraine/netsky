@@ -30,7 +30,6 @@ class CatalogHub(
         SECTION_HOME,
         SECTION_MOVIES,
         SECTION_SHOWS,
-        SECTION_WHATS_NEW,
         PLAYBACK_FINISHED,
         LIBRARY_CHANGED,
     }
@@ -84,10 +83,6 @@ class CatalogHub(
                 Trigger.SECTION_HOME -> refreshHome(force = false)
                 Trigger.SECTION_MOVIES -> refreshBrowse(movies = true, force = false)
                 Trigger.SECTION_SHOWS -> refreshBrowse(movies = false, force = false)
-                Trigger.SECTION_WHATS_NEW -> {
-                    refreshBrowse(movies = true, force = false)
-                    refreshBrowse(movies = false, force = false)
-                }
                 Trigger.PLAYBACK_FINISHED -> {
                     refreshHome(force = false)
                     refreshBrowse(movies = true, force = false)

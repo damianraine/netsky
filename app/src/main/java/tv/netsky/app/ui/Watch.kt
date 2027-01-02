@@ -182,7 +182,6 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
             Section.HOME -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_HOME
             Section.MOVIES -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_MOVIES
             Section.SHOWS -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_SHOWS
-            Section.WHATS_NEW -> tv.netsky.app.data.CatalogHub.Trigger.SECTION_WHATS_NEW
             else -> return@LaunchedEffect
         }
         container.catalog.onTrigger(trigger)
@@ -194,53 +193,45 @@ fun HomeScreen(container: AppContainer, navigator: Navigator, section: Section) 
         navigator.sectionAtRoot = true
         navigator.subBackHandler = null
     }
-    val clock = java.util.Calendar.getInstance()
-    val look = HouseCalendar.look(clock.get(java.util.Calendar.MONTH) + 1, clock.get(java.util.Calendar.DAY_OF_MONTH))
     val offlineMode = vault.offline
-    SideNavShell(
+    var scrollHomeToTop by remember { mutableStateOf<(() -> Unit)?>(null) }
+    RootShell(
         navigator = navigator,
         current = section,
-        wide = wide,
         touchLayout = touchLayout,
-        menuOpen = navigator.menuOpen,
-        onMenuOpenChange = { if (it) navigator.openMenu() else navigator.closeMenu() },
+        scrollHomeToTop = { scrollHomeToTop?.invoke() },
         onSearch = { navigator.push(Route.Search) },
         onSection = { navigator.section(it) },
     ) {
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .background(Ink)
                 .then(
                     if (touchLayout) {
-                        Modifier.statusBarsPadding().navigationBarsPadding()
+                        Modifier.navigationBarsPadding()
                     } else {
                         Modifier
                     },
                 ),
         ) {
-            if (look == HouseLook.CHRISTMAS && touchLayout) {
-                FestiveGarlandTouch(wide, Modifier.fillMaxWidth().height(if (wide) 72.dp else 56.dp))
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (look == HouseLook.CHRISTMAS && !touchLayout && section == Section.HOME) {
-                    FestiveGarlandBand(
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .fillMaxWidth()
-                            .height(TvSafeArea.contentTop),
-                    )
-                }
-                when (section) {
-                    Section.HOME -> DemandScreen(container, navigator, vault.preview, offlineMode, settings)
-                    Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false)
-                    Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true)
-                    Section.WHATS_NEW -> WhatsNewScreen(container, navigator)
-                    Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode)
-                    Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings)
-                    Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings)
-                    Section.SETTINGS -> SettingsScreen(container, navigator)
-                }
+            when (section) {
+                Section.HOME -> DemandScreen(
+                    container,
+                    navigator,
+                    vault.preview,
+                    offlineMode,
+                    settings,
+                    section,
+                    touchLayout,
+                    onRegisterScrollToTop = { scrollHomeToTop = it },
+                )
+                Section.SHOWS -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = false, section = section, touchLayout = touchLayout)
+                Section.MOVIES -> BrowseScreen(container, navigator, vault.preview, offlineMode, settings, movies = true, section = section, touchLayout = touchLayout)
+                Section.LIST -> ListScreen(container, navigator, vault.preview, offlineMode, section, touchLayout)
+                Section.LIVE -> LiveScreen(container, navigator, vault.preview, offlineMode, settings, section, touchLayout)
+                Section.RETRO -> RetroScreen(container, navigator, vault.preview, offlineMode, settings, section, touchLayout)
+                Section.SETTINGS -> SettingsScreen(container, navigator, section, touchLayout)
             }
         }
     }
@@ -251,7 +242,6 @@ private val Section.label: String
         Section.HOME -> "Home"
         Section.SHOWS -> "Shows"
         Section.MOVIES -> "Movies"
-        Section.WHATS_NEW -> "What's New"
         Section.LIST -> "My List"
         Section.LIVE -> "Live"
         Section.RETRO -> "Surf"
@@ -273,10 +263,10 @@ private fun DemandScreen(
     preview: Boolean,
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
+    currentSection: Section,
+    touchLayout: Boolean,
+    onRegisterScrollToTop: (() -> Unit) -> Unit,
 ) {
-    val touchLayout = rememberTouchLayout()
-    val wide = LocalConfiguration.current.screenWidthDp >= 720
-    val sideRailVisible = rememberSideRailVisible(touchLayout, navigator.menuOpen, wide)
     val catalogHome by container.catalog.home.collectAsStateWithLifecycle()
     var home by remember(preview, offline) {
         val saved = if (preview || offline) null else container.shelves.home()
@@ -353,16 +343,11 @@ private fun DemandScreen(
     }
     val memory = rememberHomeMemory()
     val listState = rememberHomeListState(memory)
-    var heroSlides by remember { mutableStateOf<List<HeroSlide>>(emptyList()) }
     val homeScope = rememberCoroutineScope()
-    val tvScrollLockModifier = if (touchLayout) {
-        Modifier
-    } else {
-        Modifier.tvResetHomeScrollOnFocus(enabled = true, listState = listState, scope = homeScope)
-    }
-    LaunchedEffect(touchLayout, heroSlides.size) {
-        if (!touchLayout && heroSlides.isNotEmpty()) {
-            listState.scrollToItem(0, 0)
+    var heroSlides by remember { mutableStateOf<List<HeroSlide>>(emptyList()) }
+    LaunchedEffect(listState, homeScope) {
+        onRegisterScrollToTop {
+            homeScope.launch { listState.scrollToItem(0) }
         }
     }
     LaunchedEffect(snapshot.rows, preview, offline) {
@@ -380,10 +365,10 @@ private fun DemandScreen(
     DisposableEffect(Unit) {
         onDispose { memory.heroSlideIndex = memory.heroSlideIndex }
     }
-    var firstCatalogRow = true
-    TvHomeScrollHost(enabled = !touchLayout) {
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier
+            .fillMaxSize()
+            .tvContentSafeArea(enabled = !touchLayout),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -419,11 +404,9 @@ private fun DemandScreen(
                     slideIndex = memory.heroSlideIndex,
                     onSlideIndexChange = { memory.heroSlideIndex = it },
                     touchLayout = touchLayout,
-                    sideRailVisible = sideRailVisible,
-                    menuOpen = navigator.menuOpen,
-                    onOpenMenu = { navigator.openMenu() },
-                    modifier = if (!touchLayout) Modifier.padding(top = TvSafeArea.contentTop) else Modifier,
-                    tvScrollLockModifier = tvScrollLockModifier,
+                    currentSection = currentSection,
+                    onSearch = { navigator.push(Route.Search) },
+                    onSection = { navigator.section(it) },
                     onOpenDetail = { item ->
                         val seriesId = item.seriesId
                         if (item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -435,15 +418,10 @@ private fun DemandScreen(
                 )
             }
         }
-        var pivotIndex = 0
+        var firstCatalogRow = true
         items(snapshot.rows, key = { it.id }) { row ->
-            val lockFirstRow = !touchLayout && firstCatalogRow
-            val requestFirst = lockFirstRow
-            if (lockFirstRow) firstCatalogRow = false
-            val rowPivot = pivotIndex++
-            androidx.compose.foundation.layout.Box(
-                Modifier.tvRowPivotOnFocus(listState, rowPivot + 2, !touchLayout),
-            ) {
+            val markFirst = !touchLayout && firstCatalogRow
+            if (markFirst) firstCatalogRow = false
             PosterRow(
                 title = row.title,
                 items = row.items,
@@ -452,12 +430,8 @@ private fun DemandScreen(
                 seriesFace = row.id == "nextup" || row.id == "resume" || row.id in SEASONAL_ROWS,
                 rowKey = row.id,
                 homeMemory = memory,
-                menuOpen = navigator.menuOpen,
-                onOpenMenu = { navigator.openMenu() },
-                sideRailVisible = sideRailVisible,
-                tvSuppressVerticalBringIntoView = lockFirstRow,
-                tvScrollLockModifier = if (lockFirstRow) tvScrollLockModifier else Modifier,
-                tvRequestInitialFocus = requestFirst,
+                tvRequestInitialFocus = false,
+                markFirstRowPoster = markFirst,
             ) { item ->
                 val seriesId = item.seriesId
                 if (row.id == "nextup" && item.type == MediaType.EPISODE && !seriesId.isNullOrBlank()) {
@@ -466,9 +440,7 @@ private fun DemandScreen(
                     navigator.push(Route.Detail(item.id))
                 }
             }
-            }
         }
-    }
     }
 }
 
@@ -527,6 +499,8 @@ private fun BrowseScreen(
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
     movies: Boolean,
+    section: Section,
+    touchLayout: Boolean,
 ) {
     val shelfState by if (movies) {
         container.catalog.moviesShelf.collectAsStateWithLifecycle()
@@ -578,6 +552,8 @@ private fun BrowseScreen(
             movies = movies,
             library = library,
             serverGenres = serverGenres,
+            currentSection = section,
+            touchLayout = touchLayout,
             shelfError = shelfState.error,
             appending = shelfState.appending,
             loadingShelf = shelfState.phase == tv.netsky.core.catalog.BrowseShelf.Phase.Loading && shelfState.items.isEmpty(),
@@ -587,7 +563,14 @@ private fun BrowseScreen(
 }
 
 @Composable
-private fun ListScreen(container: AppContainer, navigator: Navigator, preview: Boolean, offline: Boolean) {
+private fun ListScreen(
+    container: AppContainer,
+    navigator: Navigator,
+    preview: Boolean,
+    offline: Boolean,
+    section: Section,
+    touchLayout: Boolean,
+) {
     var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(preview, offline) {
@@ -598,12 +581,25 @@ private fun ListScreen(container: AppContainer, navigator: Navigator, preview: B
         items = (saved + favs).distinctBy { it.id }
         container.cache.remember(items)
     }
-    if (items.isEmpty()) {
-        StatusLine(error ?: "Nothing on your list yet. Mark a title as a favorite and it lands here.")
-        return
-    }
-    PosterRow("My List", items, container, preview || offline) {
-        if (offline && container.offline.has(it.id)) playSaved(container, navigator, it) else navigator.push(Route.Detail(it.id))
+    LazyColumn(Modifier.fillMaxSize().tvContentSafeArea(enabled = !touchLayout)) {
+        item(key = "top-menu") {
+            TopIconMenuBar(
+                current = section,
+                touchLayout = touchLayout,
+                onSearch = { navigator.push(Route.Search) },
+                onSection = { navigator.section(it) },
+            )
+        }
+        item {
+            if (items.isEmpty()) {
+                StatusLine(error ?: "Nothing on your list yet. Mark a title as a favorite and it lands here.")
+            } else {
+                PosterRow("My List", items, container, preview || offline) {
+                    if (offline && container.offline.has(it.id)) playSaved(container, navigator, it)
+                    else navigator.push(Route.Detail(it.id))
+                }
+            }
+        }
     }
 }
 
@@ -709,33 +705,21 @@ internal fun PosterRow(
     seriesFace: Boolean = false,
     rowKey: String? = null,
     homeMemory: HomeMemory? = null,
-    menuOpen: Boolean = false,
-    onOpenMenu: (() -> Unit)? = null,
-    onEnterRail: EnterSideRail? = null,
-    sideRailVisible: Boolean = false,
     sectionStart: Dp = 36.dp,
-    tvSuppressVerticalBringIntoView: Boolean = false,
-    tvScrollLockModifier: Modifier = Modifier,
     tvRequestInitialFocus: Boolean = false,
+    markFirstRowPoster: Boolean = false,
     onOpen: (MediaItem) -> Unit,
 ) {
     val touchLayout = rememberTouchLayout()
-    val config = LocalConfiguration.current
     val tv = !touchLayout
-    val enterRail = LocalEnterSideRail.current
-    val effectiveSideRail = if (tv) true else sideRailVisible
-    val openMenuFn = onOpenMenu ?: {}
-    val enterRailFn = onEnterRail ?: enterRail
     val rowStartPad = if (tv) TvLayout.lazyRowStartPadding else 0.dp
     val columnStart = if (tv) 0.dp else sectionStart
     val rowHash = (rowKey ?: title).hashCode()
     val listState = rememberLazyListState()
-    val scrollRowFocus = rememberTvHorizontalRowPivotScroll(listState, tv, rowStartPad)
     val firstPosterFocus = remember { FocusRequester() }
     RememberInitialFocus("poster-row-$rowHash", firstPosterFocus, enabled = tv && tvRequestInitialFocus, ready = items.isNotEmpty())
     val restoreRequester = remember { FocusRequester() }
     var restored by remember(rowKey, homeMemory?.itemId) { mutableStateOf(false) }
-    var focusedIndex by remember(rowKey) { mutableIntStateOf(-1) }
     LaunchedEffect(homeMemory?.itemId, rowHash) {
         val targetId = homeMemory?.itemId ?: return@LaunchedEffect
         if (homeMemory.rowId != rowHash || restored || targetId.isBlank()) return@LaunchedEffect
@@ -770,24 +754,10 @@ internal fun PosterRow(
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
-        TvSuppressVerticalBringIntoView(tvSuppressVerticalBringIntoView) {
         LazyRow(
             state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = rowStartPad),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.onPreviewKeyEvent { event ->
-                if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (event.key != androidx.compose.ui.input.key.Key.DirectionLeft || focusedIndex != 0) {
-                    return@onPreviewKeyEvent false
-                }
-                if (menuOpen) return@onPreviewKeyEvent false
-                if (effectiveSideRail) {
-                    enterRailFn { firstPosterFocus.requestFocus() }
-                } else {
-                    openMenuFn()
-                }
-                true
-            },
         ) {
             itemsIndexed(
                 items,
@@ -798,14 +768,8 @@ internal fun PosterRow(
                 val headline = if (show) item.seriesName ?: item.title else item.title
                 val caption = if (show) episodeCaption(item) else null
                 val restoreHere = !restored && homeMemory?.itemId == item.id && homeMemory.rowId == rowHash
-                val edgeMod = if (index == 0 && tv) {
-                    Modifier.tvOpenMenuOnLeftWithRestore(menuOpen, effectiveSideRail, openMenuFn)
-                } else {
-                    Modifier
-                }
                 val rowTestTag = when {
-                    index == 0 && tvSuppressVerticalBringIntoView ->
-                        Modifier.testTag("first-row-poster")
+                    markFirstRowPoster && index == 0 -> Modifier.testTag("first-row-poster")
                     tv -> Modifier.testTag("poster-slot-$rowHash-$index")
                     else -> Modifier
                 }
@@ -815,8 +779,6 @@ internal fun PosterRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .then(edgeMod)
-                        .then(tvScrollLockModifier)
                         .then(rowTestTag)
                         .then(
                             when {
@@ -827,8 +789,6 @@ internal fun PosterRow(
                         ),
                     shape = RoundedCornerShape(4.dp),
                     onFocus = {
-                        focusedIndex = index
-                        scrollRowFocus(index)
                         homeMemory?.rowId = rowHash
                         homeMemory?.itemId = item.id
                     },
@@ -846,7 +806,6 @@ internal fun PosterRow(
                 if (caption != null) Text(caption, color = Dim, fontSize = 12.sp, maxLines = 1)
                 }
             }
-        }
         }
     }
 }
@@ -1816,6 +1775,8 @@ private fun LiveScreen(
     preview: Boolean,
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
+    section: Section,
+    touchLayout: Boolean,
 ) {
     var guide by remember {
         val saved = if (preview || offline) null else container.shelves.guide()
@@ -1945,6 +1906,12 @@ private fun LiveScreen(
         )
     }
     Column(Modifier.fillMaxSize()) {
+        TopIconMenuBar(
+            current = section,
+            touchLayout = touchLayout,
+            onSearch = { navigator.push(Route.Search) },
+            onSection = { navigator.section(it) },
+        )
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2093,6 +2060,8 @@ private fun RetroScreen(
     preview: Boolean,
     offline: Boolean,
     settings: tv.netsky.core.model.NetSkySettings,
+    section: Section,
+    touchLayout: Boolean,
 ) {
     val savedSurf = remember { if (preview || offline) emptyList() else container.shelves.retro() }
     val staleSurf = remember {
@@ -2188,6 +2157,12 @@ private fun RetroScreen(
         }
     }
     Column(Modifier.fillMaxSize().background(Ink)) {
+        TopIconMenuBar(
+            current = section,
+            touchLayout = touchLayout,
+            onSearch = { navigator.push(Route.Search) },
+            onSection = { navigator.section(it) },
+        )
         Text(
             "SURF  ·  12 HOURS",
             color = Gold,
@@ -2344,15 +2319,12 @@ private suspend fun moveHomeRow(container: AppContainer, ids: List<String>, inde
 }
 
 @Composable
-private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
+private fun SettingsScreen(container: AppContainer, navigator: Navigator, section: Section, touchLayout: Boolean) {
     val settings by container.settings.settings.collectAsStateWithLifecycle()
     val vault by container.session.vault.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var logo by remember(settings.live.freeLogoBaseUrl) { mutableStateOf(settings.live.freeLogoBaseUrl) }
     var xmltv by remember(settings.live.xmltvUrl) { mutableStateOf(settings.live.xmltvUrl) }
-    var tmdbKey by remember(settings.whatsNew.tmdbApiKeyOverride) { mutableStateOf(settings.whatsNew.tmdbApiKeyOverride) }
-    var seerrUrl by remember(settings.whatsNew.jellyseerrUrl) { mutableStateOf(settings.whatsNew.jellyseerrUrl) }
-    var seerrKey by remember(settings.whatsNew.jellyseerrApiKey) { mutableStateOf(settings.whatsNew.jellyseerrApiKey) }
     var folder by remember(settings.playback.downloadDirectory) { mutableStateOf(settings.playback.downloadDirectory) }
     var folderNote by remember { mutableStateOf<String?>(null) }
     val folderContext = androidx.compose.ui.platform.LocalContext.current
@@ -2373,7 +2345,20 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(36.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            .then(if (touchLayout) Modifier.padding(36.dp) else Modifier.tvContentSafeArea(true).padding(horizontal = 36.dp)),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "top-menu") {
+            TopIconMenuBar(
+                current = section,
+                touchLayout = touchLayout,
+                onSearch = { navigator.push(Route.Search) },
+                onSection = { navigator.section(it) },
+            )
+        }
         item {
             Text("Settings", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Black)
             Text(
@@ -2415,29 +2400,8 @@ private fun SettingsScreen(container: AppContainer, navigator: Navigator) {
             }
         }
         item {
-            Text("What's New", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
-            Text("TMDB powers movie rows and trailers. Jellyseerr adds a Request button.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            Field("TMDB API key", tmdbKey, secret = true) { tmdbKey = it }
-            Field("Jellyseerr URL", seerrUrl) { seerrUrl = it }
-            Field("Jellyseerr API key", seerrKey, secret = true) { seerrKey = it }
-            Pill("Keep discovery settings") {
-                scope.launch {
-                    container.settings.update { current ->
-                        current.copy(
-                            whatsNew = current.whatsNew.copy(
-                                tmdbApiKeyOverride = tmdbKey.trim(),
-                                jellyseerrUrl = seerrUrl.trim(),
-                                jellyseerrApiKey = seerrKey.trim(),
-                            ),
-                        )
-                    }
-                    container.whatsNew.refresh(force = true)
-                }
-            }
-        }
-        item {
             Text("Look", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("Three looks. The holly stays either way.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            Text("Three colour themes for the app.", color = Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.CINEMA, "Cinema", "Black and white", Color(0xFF141414), Color.White)
                 ThemeChoice(container, settings.theme, tv.netsky.core.model.ThemeStyle.HARBOUR, "Harbour", "Blue and cyan", Color(0xFF07111C), Color(0xFF5CE1FF))

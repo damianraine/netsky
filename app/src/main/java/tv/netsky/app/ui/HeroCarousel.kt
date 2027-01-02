@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -73,11 +74,10 @@ fun HeroCarousel(
     onSlideIndexChange: (Int) -> Unit,
     onOpenDetail: (MediaItem) -> Unit,
     touchLayout: Boolean,
-    sideRailVisible: Boolean,
-    menuOpen: Boolean,
-    onOpenMenu: () -> Unit,
+    currentSection: Section,
+    onSearch: () -> Unit,
+    onSection: (Section) -> Unit,
     modifier: Modifier = Modifier,
-    tvScrollLockModifier: Modifier = Modifier,
 ) {
     if (slides.isEmpty()) return
     val config = LocalConfiguration.current
@@ -91,6 +91,7 @@ fun HeroCarousel(
     }
     LaunchedEffect(index) { onSlideIndexChange(index) }
     var pauseUntil by remember { mutableLongStateOf(0L) }
+    var heroHasFocus by remember { mutableStateOf(false) }
     val playRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     RememberInitialFocus("hero-play", playRequester, enabled = !touchLayout, ready = slides.isNotEmpty())
@@ -105,13 +106,14 @@ fun HeroCarousel(
         bumpPause()
     }
 
-    LaunchedEffect(slides.size, pauseUntil) {
+    LaunchedEffect(slides.size, pauseUntil, heroHasFocus) {
         while (true) {
             delay(500)
+            if (heroHasFocus) continue
             val now = System.currentTimeMillis()
             if (now >= pauseUntil) {
                 delay(AUTO_MS)
-                if (System.currentTimeMillis() >= pauseUntil) {
+                if (!heroHasFocus && System.currentTimeMillis() >= pauseUntil) {
                     index = (index + 1).mod(slides.size)
                 }
             }
@@ -119,7 +121,7 @@ fun HeroCarousel(
     }
 
     val horizontalPad = when {
-        uiTelevision -> TvSafeArea.contentEnd
+        uiTelevision -> TvSafeArea.contentStart
         wide -> 48.dp
         else -> 16.dp
     }
@@ -147,6 +149,14 @@ fun HeroCarousel(
         Crossfade(targetState = index, animationSpec = tween(450), label = "hero") { page ->
             HeroSlideView(slide = slides[page], container = container, preview = preview)
         }
+        TopIconMenuBar(
+            current = currentSection,
+            touchLayout = touchLayout,
+            onSearch = onSearch,
+            onSection = onSection,
+            overlayOnHero = true,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
         Column(
             Modifier
                 .align(Alignment.BottomStart)
@@ -167,13 +177,10 @@ fun HeroCarousel(
                 tagForTests = uiTelevision,
                 playRequester = playRequester,
                 scope = scope,
-                sideRailVisible = sideRailVisible,
-                menuOpen = menuOpen,
-                onOpenDetail = onOpenDetail,
-                onOpenMenu = onOpenMenu,
                 touchLayout = touchLayout,
+                onOpenDetail = onOpenDetail,
                 onStep = ::step,
-                tvScrollLockModifier = tvScrollLockModifier,
+                onHeroFocused = { heroHasFocus = it },
             )
         }
     }
@@ -192,13 +199,10 @@ private fun HeroForeground(
     tagForTests: Boolean,
     playRequester: FocusRequester,
     scope: CoroutineScope,
-    sideRailVisible: Boolean,
-    menuOpen: Boolean,
-    onOpenDetail: (MediaItem) -> Unit,
-    onOpenMenu: () -> Unit,
     touchLayout: Boolean,
+    onOpenDetail: (MediaItem) -> Unit,
     onStep: (Int) -> Unit,
-    tvScrollLockModifier: Modifier,
+    onHeroFocused: (Boolean) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         HeroCopy(
@@ -213,25 +217,15 @@ private fun HeroForeground(
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = if (!touchLayout) {
-                Modifier.heroSlideKeysWithRestore(
-                    sideRailVisible = sideRailVisible,
-                    menuOpen = menuOpen,
-                    slideIndex = index,
-                    slideCount = slides.size,
-                    onStep = onStep,
-                    onOpenMenu = onOpenMenu,
-                )
-            } else {
-                Modifier.heroSlideKeys(
-                    sideRailVisible = sideRailVisible,
-                    menuOpen = menuOpen,
-                    slideIndex = index,
-                    slideCount = slides.size,
-                    onStep = onStep,
-                    onOpenMenu = onOpenMenu,
-                )
-            },
+            modifier = Modifier
+                .heroFocusPausesAutoAdvance(onHeroFocused)
+                .then(
+                    if (!touchLayout) {
+                        Modifier.heroSlideKeys(index, slides.size, onStep)
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             val resume = slide.item.resumePositionMs ?: 0L
             ActionButton(
@@ -239,7 +233,6 @@ private fun HeroForeground(
                 primary = true,
                 modifier = Modifier
                     .focusRequester(playRequester)
-                    .then(tvScrollLockModifier)
                     .then(if (tagForTests) Modifier.testTag("hero-primary-action") else Modifier),
             ) {
                 if (preview) onOpenDetail(slide.item)
@@ -247,10 +240,7 @@ private fun HeroForeground(
                     container.backend.openItem(slide.item, if (resume > 15_000) resume else 0L)
                 }
             }
-            ActionButton(
-                "More info",
-                modifier = tvScrollLockModifier,
-            ) { onOpenDetail(slide.item) }
+            ActionButton("More info") { onOpenDetail(slide.item) }
         }
         if (slide.kind == HeroSlideKind.CONTINUE && (slide.item.resumePositionMs ?: 0L) > 15_000) {
             val runtime = slide.item.runtimeMs ?: return@Column

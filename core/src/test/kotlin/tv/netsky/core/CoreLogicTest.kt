@@ -1360,7 +1360,6 @@ class CoreLogicTest {
     fun homeBackFromSurfGoesHomeNotExit() {
         val action = tv.netsky.core.navigation.HomeBack.decide(
             canPopStack = false,
-            menuOpen = false,
             onHomeSection = false,
             atSectionRoot = true,
         )
@@ -1368,28 +1367,23 @@ class CoreLogicTest {
     }
 
     @Test
-    fun homeBackChainFromHomeOpensMenuThenExit() {
-        val openMenu = tv.netsky.core.navigation.HomeBack.decide(
+    fun homeBackChainFromHomeFocusesTopMenuThenExit() {
+        val focusMenu = tv.netsky.core.navigation.HomeBack.decide(
             canPopStack = false,
-            menuOpen = false,
             onHomeSection = true,
             atSectionRoot = true,
+            leanback = true,
+            topMenuFocused = false,
         )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.OPEN_MENU, openMenu)
+        assertEquals(tv.netsky.core.navigation.HomeBackAction.FOCUS_TOP_MENU, focusMenu)
         val exit = tv.netsky.core.navigation.HomeBack.decide(
             canPopStack = false,
-            menuOpen = true,
             onHomeSection = true,
             atSectionRoot = true,
+            leanback = true,
+            topMenuFocused = true,
         )
         assertEquals(tv.netsky.core.navigation.HomeBackAction.CONFIRM_EXIT, exit)
-        val closeElsewhere = tv.netsky.core.navigation.HomeBack.decide(
-            canPopStack = false,
-            menuOpen = true,
-            onHomeSection = false,
-            atSectionRoot = true,
-        )
-        assertEquals(tv.netsky.core.navigation.HomeBackAction.CLOSE_MENU, closeElsewhere)
     }
 
     @Test
