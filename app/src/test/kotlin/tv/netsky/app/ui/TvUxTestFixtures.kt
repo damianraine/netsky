@@ -114,6 +114,7 @@ fun AndroidComposeTestRule<*, ComposeTestHostActivity>.focusTagAndSettle(
     tag: String,
     animationMs: Long = 1200L,
 ) {
+    waitForIdle()
     runCatching { onNodeWithTag(tag, useUnmergedTree = true).requestFocus() }
     waitForIdle()
     mainClock.advanceTimeBy(animationMs)

@@ -922,7 +922,7 @@ internal fun PosterRow(
                         homeMemory?.itemId = item.id
                         if (tv) {
                             rowScope.launch { listState.scrollToItem(index) }
-                            if (index == 0 && homeCatalogRowIndex != null && homeLinks != null) {
+                            if (homeCatalogRowIndex != null && homeLinks != null) {
                                 rowScope.launch { homeLinks.prepareCatalogRow(homeCatalogRowIndex) }
                             }
                         }
