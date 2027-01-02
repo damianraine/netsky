@@ -544,6 +544,16 @@ object JellyfinUrls {
         return "$root/Items/${FormEncoding.encode(itemId)}/Images/$imageType?maxWidth=$maxWidth&quality=90$tagQuery"
     }
 
+    fun withoutStartTimeTicks(url: String): String {
+        val path = url.substringBefore('?')
+        val query = url.substringAfter('?', missingDelimiterValue = "")
+        if (query.isEmpty()) return url
+        val kept = query.split('&').filter { part ->
+            !part.substringBefore('=').equals("StartTimeTicks", ignoreCase = true)
+        }
+        return if (kept.isEmpty()) path else "$path?${kept.joinToString("&")}"
+    }
+
     fun stream(request: StreamRequest): String {
         val root = request.baseUrl.trimEnd('/')
         val id = FormEncoding.encode(request.itemId)

@@ -111,6 +111,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem as ExoItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import tv.netsky.app.playback.NetSkyHttpDataSource
+import tv.netsky.app.playback.httpStatusCode
+import tv.netsky.app.playback.userMessage
+import tv.netsky.core.jellyfin.JellyfinUrls
+import tv.netsky.core.playback.PlaybackIoRecovery
+import tv.netsky.core.playback.PlaybackStartPosition
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -2664,7 +2670,9 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
         return
     }
     DisposableEffect(Unit) {
+        navigator.subBackHandler = null
         onDispose {
+            navigator.subBackHandler = null
             container.catalog.onTrigger(tv.netsky.app.data.CatalogHub.Trigger.PLAYBACK_FINISHED)
         }
     }
@@ -2684,6 +2692,8 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var playIntent by remember(spec.url) { mutableStateOf(true) }
     var preferSoftwareVideo by remember(spec.url) { mutableStateOf(false) }
     var recoveryState by remember(spec.url) { mutableStateOf(tv.netsky.core.playback.PlaybackRecovery.State()) }
+    var ioRecoveryState by remember(spec.url) { mutableStateOf(PlaybackIoRecovery.State()) }
+    var lastKnownGoodPositionMs by remember(spec.url) { mutableLongStateOf(0L) }
     var seekOnGeneration by remember(spec.url) { mutableLongStateOf(-1L) }
     var playerGeneration by remember(spec.url) { mutableIntStateOf(0) }
     var streamUrl by remember(spec.url) { mutableStateOf(spec.url) }
@@ -2692,21 +2702,40 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     var skipSidecarSubtitles by remember(spec.url) { mutableStateOf(false) }
     val live = spec.kind == tv.netsky.core.model.PlayKind.LIVE
     val reportToBackend = tv.netsky.core.catalog.SurfPlayback.reportsPlaybackToBackend(spec.kind, spec.surfChannel)
+    fun rebuildStreamWithoutOffset() {
+        streamUrl = JellyfinUrls.withoutStartTimeTicks(streamUrl)
+        if (spec.itemId != null && spec.directPlay) {
+            val root = streamUrl.substringBefore("/Videos/")
+            JellyfinPlayback.directStreamUrl(
+                baseUrl = root,
+                itemId = spec.itemId,
+                mediaSourceId = spec.mediaSourceId,
+                container = spec.container,
+                startMs = 0L,
+                audioStreamIndex = activeAudioIndex,
+            )?.let { streamUrl = it }
+        }
+    }
     val player = remember(streamUrl, spec.localFile, preferSoftwareVideo, playerGeneration) {
-        val dataSource = OkHttpDataSource.Factory(container.http).setDefaultRequestProperties(spec.headers)
-        tv.netsky.app.playback.NetSkyExo.buildPlayer(
-            context = context,
-            dataSourceFactory = dataSource,
-            live = live,
-            preferSoftwareVideoDecoder = preferSoftwareVideo,
-        )
+        NetSkyHttpDataSource.factory(container.http, spec.headers).let { dataSource ->
+            tv.netsky.app.playback.NetSkyExo.buildPlayer(
+                context = context,
+                dataSourceFactory = dataSource,
+                live = live,
+                preferSoftwareVideoDecoder = preferSoftwareVideo,
+            )
+        }
     }
     DisposableEffect(player) {
-        val resumeAt = when {
-            seekOnGeneration >= 0 -> seekOnGeneration.also { seekOnGeneration = -1L }
-            spec.directPlay && spec.startMs > 15_000 -> spec.startMs - 10_000
-            else -> spec.startMs
-        }
+        val durationHint = spec.runtimeMs
+        val resumeAt = PlaybackStartPosition.clampForStart(
+            when {
+                seekOnGeneration >= 0 -> seekOnGeneration.also { seekOnGeneration = -1L }
+                spec.directPlay -> PlaybackStartPosition.directPlayResumeSeekMs(spec.startMs, durationHint)
+                else -> spec.startMs
+            },
+            durationHint,
+        )
         val subtitles = if (skipSidecarSubtitles) {
             emptyList()
         } else {
@@ -2794,7 +2823,11 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
     }
     LaunchedEffect(player) {
         while (isActive) {
-            position = runCatching { player.currentPosition }.getOrDefault(0L)
+            val at = runCatching { player.currentPosition }.getOrDefault(0L)
+            position = at
+            if (player.playbackState == Player.STATE_READY && at > 0) {
+                lastKnownGoodPositionMs = maxOf(lastKnownGoodPositionMs, at)
+            }
             delay(500)
         }
     }
@@ -2892,12 +2925,39 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+                val durationHint = runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
+                    .takeIf { it > 0 && it != C.TIME_UNSET }
+                    ?: spec.runtimeMs
+                val httpStatus = error.httpStatusCode()
+                if (PlaybackIoRecovery.shouldAttemptRecovery(playIntent, error.errorCode, httpStatus)) {
+                    val (nextIo, ioDecision) = PlaybackIoRecovery.planRecovery(
+                        state = ioRecoveryState,
+                        lastKnownGoodMs = lastKnownGoodPositionMs,
+                        failurePositionMs = failureAt,
+                        durationMs = durationHint,
+                    )
+                    ioRecoveryState = nextIo
+                    when (ioDecision) {
+                        is PlaybackIoRecovery.Decision.Retry -> {
+                            rebuildStreamWithoutOffset()
+                            seekOnGeneration = ioDecision.resumePositionMs
+                            playerGeneration += 1
+                            return
+                        }
+                        PlaybackIoRecovery.Decision.GiveUp -> {
+                            playbackError = error.userMessage()
+                            player.pause()
+                            playIntent = false
+                            return
+                        }
+                    }
+                }
                 if (!tv.netsky.core.playback.PlaybackRecovery.shouldRecoverFromError(playIntent, error.errorCode)) {
                     if (error.errorCode == tv.netsky.core.playback.PlaybackRecovery.ERROR_AUDIO_TRACK_INIT_FAILED) {
                         val ordered = listOfNotNull(activeAudioIndex) + audioFallbackQueue
                         val nextAudio = DirectPlayAudio.nextFallback(ordered, activeAudioIndex)
                         if (nextAudio != null && spec.itemId != null) {
-                            val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
                             val root = streamUrl.substringBefore("/Videos/")
                             activeAudioIndex = nextAudio
                             audioFallbackQueue = ordered.filter { it != nextAudio }
@@ -2906,10 +2966,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                                 itemId = spec.itemId,
                                 mediaSourceId = spec.mediaSourceId,
                                 container = spec.container,
-                                startMs = failureAt,
+                                startMs = 0L,
                                 audioStreamIndex = nextAudio,
                             ) ?: streamUrl
-                            seekOnGeneration = failureAt
+                            seekOnGeneration = PlaybackStartPosition.clampForStart(failureAt, durationHint)
                             playerGeneration += 1
                             return
                         }
@@ -2917,21 +2977,20 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                     if (!skipSidecarSubtitles && spec.subtitles.isNotEmpty() &&
                         tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode)
                     ) {
-                        val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
+                        rebuildStreamWithoutOffset()
                         skipSidecarSubtitles = true
-                        seekOnGeneration = failureAt
+                        seekOnGeneration = PlaybackStartPosition.clampForStart(failureAt, durationHint)
                         playerGeneration += 1
                         return
                     }
                     if (tv.netsky.core.playback.PlaybackRecovery.isRecoverableCodecError(error.errorCode) && !playIntent) {
                         return
                     }
-                    playbackError = playbackDenial(error)
+                    playbackError = error.userMessage()
                     player.pause()
                     playIntent = false
                     return
                 }
-                val failureAt = runCatching { player.currentPosition }.getOrDefault(spec.startMs)
                 val hwVideo = videoDecoder != null &&
                     !tv.netsky.core.playback.PlaybackRecovery.looksLikeSoftwareDecoder(videoDecoder!!)
                 val (nextRecovery, decision) = tv.netsky.core.playback.PlaybackRecovery.planRecovery(
@@ -2944,13 +3003,14 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
                 recoveryState = nextRecovery
                 when (decision) {
                     tv.netsky.core.playback.PlaybackRecovery.Decision.GiveUp -> {
-                        playbackError = playbackDenial(error)
+                        playbackError = error.userMessage()
                         player.pause()
                         playIntent = false
                     }
                     is tv.netsky.core.playback.PlaybackRecovery.Decision.Retry -> {
                         if (decision.preferSoftwareVideoDecoder) preferSoftwareVideo = true
-                        seekOnGeneration = decision.resumePositionMs
+                        rebuildStreamWithoutOffset()
+                        seekOnGeneration = PlaybackStartPosition.clampForStart(decision.resumePositionMs, durationHint)
                         playerGeneration += 1
                     }
                 }
@@ -2982,13 +3042,26 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             player.removeAnalyticsListener(analytics)
         }
     }
-    BackHandler(enabled = chrome || picking || showNext || playbackError != null) {
+    fun retryPlaybackFromError() {
+        playbackError = null
+        ioRecoveryState = PlaybackIoRecovery.State()
+        recoveryState = tv.netsky.core.playback.PlaybackRecovery.State()
+        rebuildStreamWithoutOffset()
+        seekOnGeneration = PlaybackStartPosition.clampForStart(
+            lastKnownGoodPositionMs.takeIf { it > 0 } ?: spec.startMs,
+            spec.runtimeMs,
+        )
+        playIntent = true
+        playerGeneration += 1
+    }
+    BackHandler(enabled = true) {
         when {
             playbackError != null -> navigator.back()
             castPerson != null -> castPerson = null
             picking -> closePickers()
             showNext -> nextHold = true
-            else -> chrome = false
+            chrome -> chrome = false
+            else -> navigator.back()
         }
     }
     fun seekBy(deltaMs: Long) {
@@ -3551,7 +3624,10 @@ fun PlayerScreen(container: AppContainer, navigator: Navigator) {
             ) {
                 Text("Could not play this", color = Coral, fontSize = 28.sp, fontWeight = FontWeight.Black)
                 Text(message, color = Mist, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
-                ActionButton("Back", primary = true) { navigator.back() }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionButton("Retry", primary = true) { retryPlaybackFromError() }
+                    ActionButton("Back") { navigator.back() }
+                }
             }
         }
     }
@@ -3950,18 +4026,6 @@ private fun safeStreamUrl(url: String): String {
         part.substringBefore('=').lowercase() !in hidden
     }
     return if (kept.isEmpty()) path else "$path?${kept.joinToString("&")}"
-}
-
-private fun playbackDenial(error: PlaybackException): String = when (error.errorCode) {
-    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused the stream."
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-    -> "The stream did not connect."
-    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FAILED,
-    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-    -> "This television could not keep decoding that file, even after retries."
-    else -> "Playback was denied. ${error.errorCodeName}"
 }
 
 private val guideTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK)
