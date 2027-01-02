@@ -22,7 +22,7 @@ fun Modifier.tvOpenMenuOnLeft(
     menuOpen: Boolean,
     sideRailVisible: Boolean,
     onOpenMenu: () -> Unit,
-    onEnterRail: () -> Unit = {},
+    onEnterRail: EnterSideRail = { _ -> },
 ): Modifier {
     if (menuOpen) return this
     return onPreviewKeyEvent { event ->
@@ -34,7 +34,42 @@ fun Modifier.tvOpenMenuOnLeft(
             }
             Key.DirectionLeft -> {
                 if (sideRailVisible) {
-                    onEnterRail()
+                    onEnterRail {}
+                    true
+                } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible)) {
+                    onOpenMenu()
+                    true
+                } else {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
+}
+
+/**
+ * Same as [tvOpenMenuOnLeft] but registers the focused node so Right from the rail returns here.
+ */
+@Composable
+fun Modifier.tvOpenMenuOnLeftWithRestore(
+    menuOpen: Boolean,
+    sideRailVisible: Boolean,
+    onOpenMenu: () -> Unit,
+): Modifier {
+    if (menuOpen) return this
+    val enterRail = LocalEnterSideRail.current
+    val self = remember { FocusRequester() }
+    return focusRequester(self).onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.Menu -> {
+                onOpenMenu()
+                true
+            }
+            Key.DirectionLeft -> {
+                if (sideRailVisible) {
+                    enterRail { self.requestFocus() }
                     true
                 } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible)) {
                     onOpenMenu()
@@ -56,7 +91,7 @@ fun Modifier.heroSlideKeys(
     slideCount: Int,
     onStep: (Int) -> Unit,
     onOpenMenu: () -> Unit,
-    onEnterRail: () -> Unit = {},
+    onEnterRail: EnterSideRail = { _ -> },
 ): Modifier = onPreviewKeyEvent { event ->
     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
     when (event.key) {
@@ -65,7 +100,7 @@ fun Modifier.heroSlideKeys(
                 onStep(-1)
                 true
             } else if (sideRailVisible && !menuOpen) {
-                onEnterRail()
+                onEnterRail {}
                 true
             } else if (slideCount > 1) {
                 false
@@ -82,6 +117,46 @@ fun Modifier.heroSlideKeys(
             true
         }
         else -> false
+    }
+}
+
+@Composable
+fun Modifier.heroSlideKeysWithRestore(
+    sideRailVisible: Boolean,
+    menuOpen: Boolean,
+    slideIndex: Int,
+    slideCount: Int,
+    onStep: (Int) -> Unit,
+    onOpenMenu: () -> Unit,
+): Modifier {
+    val enterRail = LocalEnterSideRail.current
+    val self = remember { FocusRequester() }
+    return focusRequester(self).onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.DirectionLeft -> {
+                if (slideCount > 1 && slideIndex > 0) {
+                    onStep(-1)
+                    true
+                } else if (sideRailVisible && !menuOpen) {
+                    enterRail { self.requestFocus() }
+                    true
+                } else if (slideCount > 1) {
+                    false
+                } else if (DeviceFormFactor.leftOpensMenuDrawer(sideRailVisible) && !menuOpen) {
+                    onOpenMenu()
+                    true
+                } else {
+                    false
+                }
+            }
+            Key.DirectionRight -> {
+                if (slideCount <= 1) return@onPreviewKeyEvent false
+                onStep(1)
+                true
+            }
+            else -> false
+        }
     }
 }
 

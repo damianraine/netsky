@@ -38,6 +38,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("sideload")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -92,6 +93,7 @@ base {
 dependencies {
     implementation(project(":core"))
     implementation(libs.core.ktx)
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
@@ -116,6 +118,7 @@ dependencies {
     coreLibraryDesugaring(libs.desugar)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -40,8 +41,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.Alignment
@@ -62,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -93,8 +99,11 @@ private val NAV_ENTRIES = listOf(
 val SideRailWidth = 56.dp
 private val DrawerWidth = 268.dp
 
+/** TV: move focus to the side rail; pass a lambda to restore content focus on Right. */
+typealias EnterSideRail = (restoreContent: () -> Unit) -> Unit
+
 /** TV: request focus on the persistent icon rail (D-pad Left from content). */
-val LocalEnterSideRail = compositionLocalOf { {} }
+val LocalEnterSideRail = compositionLocalOf<EnterSideRail> { { _ -> } }
 
 /** Touch phones and tablets: hamburger + drawer. Fire TV and leanback keep the icon rail. */
 @Composable
@@ -125,14 +134,42 @@ fun SideNavShell(
     val edgeWidthPx = with(density) { 28.dp.toPx() }
     val drawerFocus = rememberDrawerSectionFocus(current, menuOpen, enabled = touchLayout || (!touchLayout && menuOpen))
     val railFocusRequesters = remember { List(NAV_ENTRIES.size) { FocusRequester() } }
-    val enterSideRail: () -> Unit = remember(current, railFocusRequesters) {
-        {
+    val railFocusState = rememberTvRailFocusState()
+    var pendingRailFocus by remember { mutableIntStateOf(-1) }
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val enterSideRail: EnterSideRail = remember(current, railFocusRequesters, railFocusState, focusManager) {
+        { restoreContent ->
+            railFocusState.restoreContentFocus = restoreContent
+            railFocusState.railFocusEnabled = true
+            railFocusState.railFocused = true
             val idx = NAV_ENTRIES.indexOfFirst { it.section == current }.takeIf { it >= 0 }
                 ?: NAV_ENTRIES.indexOfFirst { it.section == Section.HOME }
-            if (idx >= 0) {
-                runCatching { railFocusRequesters[idx].requestFocus() }
+            pendingRailFocus = idx
+        }
+    }
+    SideEffect {
+        if (railFocusState.railFocusEnabled && pendingRailFocus >= 0) {
+            val idx = pendingRailFocus
+            if (runCatching { railFocusRequesters[idx].requestFocus() }.isSuccess) {
+                pendingRailFocus = -1
             }
         }
+    }
+    androidx.compose.runtime.LaunchedEffect(railFocusState.railFocusEnabled, pendingRailFocus) {
+        if (!railFocusState.railFocusEnabled || pendingRailFocus < 0) return@LaunchedEffect
+        repeat(12) {
+            if (pendingRailFocus < 0) return@LaunchedEffect
+            if (runCatching { railFocusRequesters[pendingRailFocus].requestFocus() }.isSuccess) {
+                pendingRailFocus = -1
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(32)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(enterSideRail) {
+        navigator.leanbackEnterRail = if (!touchLayout) {{ enterSideRail({}) }} else {{}}
+        navigator.leanbackRailFocused = if (!touchLayout) {{ railFocusState.railFocused }} else {{ false }}
     }
     Box(
         Modifier
@@ -158,12 +195,22 @@ fun SideNavShell(
                 },
             ),
     ) {
-        CompositionLocalProvider(LocalEnterSideRail provides enterSideRail) {
+        CompositionLocalProvider(
+            LocalEnterSideRail provides enterSideRail,
+            LocalTvRailFocused provides railFocusState.railFocused,
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(start = if (persistentRail || (!touchLayout && !menuOpen)) SideRailWidth else 0.dp)
-                    .tvContentSafeArea(enabled = !touchLayout),
+                    .padding(
+                        start = if (persistentRail || (!touchLayout && !menuOpen)) {
+                            if (!touchLayout) TvLayout.contentInsetStart else SideRailWidth
+                        } else {
+                            0.dp
+                        },
+                    )
+                    .tvContentSafeArea(enabled = !touchLayout)
+                    .then(if (!touchLayout) Modifier.tvContentFocusClearsRail(railFocusState) else Modifier),
             ) {
                 content()
             }
@@ -184,6 +231,8 @@ fun SideNavShell(
                 current = current,
                 expanded = menuOpen,
                 railFocusRequesters = railFocusRequesters,
+                railFocusState = railFocusState,
+                railFocusScope = scope,
                 onOpenMenu = { onMenuOpenChange(true) },
                 onPick = { entry ->
                     when {
@@ -273,6 +322,8 @@ private fun SideRail(
     current: Section,
     expanded: Boolean,
     railFocusRequesters: List<FocusRequester>,
+    railFocusState: TvRailFocusState,
+    railFocusScope: kotlinx.coroutines.CoroutineScope,
     onOpenMenu: () -> Unit,
     onPick: (NavEntry) -> Unit,
 ) {
@@ -282,20 +333,56 @@ private fun SideRail(
             .width(SideRailWidth)
             .fillMaxHeight()
             .background(InkDeep)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 10.dp)
+            .focusProperties { canFocus = false },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (railFocusState.railFocused) {
+            Box(Modifier.size(0.dp).testTag("rail-focus-active"))
+        }
         NAV_ENTRIES.forEachIndexed { index, entry ->
             val selected = entry.section == current
+            val railLit = railFocusState.railFocused && selected
             SideIcon(
                 entry.icon,
                 selected,
+                railLit = railLit,
                 onClick = {
                     if (expanded) onPick(entry) else if (entry.search) onPick(entry) else {
                         entry.section?.let { onPick(entry) } ?: onOpenMenu()
                     }
                 },
-                modifier = Modifier.focusRequester(railFocusRequesters[index]),
+                modifier = Modifier
+                    .testTag(
+                        "side-rail-" + entry.label.lowercase().replace(' ', '-').replace("'", ""),
+                    )
+                    .focusRequester(railFocusRequesters[index])
+                    .focusProperties {
+                        canFocus = true
+                        down = FocusRequester.Cancel
+                        up = FocusRequester.Cancel
+                    }
+                    .tvRailIconFocus(railFocusState, index)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (event.key == Key.DirectionRight) {
+                            railFocusState.railFocusEnabled = false
+                            railFocusState.railFocused = false
+                            val restore = railFocusState.restoreContentFocus
+                            railFocusState.restoreContentFocus = null
+                            railFocusScope.launch {
+                                repeat(10) {
+                                    kotlinx.coroutines.yield()
+                                    if (restore != null && runCatching { restore() }.isSuccess) return@launch
+                                    kotlinx.coroutines.delay(16)
+                                }
+                                restore?.invoke()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
             Spacer(Modifier.height(6.dp))
         }
@@ -303,16 +390,23 @@ private fun SideRail(
 }
 
 @Composable
-private fun SideIcon(icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun SideIcon(
+    icon: ImageVector,
+    selected: Boolean,
+    railLit: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
+    val showRing = focused || railLit
     Box(
         modifier
             .size(44.dp)
             .padding(4.dp)
             .border(
                 2.dp,
-                if (focused) FocusRing else Color.Transparent,
+                if (showRing) FocusRing else Color.Transparent,
                 RoundedCornerShape(10.dp),
             )
             .clip(RoundedCornerShape(10.dp))
