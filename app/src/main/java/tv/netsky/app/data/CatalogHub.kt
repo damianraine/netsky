@@ -229,4 +229,9 @@ class CatalogHub(
         val detail = e.message?.trim().orEmpty()
         return if (detail.isBlank()) "Could not load your library." else detail
     }
+
+    internal fun publishHome(snapshot: OnDemandHome) {
+        _home.value = snapshot
+        snapshot.rows.forEach { cache.remember(it.items) }
+    }
 }

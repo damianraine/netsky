@@ -59,10 +59,24 @@ fun televisionFeatures(pm: PackageManager, config: Configuration): Boolean {
  * Skips if [enabled] is false (touch layout).
  */
 @Composable
-fun RememberInitialFocus(focusKey: Any, requester: FocusRequester, enabled: Boolean, ready: Boolean = true) {
+fun RememberInitialFocus(
+    focusKey: Any,
+    requester: FocusRequester,
+    enabled: Boolean,
+    ready: Boolean = true,
+    skipIfSomethingFocused: Boolean = false,
+) {
     var seeded by remember(focusKey) { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(focusKey, ready, enabled) {
         if (!enabled || !ready || seeded) return@LaunchedEffect
+        if (skipIfSomethingFocused) {
+            val focused = view.findFocus()
+            if (focused != null && focused.isFocused && focused !== view) {
+                seeded = true
+                return@LaunchedEffect
+            }
+        }
         delay(90)
         if (runCatching { requester.requestFocus() }.isSuccess) {
             seeded = true
