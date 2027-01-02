@@ -72,12 +72,13 @@ object JellyfinPlayback {
         val streams = source["MediaStreams"] as? JsonArray
         val audioOrder = DirectPlayAudio.orderedIndices(streams)
         val audioIndex = DirectPlayAudio.defaultIndex(audioOrder)
+        val urlStartMs = if (preferDirect) 0L else startMs.coerceAtLeast(0)
         val builtDirect = directStreamUrl(
             baseUrl = baseUrl,
             itemId = itemId,
             mediaSourceId = sourceId,
             container = container,
-            startMs = startMs.coerceAtLeast(0),
+            startMs = urlStartMs,
             audioStreamIndex = audioIndex,
         )
         val directUrl = absolute(baseUrl, text(source["DirectStreamUrl"]))?.withStaticDirectFlag() ?: builtDirect

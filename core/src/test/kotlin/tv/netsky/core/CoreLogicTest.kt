@@ -17,7 +17,9 @@ import tv.netsky.core.catalog.RetroInput
 import tv.netsky.core.catalog.RetroPlanner
 import tv.netsky.core.catalog.SurfCatalogue
 import tv.netsky.core.catalog.SurfPlayback
+import tv.netsky.core.playback.PlaybackErrorMessages
 import tv.netsky.core.playback.PlaybackRecovery
+import tv.netsky.core.playback.PlaybackStartPosition
 import tv.netsky.core.playback.SubtitleSelection
 import tv.netsky.core.catalog.SurfSchedule
 import tv.netsky.core.catalog.SurfShows
@@ -756,6 +758,48 @@ class CoreLogicTest {
         assertTrue(PlaybackRecovery.looksLikeSoftwareDecoder("c2.android.avc.decoder"))
         assertTrue(PlaybackRecovery.looksLikeSoftwareDecoder("OMX.google.h264.decoder"))
         assertFalse(PlaybackRecovery.looksLikeSoftwareDecoder("OMX.MTK.VIDEO.DECODER.AVC"))
+    }
+
+    @Test
+    fun playbackErrorMessages_describeIoRangeFailures() {
+        val outOfRange = PlaybackErrorMessages.message(
+            PlaybackErrorMessages.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            "ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE",
+        )
+        assertTrue(outOfRange.contains("ended unexpectedly", ignoreCase = true))
+        val denied = PlaybackErrorMessages.message(
+            PlaybackErrorMessages.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            "ERROR_CODE_IO_BAD_HTTP_STATUS",
+            httpStatus = 416,
+        )
+        assertTrue(denied.contains("past the end", ignoreCase = true))
+        assertFalse(denied.contains("Playback was denied", ignoreCase = true))
+    }
+
+    @Test
+    fun playbackStartPosition_clampsNearEndResumeToStart() {
+        val runtime = 3_600_000L
+        assertEquals(0L, PlaybackStartPosition.clampForStart(runtime - 5_000L, runtime))
+        assertEquals(500_000L, PlaybackStartPosition.clampForStart(500_000L, runtime))
+        assertEquals(
+            595_000L,
+            PlaybackStartPosition.afterIoRangeFailure(
+                lastKnownGoodMs = 600_000L,
+                failurePositionMs = 600_000L,
+                durationMs = runtime,
+                rewindMs = 5_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun jellyfinStreamUrl_stripsStartTimeTicks() {
+        val stripped = JellyfinUrls.withoutStartTimeTicks(
+            "http://jelly/Videos/x/stream?Static=true&StartTimeTicks=900000000&MediaSourceId=abc",
+        )
+        assertTrue(stripped.contains("Static=true"))
+        assertFalse(stripped.contains("StartTimeTicks"))
+        assertTrue(stripped.contains("MediaSourceId=abc"))
     }
 
     @Test

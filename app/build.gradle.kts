@@ -118,6 +118,7 @@ dependencies {
     coreLibraryDesugaring(libs.desugar)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.kotlin.test.junit5)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(platform(libs.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")

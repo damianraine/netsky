@@ -127,12 +127,14 @@ fun NetSkyRoot(container: AppContainer, navigator: Navigator = viewModel()) {
     var confirmExit by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
     val touchLayout = rememberTouchLayout()
-    BackHandler(enabled = true) {
+    BackHandler(enabled = navigator.route !is Route.Player) {
         when {
             opening -> Unit
             failure != null -> container.playStatus.dismiss()
             confirmExit -> confirmExit = false
-            navigator.subBackHandler?.invoke() == true -> Unit
+            navigator.route is Route.Player -> Unit
+            navigator.route is Route.Detail && navigator.subBackHandler?.invoke() == true -> Unit
+            navigator.route is Route.Home && navigator.subBackHandler?.invoke() == true -> Unit
             navigator.route is Route.Home -> {
                 val home = navigator.route as Route.Home
                 when (
