@@ -101,7 +101,7 @@ fun ActionButton(
             }
             .clip(shape)
             .background(fill)
-            .focusable(interactionSource)
+            .focusable(interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -141,7 +141,7 @@ fun FocusCard(
             .border(3.dp, if (focused) FocusRing else Color.Transparent, shape)
             .clip(shape)
             .background(Panel)
-            .focusable(interactionSource)
+            .focusable(interactionSource = interactionSource)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
